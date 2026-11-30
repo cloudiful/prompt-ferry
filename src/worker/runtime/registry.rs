@@ -370,10 +370,29 @@ async fn heartbeat_once(
     .await
     .map_err(|_| anyhow::anyhow!("the desired shared configuration revision read timed out"))??;
     let restart_required = desired.is_some_and(|desired| config_applied_revision != Some(desired));
-    let renewed = tokio::time::timeout(
-        REGISTRY_OPERATION_TIMEOUT,
+    let started = tokio::time::Instant::now();
+    let deadline = started + REGISTRY_OPERATION_TIMEOUT;
+    let mut connection = match tokio::time::timeout_at(deadline, pool.acquire()).await {
+        Err(_) => {
+            return Err(anyhow::anyhow!(
+                "timed out waiting for a worker registry connection to write the heartbeat"
+            ));
+        }
+        Ok(Err(err)) => {
+            return Err(anyhow::Error::new(err)
+                .context("failed to acquire a worker registry connection for the heartbeat"));
+        }
+        Ok(Ok(connection)) => connection,
+    };
+    if remaining_operation_budget(started.elapsed(), REGISTRY_OPERATION_TIMEOUT).is_none() {
+        return Err(anyhow::anyhow!(
+            "the worker registry connection wait exhausted the heartbeat write deadline"
+        ));
+    }
+    let renewed = match tokio::time::timeout_at(
+        deadline,
         db::heartbeat_worker(
-            pool,
+            &mut connection,
             worker_id,
             incarnation,
             config_applied_revision,
@@ -382,7 +401,18 @@ async fn heartbeat_once(
         ),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("the worker registry heartbeat timed out"))??;
+    {
+        Err(_) => {
+            return Err(anyhow::anyhow!(
+                "timed out waiting for the worker registry heartbeat result after acquiring the \
+                 connection; server execution or cancellation is not proven"
+            ));
+        }
+        Ok(Err(err)) => {
+            return Err(err.context("the worker registry heartbeat statement failed"));
+        }
+        Ok(Ok(renewed)) => renewed,
+    };
     Ok(if renewed {
         HeartbeatOutcome::Renewed
     } else {
@@ -390,11 +420,17 @@ async fn heartbeat_once(
     })
 }
 
+fn remaining_operation_budget(elapsed: Duration, budget: Duration) -> Option<Duration> {
+    budget
+        .checked_sub(elapsed)
+        .filter(|remaining| !remaining.is_zero())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         HEARTBEAT_RETRY_GRACE_SECONDS, LeaseTracker, heartbeat_retry_delay, lease_covers_heartbeat,
-        may_retry_heartbeat,
+        may_retry_heartbeat, remaining_operation_budget,
     };
     use std::time::{Duration, Instant};
 
@@ -452,6 +488,38 @@ mod tests {
             check
         ));
         assert!(!lease_covers_heartbeat(lease, lease, operation, check));
+    }
+
+    #[test]
+    fn the_heartbeat_write_budget_is_shared_with_the_connection_wait() {
+        let budget = Duration::from_secs(5);
+        assert_eq!(
+            remaining_operation_budget(Duration::ZERO, budget),
+            Some(budget)
+        );
+        assert_eq!(
+            remaining_operation_budget(Duration::from_secs(1), budget),
+            Some(Duration::from_secs(4))
+        );
+        assert_eq!(
+            remaining_operation_budget(Duration::from_millis(4_999), budget),
+            Some(Duration::from_millis(1))
+        );
+        assert_eq!(remaining_operation_budget(budget, budget), None);
+        assert_eq!(
+            remaining_operation_budget(budget + Duration::from_secs(1), budget),
+            None
+        );
+
+        let after_one_second =
+            remaining_operation_budget(Duration::from_secs(1), budget).expect("budget remains");
+        let after_two_seconds =
+            remaining_operation_budget(Duration::from_secs(2), budget).expect("budget remains");
+        assert_eq!(
+            after_two_seconds,
+            after_one_second - Duration::from_secs(1),
+            "a later measurement must not hand the execution stage a fresh budget"
+        );
     }
 
     #[test]

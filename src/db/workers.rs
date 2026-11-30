@@ -323,7 +323,7 @@ pub async fn count_live_workers(pool: &PgPool, excluding: Option<Uuid>) -> Resul
 /// Refresh the heartbeat of this incarnation. Returns false once another
 /// incarnation owns the identity, so the caller can stop pretending to be live.
 pub async fn heartbeat_worker(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     worker_id: &str,
     incarnation: Uuid,
     config_applied_revision: Option<i64>,
@@ -338,7 +338,7 @@ pub async fn heartbeat_worker(
         config_restart_required,
         coordination_mode.as_str()
     )
-    .execute(pool)
+    .execute(&mut *connection)
     .await?;
     Ok(result.rows_affected() > 0)
 }
