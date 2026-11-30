@@ -129,6 +129,17 @@ impl NodeDbRuntime {
             .build()
             .context("failed to build upstream HTTP client")?;
 
+        let mut prepared_peers = Vec::with_capacity(self.config.peer_urls.len());
+        for peer_url in &self.config.peer_urls {
+            let target = PeerTarget::parse(peer_url)?;
+            let peer_tls = if target.secure {
+                Some(tls::node_client_config(&self.config)?)
+            } else {
+                None
+            };
+            prepared_peers.push((target, peer_tls));
+        }
+
         // The gate owns the schema: it runs before any application pool is
         // opened, so no application session can exist while the migration
         // runs.
@@ -163,6 +174,14 @@ impl NodeDbRuntime {
                 return Err(err.context("failed to open the gated node lease pool"));
             }
         };
+        let registry_pool = match db::gate::connect_node_pool(&database_url, 2, gate).await {
+            Ok(registry_pool) => registry_pool,
+            Err(err) => {
+                close_pool(&lease_pool).await;
+                close_pool(&pool).await;
+                return Err(err.context("failed to open the gated node registry pool"));
+            }
+        };
         let mut admin_state = match build_admin_state_from_pools(
             &worker_config,
             pool.clone(),
@@ -174,6 +193,7 @@ impl NodeDbRuntime {
         {
             Ok(state) => state,
             Err(err) => {
+                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err);
@@ -212,6 +232,7 @@ impl NodeDbRuntime {
         let coordinated_store = match coordinated_store(&shared_valkey).await {
             Ok(store) => store,
             Err(err) => {
+                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err);
@@ -225,7 +246,7 @@ impl NodeDbRuntime {
         // The admission is the gate of the whole node: the identity is
         // claimed before the listener and the schedulers start.
         let admitted_at = match registry::admit_worker(
-            &admin_state.pool,
+            &registry_pool,
             &worker_config,
             &runtime_state.control,
             coordination,
@@ -234,13 +255,14 @@ impl NodeDbRuntime {
         {
             Ok(admitted_at) => admitted_at,
             Err(err) => {
+                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err);
             }
         };
         let (registry_stop, registry_task, lease_watchdog) = spawn_registry_tasks(
-            &admin_state,
+            &registry_pool,
             &worker_config,
             &runtime_state.control,
             coordination,
@@ -340,7 +362,8 @@ impl NodeDbRuntime {
             None => {
                 stop_started_tasks(&mut background_tasks, None, None, None).await;
                 stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                release_admission(&admin_state, &worker_config, &runtime_state.control).await;
+                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
+                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(anyhow!("the local executor was refused as a relay worker"));
@@ -395,15 +418,31 @@ impl NodeDbRuntime {
                 )
                 .await;
                 stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                release_admission(&admin_state, &worker_config, &runtime_state.control).await;
+                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
+                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err).context("failed to bind the node listener");
             }
         };
-        let bound_addr = listener
-            .local_addr()
-            .context("failed to read the address of the node listener")?;
+        let bound_addr = match listener.local_addr() {
+            Ok(bound_addr) => bound_addr,
+            Err(err) => {
+                stop_started_tasks(
+                    &mut background_tasks,
+                    admin_forward_task.take(),
+                    pump_task.take(),
+                    link_task.take(),
+                )
+                .await;
+                stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
+                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
+                close_pool(&registry_pool).await;
+                close_pool(&lease_pool).await;
+                close_pool(&pool).await;
+                return Err(err).context("failed to read the address of the node listener");
+            }
+        };
         info!(%bound_addr, "node listening");
         let tls_acceptor = match self.config.tls_mode {
             crate::config::NodeTlsMode::Off => None,
@@ -418,7 +457,8 @@ impl NodeDbRuntime {
                     )
                     .await;
                     stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                    release_admission(&admin_state, &worker_config, &runtime_state.control).await;
+                    release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
+                    close_pool(&registry_pool).await;
                     close_pool(&lease_pool).await;
                     close_pool(&pool).await;
                     return Err(err);
@@ -457,45 +497,7 @@ impl NodeDbRuntime {
         // the deduplication of the directory keeps one link per peer.
         let (peer_shutdown_tx, peer_shutdown_rx) = tokio::sync::watch::channel(false);
         let mut peer_tasks: Vec<JoinHandle<()>> = Vec::new();
-        for peer_url in &self.config.peer_urls {
-            let target = match PeerTarget::parse(peer_url) {
-                Ok(target) => target,
-                Err(err) => {
-                    stop_started_tasks(
-                        &mut background_tasks,
-                        admin_forward_task.take(),
-                        pump_task.take(),
-                        link_task.take(),
-                    )
-                    .await;
-                    stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                    release_admission(&admin_state, &worker_config, &runtime_state.control).await;
-                    close_pool(&lease_pool).await;
-                    close_pool(&pool).await;
-                    return Err(err);
-                }
-            };
-            let peer_tls = match target.secure {
-                true => match tls::node_client_config(&self.config) {
-                    Ok(config) => Some(config),
-                    Err(err) => {
-                        stop_started_tasks(
-                            &mut background_tasks,
-                            admin_forward_task.take(),
-                            pump_task.take(),
-                            link_task.take(),
-                        )
-                        .await;
-                        stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                        release_admission(&admin_state, &worker_config, &runtime_state.control)
-                            .await;
-                        close_pool(&lease_pool).await;
-                        close_pool(&pool).await;
-                        return Err(err);
-                    }
-                },
-                false => None,
-            };
+        for (target, peer_tls) in prepared_peers {
             let dial_context = peer_context.clone();
             let dial_shutdown = peer_shutdown_rx.clone();
             peer_tasks.push(tokio::spawn(async move {
@@ -532,6 +534,7 @@ impl NodeDbRuntime {
             runtime_state: runtime_state.clone(),
             admin_state: admin_state.clone(),
             worker_config: worker_config.clone(),
+            registry_pool,
             serve_task,
             pump_task: pump_task.expect("the executor task is owned"),
             link_task: link_task.expect("the link task is owned"),
@@ -560,6 +563,7 @@ struct NodeShutdown {
     runtime_state: WorkerRuntimeState,
     admin_state: AdminState,
     worker_config: WorkerConfig,
+    registry_pool: sqlx::PgPool,
     serve_task: JoinHandle<anyhow::Result<()>>,
     pump_task: JoinHandle<()>,
     link_task: JoinHandle<()>,
@@ -697,8 +701,9 @@ async fn shutdown_node(node: NodeShutdown) -> anyhow::Result<()> {
 
     // The registry row is released before the pools are closed.
     stop_registry_tasks(node.registry_stop, node.registry_task, node.lease_watchdog).await;
-    release_admission(&node.admin_state, &node.worker_config, &control).await;
+    release_admission(&node.registry_pool, &node.worker_config, &control).await;
 
+    close_pool(&node.registry_pool).await;
     close_pool(&node.admin_state.lease_pool).await;
     close_pool(&node.admin_state.pool).await;
     Ok(())
@@ -714,7 +719,7 @@ type RegistryTasks = (
 
 /// Start the registry heartbeat and the lease watchdog of the node.
 fn spawn_registry_tasks(
-    admin_state: &AdminState,
+    registry_pool: &sqlx::PgPool,
     worker_config: &WorkerConfig,
     control: &RuntimeControl,
     coordination: db::CoordinationSnapshot,
@@ -725,7 +730,7 @@ fn spawn_registry_tasks(
     let lease_watchdog =
         registry::spawn_lease_watchdog(control, admitted_at, tracker.clone(), stop_rx.clone());
     let registry_task = registry::spawn_worker_registry(
-        admin_state.pool.clone(),
+        registry_pool.clone(),
         worker_config,
         control,
         coordination,
@@ -887,12 +892,12 @@ async fn stop_registry_tasks(
 
 /// Release the registry admission of the node.
 async fn release_admission(
-    admin_state: &AdminState,
+    registry_pool: &sqlx::PgPool,
     worker_config: &WorkerConfig,
     control: &RuntimeControl,
 ) {
     registry::release_worker(
-        &admin_state.pool,
+        registry_pool,
         &worker_config.resolved_worker_identity(),
         control.worker_instance_id(),
     )
