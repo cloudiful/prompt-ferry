@@ -29,6 +29,8 @@ use super::snapshot::fetch_server_snapshot_with_storage;
 
 /// The production bound on concurrent catalog refresh work.
 const CATALOG_REFRESH_CONCURRENCY: usize = 8;
+const AGGREGATE_CACHED_READ_BUDGET: Duration = Duration::from_secs(1);
+pub(super) const AGGREGATE_ACQUISITION_BUDGET: Duration = Duration::from_secs(3);
 
 /// How long the managed worker waits for cancelled refresh work to stop.
 pub const CATALOG_REFRESH_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -417,6 +419,56 @@ impl McpCatalogService {
             result = tokio::time::timeout_at(deadline, future) => result
                 .map_err(|_| anyhow::anyhow!("the MCP catalog operation exceeded its deadline")),
         }
+    }
+
+    pub(super) fn schedule_background_recovery(&self, server: &db::McpServer) {
+        self.schedule_refresh(server);
+    }
+
+    pub(super) async fn aggregate_snapshot(
+        &self,
+        server: &db::McpServer,
+        deadline: Instant,
+    ) -> Option<ServerCatalogSnapshot> {
+        let activity = self.coordinator().admit()?;
+        if !background_catalog_refresh_allowed(server) {
+            return self
+                .bounded(deadline, self.acquire_until(server, deadline, &activity))
+                .await
+                .ok()?
+                .ok()
+                .map(|acquired| acquired.snapshot);
+        }
+        let read_deadline = deadline.min(Instant::now() + AGGREGATE_CACHED_READ_BUDGET);
+        if let Ok(lookup) = self
+            .bounded(read_deadline, self.cache().lookup(server))
+            .await
+        {
+            match (lookup.freshness, lookup.snapshot) {
+                (CatalogFreshness::Fresh, Some(snapshot)) => return Some(snapshot),
+                (CatalogFreshness::Stale, Some(snapshot)) => {
+                    self.schedule_background_recovery(server);
+                    return Some(snapshot);
+                }
+                _ => {}
+            }
+        }
+        let backoff = self
+            .bounded(
+                deadline,
+                self.cache()
+                    .refresh_backoff_active(server.server_id, server.updated_at),
+            )
+            .await
+            .ok()?;
+        if backoff {
+            return None;
+        }
+        self.schedule_background_recovery(server);
+        self.await_owner_refresh(server, deadline)
+            .await
+            .ok()
+            .map(|acquired| acquired.snapshot)
     }
 
     async fn acquire_until(
