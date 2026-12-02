@@ -3,7 +3,7 @@
 //! Every reader acquires its catalogs through the coordinated service, so a
 //! cold or old catalog is recovered instead of silently skipped.
 
-use futures::{StreamExt, stream};
+use futures::{Stream, StreamExt, stream};
 use serde_json::Value;
 use tracing::warn;
 
@@ -16,8 +16,23 @@ use super::{
         AggregateKind, CatalogVisibility, aggregate_item, catalog_items_for_server,
         entries_for_kind,
     },
-    catalog::McpCatalogService,
+    catalog::{AGGREGATE_ACQUISITION_BUDGET, McpCatalogService},
 };
+
+async fn collect_aggregate_snapshots(
+    results: impl Stream<Item = (McpServer, Option<ServerCatalogSnapshot>)>,
+    deadline: tokio::time::Instant,
+) -> Vec<(McpServer, ServerCatalogSnapshot)> {
+    tokio::pin!(results);
+    let mut loaded = Vec::new();
+    while let Ok(Some((server, snapshot))) = tokio::time::timeout_at(deadline, results.next()).await
+    {
+        if let Some(snapshot) = snapshot {
+            loaded.push((server, snapshot));
+        }
+    }
+    loaded
+}
 
 impl McpCatalogService {
     /// The admin and named-server catalog of one server.
@@ -118,28 +133,25 @@ impl McpCatalogService {
     /// aggregate and reported, so a configured server is never dropped
     /// silently.
     async fn acquire_all(&self, servers: &[McpServer]) -> Vec<(McpServer, ServerCatalogSnapshot)> {
-        let service = McpCatalogService::clone(self);
+        let deadline = tokio::time::Instant::now() + AGGREGATE_ACQUISITION_BUDGET;
         let results = stream::iter(servers.iter().cloned())
-            .map(|server| {
-                let service = McpCatalogService::clone(&service);
-                async move {
-                    let acquired = service.acquire(&server).await;
-                    (server, acquired)
-                }
+            .map(|server| async move {
+                let snapshot = self.aggregate_snapshot(&server, deadline).await;
+                (server, snapshot)
             })
-            .buffer_unordered(self.refresh_policy().concurrency)
-            .collect::<Vec<_>>()
-            .await;
-        let mut loaded = Vec::with_capacity(results.len());
-        for (server, acquired) in results {
-            match acquired {
-                Ok(acquired) => loaded.push((server, acquired.snapshot)),
-                Err(err) => warn!(
+            .buffer_unordered(self.refresh_policy().concurrency);
+        let loaded = collect_aggregate_snapshots(results, deadline).await;
+        for server in servers {
+            if !loaded
+                .iter()
+                .any(|(loaded, _)| loaded.server_id == server.server_id)
+            {
+                self.schedule_background_recovery(server);
+                warn!(
                     category = "mcp_catalog_cache",
                     server_name = %server.name,
-                    error = %err,
-                    "MCP server catalog is unavailable; the server is missing from the aggregate catalog"
-                ),
+                    "MCP server catalog is unavailable within the aggregate budget; the server is missing from the aggregate catalog"
+                );
             }
         }
         loaded
