@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import './api'
 import App from './App'
 import './style.css'
+import '@cloudiful/ui/styles.css'
 
 const container = document.getElementById('app')
 if (!container) throw new Error('Application mount element is missing')
