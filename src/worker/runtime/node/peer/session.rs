@@ -354,6 +354,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
     mut stop: tokio::sync::oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     let (out_tx, out_rx) = envelope_channel();
+    out_rx.observe_writer(token.peer(), token.generation());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     if !hub.register_link(&token, out_tx.clone(), shutdown_tx).await {
         return Ok(());

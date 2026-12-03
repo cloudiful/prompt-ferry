@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use anyhow::{anyhow, bail};
 use tokio::sync::{
     Mutex, OwnedRwLockReadGuard, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch,
@@ -747,7 +749,50 @@ struct QueueState {
     available_bytes: usize,
     /// The bytes the queue may hold.
     byte_capacity: usize,
+    progress: WriterSnapshot,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct WriterSnapshot {
+    writer_state: &'static str,
+    in_flight_age_ms: Option<u64>,
+    last_success_age_ms: Option<u64>,
+    successful_writes: u64,
+    observed_high_water_frames: usize,
+    observed_high_water_bytes: usize,
+}
+
+struct WriterProgress {
+    identity: Option<(NodeId, u64)>,
+    state: &'static str,
+    in_flight: Option<Instant>,
+    last_success: Option<Instant>,
+    successes: u64,
+    high_frames: usize,
+    high_bytes: usize,
+    outcome: &'static str,
+}
+
+impl WriterProgress {
+    fn snapshot(&self) -> WriterSnapshot {
+        let now = Instant::now();
+        let age = |at: Instant| {
+            now.saturating_duration_since(at)
+                .as_millis()
+                .min(u64::MAX as u128) as u64
+        };
+        WriterSnapshot {
+            writer_state: self.state,
+            in_flight_age_ms: self.in_flight.map(age),
+            last_success_age_ms: self.last_success.map(age),
+            successful_writes: self.successes,
+            observed_high_water_frames: self.high_frames,
+            observed_high_water_bytes: self.high_bytes,
+        }
+    }
+}
+
+type SharedWriterProgress = Arc<std::sync::Mutex<WriterProgress>>;
 
 /// The bounded, byte-accounted outbound queue of one peer link.
 ///
@@ -759,12 +804,78 @@ pub(crate) struct EnvelopeSender {
     tx: mpsc::Sender<QueuedEnvelope>,
     budget: Arc<Semaphore>,
     capacity: usize,
+    progress: SharedWriterProgress,
 }
 
 /// The receiving side of a peer envelope queue.
-pub(crate) struct EnvelopeReceiver(mpsc::Receiver<QueuedEnvelope>);
+pub(crate) struct EnvelopeReceiver(
+    mpsc::Receiver<QueuedEnvelope>,
+    SharedWriterProgress,
+    Arc<Semaphore>,
+    usize,
+);
+
+impl Drop for EnvelopeReceiver {
+    fn drop(&mut self) {
+        let mut progress = self.1.lock().unwrap_or_else(|err| err.into_inner());
+        let snapshot = progress.snapshot();
+        if progress.state != "not_observed" {
+            progress.state = "ended";
+        }
+        progress.in_flight = None;
+        if let Some((peer, link_generation)) = progress.identity {
+            info!(
+                category = "peer_writer_diag",
+                peer = %peer,
+                link_generation,
+                event = "ended",
+                outcome = progress.outcome,
+                previous_writer_state = snapshot.writer_state,
+                in_flight_age_ms = snapshot.in_flight_age_ms,
+                last_success_observed = snapshot.last_success_age_ms.is_some(),
+                last_success_age_ms = snapshot.last_success_age_ms,
+                successful_writes = snapshot.successful_writes,
+                observed_high_water_frames = snapshot.observed_high_water_frames,
+                observed_high_water_bytes = snapshot.observed_high_water_bytes,
+                pending_frames = self.0.len(),
+                used_bytes = self.3 - self.2.available_permits(),
+                "the observed peer writer ended"
+            );
+        }
+    }
+}
 
 impl EnvelopeReceiver {
+    pub(crate) fn observe_writer(&self, peer: NodeId, generation: u64) {
+        let mut progress = self.1.lock().unwrap_or_else(|err| err.into_inner());
+        progress.identity = Some((peer, generation));
+        progress.state = "not_started";
+    }
+
+    fn report_write(&self, event: &'static str, elapsed: Duration) {
+        let progress = self.1.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((peer, link_generation)) = progress.identity {
+            let snapshot = progress.snapshot();
+            warn!(
+                category = "peer_writer_diag",
+                peer = %peer,
+                link_generation,
+                event,
+                writer_state = snapshot.writer_state,
+                elapsed_ms = elapsed.as_millis().min(u64::MAX as u128) as u64,
+                in_flight_age_ms = snapshot.in_flight_age_ms,
+                last_success_observed = snapshot.last_success_age_ms.is_some(),
+                last_success_age_ms = snapshot.last_success_age_ms,
+                successful_writes = snapshot.successful_writes,
+                pending_frames = self.0.len(),
+                used_bytes = self.3 - self.2.available_permits(),
+                observed_high_water_frames = snapshot.observed_high_water_frames,
+                observed_high_water_bytes = snapshot.observed_high_water_bytes,
+                "the peer send progress was observed"
+            );
+        }
+    }
+
     /// The next queued envelope, or `None` when the link ended.
     pub(crate) async fn recv(&mut self) -> Option<QueuedEnvelope> {
         self.0.recv().await
@@ -779,13 +890,25 @@ pub(crate) fn envelope_channel() -> (EnvelopeSender, EnvelopeReceiver) {
 /// Build a bounded outbound queue with an explicit byte budget.
 pub(crate) fn envelope_channel_with_budget(budget: usize) -> (EnvelopeSender, EnvelopeReceiver) {
     let (tx, rx) = mpsc::channel(PEER_ENVELOPE_BUFFER);
+    let byte_budget = Arc::new(Semaphore::new(budget));
+    let progress = Arc::new(std::sync::Mutex::new(WriterProgress {
+        identity: None,
+        state: "not_observed",
+        in_flight: None,
+        last_success: None,
+        successes: 0,
+        high_frames: 0,
+        high_bytes: 0,
+        outcome: "cancelled",
+    }));
     (
         EnvelopeSender {
             tx,
-            budget: Arc::new(Semaphore::new(budget)),
+            budget: byte_budget.clone(),
             capacity: budget,
+            progress: progress.clone(),
         },
-        EnvelopeReceiver(rx),
+        EnvelopeReceiver(rx, progress, byte_budget, budget),
     )
 }
 
@@ -806,7 +929,9 @@ impl EnvelopeSender {
         self.tx
             .send(QueuedEnvelope { bytes, permit })
             .await
-            .map_err(|_| anyhow!("the peer link closed its outbound queue"))
+            .map_err(|_| anyhow!("the peer link closed its outbound queue"))?;
+        self.observe_queue();
+        Ok(())
     }
 
     /// Queue an envelope without waiting.
@@ -833,10 +958,21 @@ impl EnvelopeSender {
             .try_acquire_many_owned(size as u32)
             .map_err(|_| EnqueueError::BudgetExhausted)?;
         match self.tx.try_send(QueuedEnvelope { bytes, permit }) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.observe_queue();
+                Ok(())
+            }
             Err(mpsc::error::TrySendError::Full(_)) => Err(EnqueueError::QueueFull),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(EnqueueError::QueueClosed),
         }
+    }
+
+    fn observe_queue(&self) {
+        let frames = self.tx.max_capacity() - self.tx.capacity();
+        let bytes = self.capacity - self.budget.available_permits();
+        let mut progress = self.progress.lock().unwrap_or_else(|err| err.into_inner());
+        progress.high_frames = progress.high_frames.max(frames);
+        progress.high_bytes = progress.high_bytes.max(bytes);
     }
 
     /// The safe counters of the queue.
@@ -846,6 +982,11 @@ impl EnvelopeSender {
             frame_capacity: self.tx.max_capacity(),
             available_bytes: self.budget.available_permits(),
             byte_capacity: self.capacity,
+            progress: self
+                .progress
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .snapshot(),
         }
     }
 }
@@ -890,6 +1031,13 @@ fn report_enqueue_refusal(
             frame_capacity = state.frame_capacity,
             available_bytes = state.available_bytes,
             byte_capacity = state.byte_capacity,
+            writer_state = state.progress.writer_state,
+            in_flight_age_ms = state.progress.in_flight_age_ms,
+            last_success_observed = state.progress.last_success_age_ms.is_some(),
+            last_success_age_ms = state.progress.last_success_age_ms,
+            successful_writes = state.progress.successful_writes,
+            observed_high_water_frames = state.progress.observed_high_water_frames,
+            observed_high_water_bytes = state.progress.observed_high_water_bytes,
             "the peer queue is closed"
         ),
         _ => warn!(
@@ -902,6 +1050,13 @@ fn report_enqueue_refusal(
             frame_capacity = state.frame_capacity,
             available_bytes = state.available_bytes,
             byte_capacity = state.byte_capacity,
+            writer_state = state.progress.writer_state,
+            in_flight_age_ms = state.progress.in_flight_age_ms,
+            last_success_observed = state.progress.last_success_age_ms.is_some(),
+            last_success_age_ms = state.progress.last_success_age_ms,
+            successful_writes = state.progress.successful_writes,
+            observed_high_water_frames = state.progress.observed_high_water_frames,
+            observed_high_water_bytes = state.progress.observed_high_water_bytes,
             "the peer queue did not accept the frame"
         ),
     }
@@ -915,11 +1070,56 @@ pub(crate) async fn write_envelopes_to_peer<W: PeerWriter + Send + 'static>(
     mut writer: W,
     mut receiver: EnvelopeReceiver,
 ) -> anyhow::Result<()> {
+    {
+        let mut progress = receiver.1.lock().unwrap_or_else(|err| err.into_inner());
+        progress.state = "idle";
+    }
     while let Some(envelope) = receiver.recv().await {
         let (bytes, permit) = envelope.into_parts();
-        writer.send_binary(bytes).await?;
+        let started = Instant::now();
+        {
+            let mut progress = receiver.1.lock().unwrap_or_else(|err| err.into_inner());
+            progress.state = "writing";
+            progress.in_flight = Some(started);
+        }
+        let send = writer.send_binary(bytes);
+        tokio::pin!(send);
+        let mut deadline = started + Duration::from_secs(5);
+        let result = loop {
+            tokio::select! {
+                biased;
+                result = &mut send => break result,
+                _ = tokio::time::sleep_until(deadline) => {
+                    receiver.report_write("pending", started.elapsed());
+                    deadline = Instant::now() + Duration::from_secs(30);
+                }
+            }
+        };
+        if result.is_err() {
+            receiver
+                .1
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .outcome = "send_error";
+            return result;
+        }
+        {
+            let mut progress = receiver.1.lock().unwrap_or_else(|err| err.into_inner());
+            progress.successes = progress.successes.saturating_add(1);
+            progress.last_success = Some(Instant::now());
+            progress.in_flight = None;
+            progress.state = "idle";
+        }
+        if started.elapsed() >= Duration::from_secs(5) {
+            receiver.report_write("recovered", started.elapsed());
+        }
         drop(permit);
     }
+    receiver
+        .1
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .outcome = "queue_closed";
     Ok(())
 }
 
