@@ -7,7 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ChevronDown, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { RefreshCw, Trash2 } from 'lucide-react'
 import { useLocation } from 'react-router'
 import type {
   RequestRecordFullResponse,
@@ -44,10 +44,8 @@ import {
   type UsageRangeApply,
 } from '@/components/usage/UsageRangePicker'
 import { useStoredPageSize } from '@/components/shared/TablePagination'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useLocale } from '@/lib/i18n'
-import { cn } from '@/lib/utils'
 import { useNotifier } from '@/lib/notifier'
 import { usePageTitle } from '@/lib/router'
 import { useSessionStore } from '@/lib/session'
@@ -470,7 +468,9 @@ export function UsagePage() {
     ? (asyncAction.pendingOrigin(detailActionKey) ?? null)
     : null
   const detailPending = detailPendingOrigin !== null
-  const activeFilterCount = countActiveFilters(filters, scope, category)
+  const advancedCount =
+    countActiveFilters(filters, scope, category) -
+    (filters.search?.trim() ? 1 : 0)
 
   async function refreshAll(): Promise<void> {
     const anchor = new Date()
@@ -541,6 +541,12 @@ export function UsagePage() {
     setScope(next)
     setFirst(0)
     setFilters((current) => usageFiltersForScope(current, category, next))
+  }
+
+  function resetFilters(): void {
+    setFilters(createDefaultUsageFilters())
+    setScope(DEFAULT_USAGE_SCOPE)
+    setFirst(0)
   }
 
   function changeSort(field: string): void {
@@ -775,41 +781,6 @@ export function UsagePage() {
       data-usage-category={category}
     >
       <HeaderActions>
-        {mode === 'records' && (
-          <Button
-            aria-controls="usage-advanced-filters"
-            aria-expanded={filtersOpen}
-            aria-label={
-              activeFilterCount > 0
-                ? t('advancedFiltersActive', { count: activeFilterCount })
-                : t('advancedFilters')
-            }
-            data-usage-advanced-filters
-            onClick={() => setFiltersOpen((open) => !open)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <SlidersHorizontal aria-hidden="true" className="size-4" />
-            <span>{t('advancedFilters')}</span>
-            {activeFilterCount > 0 && (
-              <Badge
-                className="h-4 min-w-4 px-1 text-[10px]"
-                data-usage-active-filters={activeFilterCount}
-                variant="secondary"
-              >
-                {activeFilterCount}
-              </Badge>
-            )}
-            <ChevronDown
-              aria-hidden="true"
-              className={cn(
-                'size-4 transition-transform',
-                filtersOpen && 'rotate-180',
-              )}
-            />
-          </Button>
-        )}
         <UsageRangePicker
           end={end}
           onApply={applyRange}
@@ -854,22 +825,20 @@ export function UsagePage() {
         />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-3">
-          <div
-            data-usage-filter-panel
-            hidden={!filtersOpen}
-            id="usage-advanced-filters"
-          >
-            <RequestRecordsToolbar
-              category={category}
-              facets={facets}
-              filters={filters}
-              isAdmin={isAdmin}
-              onFilters={changeFilters}
-              onScope={changeScope}
-              onSearch={changeSearch}
-              scope={scope}
-            />
-          </div>
+          <RequestRecordsToolbar
+            appliedCount={advancedCount}
+            category={category}
+            expanded={filtersOpen}
+            facets={facets}
+            filters={filters}
+            isAdmin={isAdmin}
+            onExpandedChange={setFiltersOpen}
+            onFilters={changeFilters}
+            onReset={resetFilters}
+            onScope={changeScope}
+            onSearch={changeSearch}
+            scope={scope}
+          />
           <RequestRecordsTable
             category={category}
             first={currentFirst}
