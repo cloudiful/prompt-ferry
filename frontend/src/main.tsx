@@ -3,6 +3,7 @@ import './api'
 import App from './App'
 import './style.css'
 import '@cloudiful/ui/styles.css'
+import '@cloudiful/ui/table.css'
 
 const container = document.getElementById('app')
 if (!container) throw new Error('Application mount element is missing')

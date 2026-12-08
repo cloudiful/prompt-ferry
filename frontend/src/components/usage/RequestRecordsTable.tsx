@@ -5,17 +5,19 @@ import {
   ChartNoAxesColumn,
   ChevronsUpDown,
 } from 'lucide-react'
+import { useTable } from '@tanstack/react-table'
+import { DataTableView, TablePagination } from '@cloudiful/ui/table'
 import type { RequestRecordListRow } from '@/generated/admin-api'
 import {
-  DataTable,
+  dataTableFeatures,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import { TablePagination } from '@/components/shared/TablePagination'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RequestRecordsStateChips } from '@/components/usage/RequestRecordsStateChips'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
+import { useThemeMode } from '@/lib/theme'
 import {
   formatUsageDate,
   formatUsageInstant,
@@ -135,6 +137,7 @@ export function RequestRecordsTable({
   total,
 }: RequestRecordsTableProps) {
   const { locale, t } = useLocale()
+  const { mode } = useThemeMode()
   const timeZone = useDisplayTimeZone()
   const views = useMemo(() => records.map(createUsageRecordView), [records])
   const state = { field: sortField, order: sortOrder }
@@ -311,39 +314,75 @@ export function RequestRecordsTable({
 
   const emptyLabel =
     category === 'ai' ? t('noRequestRecords') : t('noMcpCallRecords')
+  const emptyMessage = loading ? t('loading') : emptyLabel
+  const currentPage = Math.floor(first / rows) + 1
+
+  const table = useTable({
+    features: dataTableFeatures,
+    columns,
+    data: views,
+    getRowId: (record) => String(record.record_id),
+  })
+
+  const labels = {
+    previous: t('paginationPrevious'),
+    next: t('paginationNext'),
+    pageSize: t('paginationPageSize'),
+    page: (page: number) => t('paginationPage', { page }),
+    goToPage: (page: number) =>
+      t(page === currentPage ? 'paginationPageCurrent' : 'paginationPage', {
+        page,
+      }),
+  }
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      <DataTable
-        busy={loading}
-        cellAttributes={({ column }) => ({
-          className: `${NOWRAP_COLUMNS.has(column.id) ? 'whitespace-nowrap' : 'whitespace-normal'} ${COLUMN_WIDTHS[column.id] ?? ''}`,
-          'data-usage-cell': column.id,
-        })}
-        className={category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]'}
-        columns={columns}
-        data={views}
-        emptyLabel={emptyLabel}
-        getRowId={(record) => String(record.record_id)}
-        headerAttributes={({ id }) => {
-          const field = COLUMN_SORT_FIELDS[id]
-          return {
-            className: `whitespace-nowrap ${COLUMN_WIDTHS[id] ?? ''}`,
-            'data-usage-column': id,
-            ...(field ? { 'aria-sort': usageAriaSort(state, field) } : {}),
-          }
-        }}
-        label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
-        rowAttributes={(record) => ({
-          'data-usage-record-row': record.record_id,
-        })}
-      />
+      {views.length === 0 ? (
+        <div
+          className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground"
+          role={loading ? 'status' : undefined}
+        >
+          {emptyMessage}
+        </div>
+      ) : (
+        <DataTableView
+          busy={loading}
+          cellProps={(cell) => ({
+            className: `${NOWRAP_COLUMNS.has(cell.column.id) ? 'whitespace-nowrap' : 'whitespace-normal'} ${COLUMN_WIDTHS[cell.column.id] ?? ''}`,
+            'data-usage-cell': cell.column.id,
+          })}
+          emptyContent={emptyMessage}
+          headerProps={(header) => {
+            const id = header.column.id
+            const field = COLUMN_SORT_FIELDS[id]
+            return {
+              className: `whitespace-nowrap ${COLUMN_WIDTHS[id] ?? ''}`,
+              'data-usage-column': id,
+              ...(field ? { 'aria-sort': usageAriaSort(state, field) } : {}),
+            }
+          }}
+          label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+          rowProps={(row) => ({
+            'data-usage-record-row': row.original.record_id,
+          })}
+          table={table}
+          tableProps={{
+            className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
+          }}
+          theme={mode}
+        />
+      )}
       <TablePagination
-        first={first}
-        onChange={(change) => onPage(change.first, change.rows)}
+        className="border-t px-3"
+        label={t('paginationPageCurrent', { page: currentPage })}
+        labels={labels}
+        onPageChange={(index) => onPage(index * rows, rows)}
+        onPageSizeChange={(size) => onPage(0, size)}
+        pageCount={Math.ceil(total / rows)}
+        pageIndex={Math.floor(first / rows)}
+        pageSize={rows}
         pageSizeOptions={USAGE_PAGE_SIZE_OPTIONS}
-        rows={rows}
-        total={total}
+        theme={mode}
       />
     </div>
   )
