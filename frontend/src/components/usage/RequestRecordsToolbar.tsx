@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
+import { FilterBar } from '@cloudiful/ui/filter'
 import type { RequestRecordFacets } from '@/generated/admin-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +16,7 @@ import {
   createUsageStateOptions,
 } from '@/models/usage'
 import { useLocale } from '@/lib/i18n'
+import { useThemeMode } from '@/lib/theme'
 import type { UsageCategory, UsageFilters, UsageScope } from '@/lib/usage-model'
 
 /** The internal "no filter" value; it never reaches the store filters. */
@@ -65,11 +67,15 @@ function FilterSelect({
 }
 
 type RequestRecordsToolbarProps = {
+  appliedCount: number
   category: UsageCategory
+  expanded: boolean
   facets: RequestRecordFacets
   filters: UsageFilters
   isAdmin: boolean
+  onExpandedChange: (expanded: boolean) => void
   onFilters: (patch: Partial<UsageFilters>) => void
+  onReset: () => void
   onScope: (scope: UsageScope) => void
   onSearch: (search: string | null) => void
   scope: UsageScope
@@ -84,16 +90,21 @@ type RequestRecordsToolbarProps = {
  * the internal "any" sentinel cannot leak into the request query.
  */
 export function RequestRecordsToolbar({
+  appliedCount,
   category,
+  expanded,
   facets,
   filters,
   isAdmin,
+  onExpandedChange,
   onFilters,
+  onReset,
   onScope,
   onSearch,
   scope,
 }: RequestRecordsToolbarProps) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
   const [search, setSearch] = useState(filters.search ?? '')
   const committed = useRef(filters.search ?? '')
 
@@ -121,14 +132,143 @@ export function RequestRecordsToolbar({
     onSearch(next === '' ? null : next)
   }
 
+  function resetAll(): void {
+    setSearch('')
+    committed.current = ''
+    onReset()
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <FilterBar
+      actions={
+        <Button onClick={resetAll} size="sm" type="button" variant="outline">
+          {t('resetFilters')}
+        </Button>
+      }
+      advanced={{
+        appliedCount,
+        appliedCountLabel: (count) => t('advancedFiltersActive', { count }),
+        content: (
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              ariaLabel={t('allClientKeys')}
+              name="client_key_id"
+              onChange={(value) =>
+                onFilters({
+                  client_key_id: value === null ? null : Number(value),
+                })
+              }
+              options={facetOptions.request_client_key_options.map(
+                (option) => ({
+                  label: option.label,
+                  value: String(option.value),
+                }),
+              )}
+              placeholder={t('allClientKeys')}
+              value={
+                filters.client_key_id === null
+                  ? null
+                  : String(filters.client_key_id)
+              }
+            />
+            {isAdmin && (
+              <FilterSelect
+                ariaLabel={t('allUsers')}
+                name="user"
+                onChange={(value) => onFilters({ user: value })}
+                options={facetOptions.request_user_options.map((option) => ({
+                  label: option.label,
+                  value: String(option.value),
+                }))}
+                placeholder={t('allUsers')}
+                value={filters.user}
+              />
+            )}
+            <FilterSelect
+              ariaLabel={category === 'ai' ? t('allModels') : t('mcpServer')}
+              name="model"
+              onChange={(value) => onFilters({ model: value })}
+              options={facetOptions.request_model_options.map((option) => ({
+                label: option.label,
+                value: String(option.value),
+              }))}
+              placeholder={category === 'ai' ? t('allModels') : t('mcpServer')}
+              value={filters.model}
+            />
+            {category === 'mcp' && (
+              <Select
+                onValueChange={(value) => onScope(value as UsageScope)}
+                value={scope}
+              >
+                <SelectTrigger
+                  aria-label={t('mcpScope')}
+                  className="w-40"
+                  data-usage-filter="scope"
+                  size="sm"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="service">
+                    {t('mcpScopeService')}
+                  </SelectItem>
+                  <SelectItem value="gateway">
+                    {t('mcpScopeGateway')}
+                  </SelectItem>
+                  <SelectItem value="all">{t('mcpScopeAll')}</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+            <FilterSelect
+              ariaLabel={t('allStatus')}
+              name="request_state"
+              onChange={(value) => onFilters({ request_state: value })}
+              options={facetOptions.request_state_options.map((option) => ({
+                label: option.label,
+                value: String(option.value),
+              }))}
+              placeholder={t('allStatus')}
+              value={filters.request_state}
+            />
+            {category === 'ai' && (
+              <FilterSelect
+                ariaLabel={t('allRedactionStates')}
+                name="redaction_applied"
+                onChange={(value) =>
+                  onFilters({
+                    redaction_applied: value === null ? null : value === 'true',
+                  })
+                }
+                options={facetOptions.request_redaction_options.map(
+                  (option) => ({
+                    label: option.label,
+                    value: String(option.value),
+                  }),
+                )}
+                placeholder={t('allRedactionStates')}
+                value={
+                  filters.redaction_applied === null
+                    ? null
+                    : String(filters.redaction_applied)
+                }
+              />
+            )}
+          </div>
+        ),
+        expanded,
+        label: t('advancedFilters'),
+        onExpandedChange,
+      }}
+      label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+      theme={mode}
+    >
       <div className="relative min-w-64 flex-1">
         <Search
           aria-hidden="true"
           className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
+          aria-label={t('search')}
           className="pl-8"
           data-usage-toolbar-search
           onChange={(event) => setSearch(event.target.value)}
@@ -141,99 +281,6 @@ export function RequestRecordsToolbar({
           value={search}
         />
       </div>
-      <FilterSelect
-        ariaLabel={t('allClientKeys')}
-        name="client_key_id"
-        onChange={(value) =>
-          onFilters({
-            client_key_id: value === null ? null : Number(value),
-          })
-        }
-        options={facetOptions.request_client_key_options.map((option) => ({
-          label: option.label,
-          value: String(option.value),
-        }))}
-        placeholder={t('allClientKeys')}
-        value={
-          filters.client_key_id === null ? null : String(filters.client_key_id)
-        }
-      />
-      {isAdmin && (
-        <FilterSelect
-          ariaLabel={t('allUsers')}
-          name="user"
-          onChange={(value) => onFilters({ user: value })}
-          options={facetOptions.request_user_options.map((option) => ({
-            label: option.label,
-            value: String(option.value),
-          }))}
-          placeholder={t('allUsers')}
-          value={filters.user}
-        />
-      )}
-      <FilterSelect
-        ariaLabel={category === 'ai' ? t('allModels') : t('mcpServer')}
-        name="model"
-        onChange={(value) => onFilters({ model: value })}
-        options={facetOptions.request_model_options.map((option) => ({
-          label: option.label,
-          value: String(option.value),
-        }))}
-        placeholder={category === 'ai' ? t('allModels') : t('mcpServer')}
-        value={filters.model}
-      />
-      {category === 'mcp' && (
-        <Select
-          onValueChange={(value) => onScope(value as UsageScope)}
-          value={scope}
-        >
-          <SelectTrigger
-            aria-label={t('mcpScope')}
-            className="w-40"
-            data-usage-filter="scope"
-            size="sm"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="service">{t('mcpScopeService')}</SelectItem>
-            <SelectItem value="gateway">{t('mcpScopeGateway')}</SelectItem>
-            <SelectItem value="all">{t('mcpScopeAll')}</SelectItem>
-          </SelectContent>
-        </Select>
-      )}
-      <FilterSelect
-        ariaLabel={t('allStatus')}
-        name="request_state"
-        onChange={(value) => onFilters({ request_state: value })}
-        options={facetOptions.request_state_options.map((option) => ({
-          label: option.label,
-          value: String(option.value),
-        }))}
-        placeholder={t('allStatus')}
-        value={filters.request_state}
-      />
-      {category === 'ai' && (
-        <FilterSelect
-          ariaLabel={t('allRedactionStates')}
-          name="redaction_applied"
-          onChange={(value) =>
-            onFilters({
-              redaction_applied: value === null ? null : value === 'true',
-            })
-          }
-          options={facetOptions.request_redaction_options.map((option) => ({
-            label: option.label,
-            value: String(option.value),
-          }))}
-          placeholder={t('allRedactionStates')}
-          value={
-            filters.redaction_applied === null
-              ? null
-              : String(filters.redaction_applied)
-          }
-        />
-      )}
-    </div>
+    </FilterBar>
   )
 }
