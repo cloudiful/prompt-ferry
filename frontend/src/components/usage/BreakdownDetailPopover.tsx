@@ -3,10 +3,11 @@ import { Info } from 'lucide-react'
 import type { RequestRecordOverviewBreakdownRow } from '@/generated/admin-api'
 import { Button } from '@/components/ui/button'
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
 import {
   Table,
   TableBody,
@@ -265,119 +266,124 @@ export function BreakdownDetailPopover({
       : totalWidth
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={title}
-          className="text-muted-foreground"
-          onClick={(event) => event.stopPropagation()}
-          size="icon-xs"
-          type="button"
-          variant="ghost"
+    <span className="contents" onClick={(event) => event.stopPropagation()}>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button
+            aria-label={title}
+            className="text-muted-foreground"
+            size="icon-xs"
+            type="button"
+            variant="ghost"
+          >
+            <Info aria-hidden="true" />
+          </Button>
+        </DialogTrigger>
+        <DialogContent
+          aria-describedby={undefined}
+          className="max-h-[70vh] gap-0 overflow-auto bg-popover p-0 text-popover-foreground sm:max-w-[calc(100vw-2rem)]"
+          data-usage-popover-intrinsic-width={totalWidth}
+          style={{ width: popoverWidth }}
         >
-          <Info aria-hidden="true" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="max-h-[50vh] w-auto max-w-[calc(100vw-2rem)] overflow-auto p-0"
-        data-usage-popover-intrinsic-width={totalWidth}
-        style={{ width: popoverWidth }}
-      >
-        <div className="border-b px-3 py-2 text-xs font-semibold">{title}</div>
-        {group.entries.length === 0 ? (
-          <div className="px-3 py-6 text-xs text-muted-foreground">
-            {t('overviewUpstreamEmpty')}
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <Table style={{ width: totalWidth, tableLayout: 'fixed' }}>
-                <TableHeader>
-                  <TableRow>
-                    {allColumns.map((column) => (
-                      <TableHead
-                        className={
-                          column.pinned
-                            ? 'sticky z-10 bg-popover whitespace-normal'
-                            : 'whitespace-normal'
-                        }
-                        key={column.key}
-                        style={{
-                          left: pinnedLeft.get(column.key),
-                          maxWidth: column.width,
-                          minWidth: column.width,
-                          width: column.width,
-                        }}
-                      >
-                        {column.header}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shown.map((entry) => (
-                    <TableRow key={entry.key}>
-                      {allColumns.map((column) => {
-                        const value = column.render(entry)
-                        return (
-                          <TableCell
-                            className={
-                              column.pinned
-                                ? 'sticky z-10 bg-popover'
-                                : undefined
-                            }
-                            key={column.key}
-                            style={{
-                              left: pinnedLeft.get(column.key),
-                              maxWidth: column.width,
-                              minWidth: column.width,
-                              width: column.width,
-                            }}
-                            title={value}
-                          >
-                            <span className="block truncate">{value}</span>
-                          </TableCell>
-                        )
-                      })}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+          <DialogTitle className="border-b px-3 py-4 pr-10 text-xs">
+            {title}
+          </DialogTitle>
+          {group.entries.length === 0 ? (
+            <div className="px-3 py-6 text-xs text-muted-foreground">
+              {t('overviewUpstreamEmpty')}
             </div>
-            {folded.length > 0 && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs"
-                data-usage-zero-token-footer={reveal ? 'expanded' : 'collapsed'}
-              >
-                <span className="text-muted-foreground">
-                  {reveal
-                    ? t('overviewZeroTokenCount', {
-                        count: hiddenRequestCount,
-                      })
-                    : t('overviewZeroTokenHidden', {
-                        count: hiddenRequestCount,
-                      })}
-                </span>
-                <Button
-                  aria-expanded={reveal}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setReveal((current) => !current)
-                  }}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  {reveal
-                    ? t('overviewZeroTokenHide')
-                    : t('overviewZeroTokenReveal')}
-                </Button>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <Table style={{ width: totalWidth, tableLayout: 'fixed' }}>
+                  <TableHeader>
+                    <TableRow>
+                      {allColumns.map((column) => (
+                        <TableHead
+                          className={
+                            column.pinned
+                              ? 'sticky z-10 bg-popover whitespace-normal'
+                              : 'whitespace-normal'
+                          }
+                          key={column.key}
+                          style={{
+                            left: pinnedLeft.get(column.key),
+                            maxWidth: column.width,
+                            minWidth: column.width,
+                            width: column.width,
+                          }}
+                        >
+                          {column.header}
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {shown.map((entry) => (
+                      <TableRow key={entry.key}>
+                        {allColumns.map((column) => {
+                          const value = column.render(entry)
+                          return (
+                            <TableCell
+                              className={
+                                column.pinned
+                                  ? 'sticky z-10 bg-popover'
+                                  : undefined
+                              }
+                              key={column.key}
+                              style={{
+                                left: pinnedLeft.get(column.key),
+                                maxWidth: column.width,
+                                minWidth: column.width,
+                                width: column.width,
+                              }}
+                              title={value}
+                            >
+                              <span className="block truncate">{value}</span>
+                            </TableCell>
+                          )
+                        })}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-            )}
-          </>
-        )}
-      </PopoverContent>
-    </Popover>
+              {folded.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs"
+                  data-usage-zero-token-footer={
+                    reveal ? 'expanded' : 'collapsed'
+                  }
+                >
+                  <span className="text-muted-foreground">
+                    {reveal
+                      ? t('overviewZeroTokenCount', {
+                          count: hiddenRequestCount,
+                        })
+                      : t('overviewZeroTokenHidden', {
+                          count: hiddenRequestCount,
+                        })}
+                  </span>
+                  <Button
+                    aria-expanded={reveal}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setReveal((current) => !current)
+                    }}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {reveal
+                      ? t('overviewZeroTokenHide')
+                      : t('overviewZeroTokenReveal')}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </span>
   )
 }
