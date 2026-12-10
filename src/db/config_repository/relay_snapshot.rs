@@ -6,32 +6,16 @@
 
 use anyhow::Result;
 
-use super::relay_snapshot_map;
-use super::{PostgresConfigRepository, SqliteConfigRepository};
+use super::ConfigRepository;
 use crate::bridge::protocol::{ClientRoute, RelayIpPolicy};
 
 impl super::ConfigRepository {
-    /// Look up the relay IP whitelist setting (PostgreSQL or SQLite).
+    /// Look up the relay IP whitelist setting.
     pub async fn get_relay_ip_policy(&self) -> Result<RelayIpPolicy> {
-        match self {
-            Self::Postgres(pg) => {
-                crate::db::get_json_setting::<RelayIpPolicy>(pg.pool(), "relay_ip_whitelist")
-                    .await
-                    .map(|policy| policy.unwrap_or_default())
-            }
-            Self::Sqlite(sqlite) => {
-                let setting = sqlite
-                    .store
-                    .get_setting("relay_ip_whitelist")
-                    .await
-                    .map_err(|err| anyhow::anyhow!("{err}"))?;
-                Ok(match setting {
-                    Some(setting) => {
-                        relay_snapshot_map::policy_from_settings(std::slice::from_ref(&setting))
-                    }
-                    None => RelayIpPolicy::default(),
-                })
-            }
+        {
+            crate::db::get_json_setting::<RelayIpPolicy>(self.pool(), "relay_ip_whitelist")
+                .await
+                .map(|policy| policy.unwrap_or_default())
         }
     }
 }
@@ -86,13 +70,10 @@ pub fn content_fingerprint<T: serde::Serialize>(value: &T) -> Result<u64> {
 }
 
 pub async fn build_snapshot_keys(repo: &super::ConfigRepository) -> Result<Vec<ClientRoute>> {
-    match repo {
-        super::ConfigRepository::Postgres(pg) => build_snapshot_keys_postgres(pg).await,
-        super::ConfigRepository::Sqlite(sqlite) => build_snapshot_keys_sqlite(sqlite).await,
-    }
+    build_snapshot_keys_postgres(repo).await
 }
 
-async fn build_snapshot_keys_postgres(pg: &PostgresConfigRepository) -> Result<Vec<ClientRoute>> {
+async fn build_snapshot_keys_postgres(pg: &ConfigRepository) -> Result<Vec<ClientRoute>> {
     let keys = crate::db::snapshot_keys(pg.pool()).await?;
     Ok(keys
         .into_iter()
@@ -103,15 +84,6 @@ async fn build_snapshot_keys_postgres(pg: &PostgresConfigRepository) -> Result<V
             route_id: key.route_id.to_string(),
         })
         .collect())
-}
-
-async fn build_snapshot_keys_sqlite(sqlite: &SqliteConfigRepository) -> Result<Vec<ClientRoute>> {
-    let snapshot = sqlite
-        .store
-        .load_snapshot(&sqlite.manager)
-        .await
-        .map_err(|err| anyhow::anyhow!("{err}"))?;
-    Ok(relay_snapshot_map::build_snapshot_keys_sqlite(&snapshot))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
  *
  * One save owns the `setting:sharedValkey` key, so a double click sends one
  * PATCH. The URL is write-only: an empty draft keeps the stored value and the
- * explicit clear switch sends the `clear` patch. Every save reports the
+ * stored URL cannot be cleared. Every save reports the
  * desired revision while this worker keeps its applied revision until restart.
  */
 
@@ -28,7 +28,6 @@ export const SHARED_VALKEY_KEY = settingKey('sharedValkey')
 
 export type SharedValkeyForm = {
   url: string
-  clear: boolean
   ttl_seconds: number
 }
 
@@ -37,16 +36,14 @@ export function sharedValkeyFormFromResponse(
 ): SharedValkeyForm {
   return {
     url: '',
-    clear: false,
     ttl_seconds: response?.ttl_seconds ?? 86400,
   }
 }
 
-/** The PATCH body: an empty draft keeps the stored URL, the switch clears it. */
+/** The PATCH body: an empty draft keeps the required stored URL. */
 export function sharedValkeyFormToPatch(
   form: SharedValkeyForm,
 ): SharedValkeySecretPatch | undefined {
-  if (form.clear) return { mode: 'clear' }
   const url = form.url.trim()
   return url === '' ? undefined : { mode: 'replace', value: url }
 }

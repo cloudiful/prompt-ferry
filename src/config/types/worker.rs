@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::storage::StorageBackend;
-
 use super::{BridgeEncryptionMode, McpWarmupMode, NativeApi, WorkerTlsMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,7 +17,6 @@ pub struct WorkerConfig {
     pub connect_timeout_seconds: u64,
     pub admin_bind: String,
     pub database_url: String,
-    pub standalone_database_path: String,
     pub bootstrap_admin_login: String,
     pub bootstrap_admin_password: String,
     pub tls_mode: WorkerTlsMode,
@@ -84,7 +81,6 @@ impl Default for WorkerConfig {
             connect_timeout_seconds: 30,
             admin_bind: "127.0.0.1:8789".to_string(),
             database_url: String::new(),
-            standalone_database_path: String::new(),
             bootstrap_admin_login: "admin".to_string(),
             bootstrap_admin_password: String::new(),
             tls_mode: WorkerTlsMode::Auto,
@@ -134,19 +130,11 @@ impl WorkerConfig {
         resolve_worker_identity(&self.worker_identity, &hostname, &self.admin_bind)
     }
 
-    pub(crate) fn storage_backend(&self) -> StorageBackend {
-        if self.database_url.trim().is_empty() {
-            StorageBackend::Sqlite
-        } else {
-            StorageBackend::Postgres
-        }
-    }
-
     /// PostgreSQL personal MCP OAuth needs an explicitly configured shared
     /// encryption key so every worker can decrypt the same grants; the
     /// persisted file-local fallback must never be silently used for it.
     pub(crate) fn mcp_oauth_shared_key_missing(&self) -> bool {
-        self.storage_backend().is_postgres() && self.effective_encryption_key().trim().is_empty()
+        !self.database_url.trim().is_empty() && self.effective_encryption_key().trim().is_empty()
     }
 }
 
@@ -216,8 +204,8 @@ mod tests {
 
     #[test]
     fn mcp_oauth_requires_a_shared_key_only_for_postgres() {
-        let sqlite = WorkerConfig::default();
-        assert!(!sqlite.mcp_oauth_shared_key_missing());
+        let edge = WorkerConfig::default();
+        assert!(!edge.mcp_oauth_shared_key_missing());
 
         let postgres = WorkerConfig {
             database_url: "postgres://localhost/prompt_ferry".to_string(),

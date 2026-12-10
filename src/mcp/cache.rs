@@ -30,7 +30,6 @@ pub(crate) use lease::RefreshLease;
 pub const MCP_CATALOG_VALKEY_KEY_PREFIX: &str = "pfy:mcp-catalog:";
 
 /// The coordinator namespace of one stored catalog envelope.
-const CATALOG_NAMESPACE: &str = "mcp-catalog";
 
 /// Atomically read the current catalog envelope, initializing an absent one
 /// with a tombstone so every peer shares the same baseline.
@@ -156,13 +155,6 @@ pub(super) enum CacheBackend {
         manager: ConnectionManager,
         ttl_seconds: u64,
     },
-    Sqlite(SqliteCatalogBackend),
-}
-
-#[derive(Clone)]
-pub(super) struct SqliteCatalogBackend {
-    pub(super) coordinator: crate::standalone_config::StandaloneCoordinatorStore,
-    pub(super) ttl_seconds: u64,
 }
 
 type FailureBackoff = Arc<RwLock<HashMap<(Uuid, DateTime<Utc>), Instant>>>;
@@ -213,20 +205,9 @@ impl McpCatalogCache {
         _config: &WorkerConfig,
         shared: &SharedValkeyConfig,
     ) -> anyhow::Result<Self> {
-        Self::from_config_with_sqlite(_config, shared, None).await
-    }
-
-    pub async fn from_config_with_sqlite(
-        _config: &WorkerConfig,
-        shared: &SharedValkeyConfig,
-        sqlite_pool: Option<sqlx::SqlitePool>,
-    ) -> anyhow::Result<Self> {
         let url = shared.url_or_empty().trim();
         let ttl_seconds = shared.ttl_seconds();
         if url.is_empty() {
-            if let Some(pool) = sqlite_pool {
-                return Ok(Self::sqlite(pool, ttl_seconds, "valkey_not_configured"));
-            }
             return Ok(Self::new());
         }
 
@@ -265,27 +246,6 @@ impl McpCatalogCache {
             failure_backoff: Arc::new(RwLock::new(HashMap::new())),
             coordinator: Arc::new(CatalogRefreshCoordinator::new()),
         })
-    }
-
-    fn sqlite(pool: sqlx::SqlitePool, ttl_seconds: u64, reason: &str) -> Self {
-        warn!(
-            backend = "sqlite",
-            reason,
-            scope = "single-host",
-            network_filesystem_safe = false,
-            "using WAL-backed SQLite MCP catalog cache"
-        );
-        Self {
-            backend: CacheBackend::Sqlite(SqliteCatalogBackend {
-                coordinator: crate::standalone_config::StandaloneCoordinatorStore::new(pool),
-                ttl_seconds: ttl_seconds.max(1),
-            }),
-            local: Arc::new(RwLock::new(HashMap::new())),
-            policy: CatalogFreshnessPolicy::production(),
-            refresh_registry: LocalRefreshRegistry::default(),
-            failure_backoff: Arc::new(RwLock::new(HashMap::new())),
-            coordinator: Arc::new(CatalogRefreshCoordinator::new()),
-        }
     }
 
     /// Read one catalog and classify it against the serving-age policy.
@@ -342,24 +302,7 @@ impl McpCatalogCache {
                     lookup,
                 })
             }
-            CacheBackend::Sqlite(store) => {
-                let key = server.server_id.to_string();
-                let payload = store
-                    .coordinator
-                    .get_or_insert(
-                        CATALOG_NAMESPACE,
-                        &key,
-                        &tombstone_payload(),
-                        store.ttl_seconds,
-                    )
-                    .await
-                    .map_err(|err| anyhow!("failed to read the SQLite catalog baseline: {err}"))?;
-                let lookup = self.adopt_shared(&payload, server).await;
-                Ok(CatalogBaseline {
-                    token: BaselineToken::Shared(payload),
-                    lookup,
-                })
-            }
+
             CacheBackend::Valkey {
                 manager,
                 ttl_seconds,
@@ -423,24 +366,7 @@ impl McpCatalogCache {
                 slot.entry = Some(stored_from_stored(&stored));
                 Ok(true)
             }
-            (CacheBackend::Sqlite(store), BaselineToken::Shared(expected)) => {
-                let payload = serde_json::to_string(&stored)?;
-                let replaced = store
-                    .coordinator
-                    .replace_if_current(
-                        CATALOG_NAMESPACE,
-                        &server.server_id.to_string(),
-                        expected,
-                        &payload,
-                        store.ttl_seconds,
-                    )
-                    .await?;
-                if replaced {
-                    self.insert_local(server.server_id, stored_from_stored(&stored))
-                        .await;
-                }
-                Ok(replaced)
-            }
+
             (
                 CacheBackend::Valkey {
                     manager,
@@ -482,20 +408,7 @@ impl McpCatalogCache {
         let tombstone = tombstone_payload();
         match &self.backend {
             CacheBackend::Local => {}
-            CacheBackend::Sqlite(store) => {
-                if let Err(err) = store
-                    .coordinator
-                    .put(
-                        CATALOG_NAMESPACE,
-                        &server_id.to_string(),
-                        &tombstone,
-                        store.ttl_seconds,
-                    )
-                    .await
-                {
-                    warn!(error = %err, server_id = %server_id, "failed to write the MCP catalog tombstone to SQLite");
-                }
-            }
+
             CacheBackend::Valkey {
                 manager,
                 ttl_seconds,
@@ -515,7 +428,7 @@ impl McpCatalogCache {
     ///
     /// The lease is the cross-worker ownership token for one catalog refresh:
     /// Valkey uses `SET NX EX` with a token-safe compare-and-delete release,
-    /// SQLite reuses the standalone coordinator leases, and the in-memory
+    /// The in-memory
     /// backend falls back to an in-process single-flight registry because no
     /// shared coordination is available there.
     pub(crate) async fn try_acquire_refresh_lease(
@@ -610,27 +523,6 @@ impl McpCatalogCache {
                     // baseline instead of serving stale data.
                     Err(err) => {
                         warn!(error = %err, server_id = %server.server_id, "failed to read MCP catalog from valkey; the shared authority is unavailable");
-                        self.clear_local(server.server_id).await;
-                        None
-                    }
-                }
-            }
-            CacheBackend::Sqlite(store) => {
-                match store
-                    .coordinator
-                    .get(CATALOG_NAMESPACE, &server.server_id.to_string())
-                    .await
-                {
-                    Ok(Some(value)) => self.adopt_shared_ref(&value, server).await,
-                    Ok(None) => {
-                        self.clear_local(server.server_id).await;
-                        None
-                    }
-                    // See the Valkey branch: a shared backend that cannot be
-                    // read must not fall back to a local copy whose current
-                    // revision is unknown.
-                    Err(err) => {
-                        warn!(error = %err, server_id = %server.server_id, "failed to read MCP catalog from SQLite; the shared authority is unavailable");
                         self.clear_local(server.server_id).await;
                         None
                     }
@@ -733,27 +625,7 @@ impl McpCatalogCache {
     async fn write_shared(&self, server_id: Uuid, stored: &StoredCatalog) {
         match &self.backend {
             CacheBackend::Local => {}
-            CacheBackend::Sqlite(store) => {
-                let payload = match serde_json::to_string(stored) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        warn!(error = %err, server_id = %server_id, "failed to serialize MCP catalog for SQLite");
-                        return;
-                    }
-                };
-                if let Err(err) = store
-                    .coordinator
-                    .put(
-                        CATALOG_NAMESPACE,
-                        &server_id.to_string(),
-                        &payload,
-                        store.ttl_seconds,
-                    )
-                    .await
-                {
-                    warn!(error = %err, server_id = %server_id, "failed to write MCP catalog to SQLite");
-                }
-            }
+
             CacheBackend::Valkey {
                 manager,
                 ttl_seconds,

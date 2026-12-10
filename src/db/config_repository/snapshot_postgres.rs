@@ -30,10 +30,7 @@ pub(super) async fn read(
     manager: Option<&RelaySecretManager>,
     users: Vec<UserSnapshot>,
 ) -> Result<SnapshotDomains> {
-    let pool = repository
-        .as_postgres()
-        .context("postgres configuration snapshot requires a postgres repository")?
-        .clone();
+    let pool = repository.pool().clone();
 
     let client_keys = read_client_keys(&pool, &users).await?;
     let endpoints = read_endpoints(repository, &pool).await?;

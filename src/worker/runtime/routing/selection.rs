@@ -105,8 +105,7 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
             candidate, now_min
         )));
     }
-    if services.standalone_state().is_none()
-        && candidate.routing_strategy == db::ModelRouteRoutingStrategy::ResponsesSessionAffinity
+    if candidate.routing_strategy == db::ModelRouteRoutingStrategy::ResponsesSessionAffinity
         && (request.path == "/v1/responses" || request.path == "/v1/chat/completions")
     {
         let selected =

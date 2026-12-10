@@ -81,35 +81,6 @@ impl FailClosedMonitor {
 }
 
 #[cfg(test)]
-#[derive(Clone, Default)]
-pub(super) struct AdminExecutionLifecycle {
-    tracker: Option<crate::worker_admin::state::AdminExecutionTracker>,
-}
-
-#[cfg(test)]
-impl AdminExecutionLifecycle {
-    pub(super) fn monitor_tracker(
-        &self,
-    ) -> Option<crate::worker_admin::state::AdminExecutionTracker> {
-        self.tracker.clone()
-    }
-    pub(super) async fn wait_for_idle(&self, budget: Duration) -> usize {
-        match &self.tracker {
-            Some(tracker) => tracker.wait_for_idle(budget).await,
-            None => 0,
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn without_postgres_runtime_state(
-        tracker: crate::worker_admin::state::AdminExecutionTracker,
-    ) -> Self {
-        Self {
-            tracker: Some(tracker),
-        }
-    }
-}
-
-#[cfg(test)]
 async fn cancel_in_flight_requests(runtime_state: &WorkerRuntimeState) {
     let requests = {
         let cancellations = runtime_state.request_cancellations.lock().await;

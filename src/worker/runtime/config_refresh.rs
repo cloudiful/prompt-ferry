@@ -184,7 +184,6 @@ async fn reconcile_node_config(
             continue;
         }
         invalidate_configuration_caches(state).await?;
-        warn_shared_valkey_restart(state).await?;
         applied.commit(after_publish);
         info!(
             revision = after_publish,
@@ -204,21 +203,6 @@ async fn reconcile_node_config(
 async fn invalidate_configuration_caches(state: &AdminState) -> anyhow::Result<()> {
     for server in db::list_mcp_servers(&state.pool).await? {
         state.mcp_catalog_service.invalidate(server.server_id).await;
-    }
-    Ok(())
-}
-
-/// Report a shared Valkey change without switching the active configuration.
-async fn warn_shared_valkey_restart(state: &AdminState) -> anyhow::Result<()> {
-    let desired = db::desired_shared_valkey_revision(&state.pool).await?;
-    let applied = state.shared_valkey.revision();
-    if crate::db::config_revision::shared_valkey_restart_required(desired, applied) {
-        warn!(
-            applied_revision = ?applied,
-            desired_revision = ?desired,
-            "the shared Valkey configuration changed; a coordinated restart is required \
-             and the active configuration is unchanged"
-        );
     }
     Ok(())
 }

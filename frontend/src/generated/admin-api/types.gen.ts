@@ -2147,7 +2147,7 @@ export type SharedValkeySettingsResponse = {
     restart_required: boolean;
     ttl_seconds: number;
     url_masked?: string | null;
-    workers_restart_required: number;
+    workers_restart_required: number | null;
 };
 
 export type StreamDeltaBatchingSettings = {

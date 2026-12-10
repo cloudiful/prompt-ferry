@@ -3,8 +3,8 @@
 
 pub(super) mod command_code {
     use crate::{
+        db::config as config_models,
         db::{EndpointProvider, EndpointRegion},
-        standalone_config,
         worker_admin_types::{
             CanonicalQuotaWindow, CanonicalQuotaWindowKind, CommandCodeBalances,
             CommandCodeWindowUsage, SubscriptionWindowAvailability, TokenPlanKeyUsage,
@@ -69,17 +69,14 @@ pub(super) mod command_code {
 
     #[test]
     fn standalone_provider_round_trips_command_code() {
-        let serialized = serde_json::to_value(standalone_config::EndpointProvider::CommandCode)
+        let serialized = serde_json::to_value(config_models::EndpointProvider::CommandCode)
             .expect("serialize standalone provider");
         assert_eq!(serialized, json!("command_code"));
-        let deserialized: standalone_config::EndpointProvider =
+        let deserialized: config_models::EndpointProvider =
             serde_json::from_value(json!("command_code")).expect("deserialize standalone provider");
-        assert_eq!(
-            deserialized,
-            standalone_config::EndpointProvider::CommandCode
-        );
+        assert_eq!(deserialized, config_models::EndpointProvider::CommandCode);
         assert!(
-            serde_json::from_value::<standalone_config::EndpointProvider>(json!("legacy-unknown"))
+            serde_json::from_value::<config_models::EndpointProvider>(json!("legacy-unknown"))
                 .is_err()
         );
     }
@@ -327,7 +324,7 @@ pub(super) mod command_code {
 pub(super) mod deepseek {
     use crate::{
         db::EndpointProvider,
-        standalone_config,
+        db::config as config_models,
         worker_admin_types::{DeepSeekBalance, DeepSeekCurrencyBalance, TokenPlanKeyUsage},
     };
     use serde_json::json;
@@ -361,19 +358,18 @@ pub(super) mod deepseek {
 
     #[test]
     fn standalone_provider_round_trips_deepseek() {
-        let serialized = serde_json::to_value(standalone_config::EndpointProvider::DeepSeek)
+        let serialized = serde_json::to_value(config_models::EndpointProvider::DeepSeek)
             .expect("serialize standalone provider");
         assert_eq!(serialized, json!("deepseek"));
-        let deserialized: standalone_config::EndpointProvider =
+        let deserialized: config_models::EndpointProvider =
             serde_json::from_value(json!("deepseek")).expect("deserialize standalone provider");
-        assert_eq!(deserialized, standalone_config::EndpointProvider::DeepSeek);
+        assert_eq!(deserialized, config_models::EndpointProvider::DeepSeek);
         assert!(
-            serde_json::from_value::<standalone_config::EndpointProvider>(json!("legacy-unknown"))
+            serde_json::from_value::<config_models::EndpointProvider>(json!("legacy-unknown"))
                 .is_err()
         );
         assert!(
-            serde_json::from_value::<standalone_config::EndpointProvider>(json!("deep_seek"))
-                .is_err()
+            serde_json::from_value::<config_models::EndpointProvider>(json!("deep_seek")).is_err()
         );
     }
 
@@ -472,7 +468,7 @@ pub(super) mod deepseek {
 pub(super) mod glm {
     use crate::{
         db::EndpointProvider,
-        standalone_config,
+        db::config as config_models,
         worker_admin_types::{GlmWindowUsage, TokenPlanKeyUsage},
     };
     use serde_json::json;
@@ -541,12 +537,12 @@ pub(super) mod glm {
 
     #[test]
     fn standalone_provider_round_trips_glm() {
-        let serialized = serde_json::to_value(standalone_config::EndpointProvider::Glm)
+        let serialized = serde_json::to_value(config_models::EndpointProvider::Glm)
             .expect("serialize standalone provider");
         assert_eq!(serialized, json!("glm"));
-        let deserialized: standalone_config::EndpointProvider =
+        let deserialized: config_models::EndpointProvider =
             serde_json::from_value(json!("glm")).expect("deserialize standalone provider");
-        assert_eq!(deserialized, standalone_config::EndpointProvider::Glm);
+        assert_eq!(deserialized, config_models::EndpointProvider::Glm);
         // The standalone enum is the source of truth for the 0015
         // migration CHECK; the wire value must be exactly `glm` so
         // existing rows survive an open() that re-applies 0015.
@@ -557,7 +553,7 @@ pub(super) mod glm {
 pub(super) mod opencode_go {
     use crate::{
         db::EndpointProvider,
-        standalone_config,
+        db::config as config_models,
         worker_admin_types::{OpencodeGoWindowUsage, TokenPlanKeyUsage},
     };
     use serde_json::json;
@@ -598,17 +594,14 @@ pub(super) mod opencode_go {
 
     #[test]
     fn standalone_provider_round_trips_opencode_go() {
-        let serialized = serde_json::to_value(standalone_config::EndpointProvider::OpencodeGo)
+        let serialized = serde_json::to_value(config_models::EndpointProvider::OpencodeGo)
             .expect("serialize standalone provider");
         assert_eq!(serialized, json!("opencode_go"));
-        let deserialized: standalone_config::EndpointProvider =
+        let deserialized: config_models::EndpointProvider =
             serde_json::from_value(json!("opencode_go")).expect("deserialize standalone provider");
-        assert_eq!(
-            deserialized,
-            standalone_config::EndpointProvider::OpencodeGo
-        );
+        assert_eq!(deserialized, config_models::EndpointProvider::OpencodeGo);
         assert!(
-            serde_json::from_value::<standalone_config::EndpointProvider>(json!("legacy-unknown"))
+            serde_json::from_value::<config_models::EndpointProvider>(json!("legacy-unknown"))
                 .is_err()
         );
     }
@@ -668,7 +661,7 @@ pub(super) mod opencode_go {
 pub(super) mod openrouter {
     use crate::{
         db::EndpointProvider,
-        standalone_config,
+        db::config as config_models,
         worker_admin_types::{OpenRouterBalance, OpenRouterSpend, TokenPlanKeyUsage},
     };
     use serde_json::json;
@@ -710,17 +703,14 @@ pub(super) mod openrouter {
 
     #[test]
     fn standalone_provider_round_trips_openrouter() {
-        let serialized = serde_json::to_value(standalone_config::EndpointProvider::OpenRouter)
+        let serialized = serde_json::to_value(config_models::EndpointProvider::OpenRouter)
             .expect("serialize standalone provider");
         assert_eq!(serialized, json!("openrouter"));
-        let deserialized: standalone_config::EndpointProvider =
+        let deserialized: config_models::EndpointProvider =
             serde_json::from_value(json!("openrouter")).expect("deserialize standalone provider");
-        assert_eq!(
-            deserialized,
-            standalone_config::EndpointProvider::OpenRouter
-        );
+        assert_eq!(deserialized, config_models::EndpointProvider::OpenRouter);
         assert!(
-            serde_json::from_value::<standalone_config::EndpointProvider>(json!("legacy-unknown"))
+            serde_json::from_value::<config_models::EndpointProvider>(json!("legacy-unknown"))
                 .is_err()
         );
     }

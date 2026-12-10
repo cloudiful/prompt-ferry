@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useStore } from '@tanstack/react-form'
-import { FileUp, LoaderCircle, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import { FileUp, LoaderCircle, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -19,14 +19,11 @@ type ConfigArchiveImportCardProps = {
   file: ConfigArchiveImportFile | null
   form: ConfigArchiveImportForm
   hasPreview: boolean
-  onClearUnavailable: () => void
   onPassphraseChange: () => void
   onRemoveFile: () => void
   onRequestApply: () => void
   onSelectFile: (file: File) => void
   pending: boolean
-  unavailable: boolean
-  unavailableMessage: string
 }
 
 /**
@@ -44,14 +41,11 @@ export function ConfigArchiveImportCard({
   file,
   form,
   hasPreview,
-  onClearUnavailable,
   onPassphraseChange,
   onRemoveFile,
   onRequestApply,
   onSelectFile,
   pending,
-  unavailable,
-  unavailableMessage,
 }: ConfigArchiveImportCardProps) {
   const { t, locale } = useLocale()
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -80,7 +74,7 @@ export function ConfigArchiveImportCard({
         onSubmit={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          if (pending || unavailable) return
+          if (pending) return
           void form.handleSubmit()
         }}
       >
@@ -170,7 +164,7 @@ export function ConfigArchiveImportCard({
             </span>
           ) : null}
           <Button
-            disabled={!previewEnabled || unavailable}
+            disabled={!previewEnabled}
             id="settings-config-archive-preview"
             size="sm"
             type="submit"
@@ -179,7 +173,7 @@ export function ConfigArchiveImportCard({
             {t('configArchivePreviewAction')}
           </Button>
           <Button
-            disabled={!hasPreview || pending || unavailable}
+            disabled={!hasPreview || pending}
             id="settings-config-archive-apply"
             onClick={onRequestApply}
             size="sm"
@@ -189,31 +183,7 @@ export function ConfigArchiveImportCard({
           </Button>
         </div>
 
-        {unavailable ? (
-          <p className="m-0 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-            <TriangleAlert
-              aria-hidden="true"
-              className="mt-0.5 size-3.5 shrink-0 text-warning"
-            />
-            <span className="min-w-0 break-words">
-              {unavailableMessage
-                ? `${t('error')}: ${unavailableMessage}`
-                : t('error')}
-            </span>
-            <Button
-              id="settings-config-archive-import-retry"
-              onClick={onClearUnavailable}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              <RefreshCw aria-hidden="true" />
-              {t('retry')}
-            </Button>
-          </p>
-        ) : null}
-
-        {!unavailable && error ? (
+        {error ? (
           <p
             className="m-0 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
             id="settings-config-archive-import-error"

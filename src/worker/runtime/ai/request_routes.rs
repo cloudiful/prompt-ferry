@@ -21,16 +21,6 @@ pub(super) async fn resolve_route(
     services: &RuntimeServices,
     request_ctx: &RequestExecutionContext,
 ) -> anyhow::Result<RouteResolution> {
-    if let Some(state) = services.standalone_state() {
-        return Box::pin(resolve_standalone_route(
-            request,
-            config,
-            services,
-            request_ctx,
-            state,
-        ))
-        .await;
-    }
     let Some(state) = services.admin_state() else {
         return Box::pin(resolve_no_state_route(config, request)).await;
     };
@@ -42,52 +32,6 @@ pub(super) async fn resolve_route(
         state,
     ))
     .await
-}
-
-async fn resolve_standalone_route(
-    request: &BufferedBridgeRequest,
-    config: &WorkerConfig,
-    services: &RuntimeServices,
-    request_ctx: &RequestExecutionContext,
-    state: &crate::worker::runtime::standalone::StandaloneRuntimeState,
-) -> anyhow::Result<RouteResolution> {
-    let user_id = request_ctx.user_id.or(request.user_id).unwrap_or_default();
-    let snapshot = state.snapshot().await;
-    // Issue #1004 P1: the standalone deployment keeps its OAuth tokens in the
-    // same SQLite store, so the token-id existence query hydrates the
-    // non-secret subscription eligibility flag for the candidate targets.
-    let subscription_endpoints = state
-        .config_repository()
-        .list_endpoint_oauth_token_ids()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
-    if let Some(candidate) = crate::worker::runtime::standalone::standalone_model_route_candidate(
-        &snapshot,
-        user_id,
-        request_ctx.request_model.as_deref(),
-        &subscription_endpoints,
-    ) {
-        let selected = select_route_for_candidate(
-            services,
-            request_ctx,
-            &candidate,
-            request,
-            user_id,
-            request.client_key_hash.as_deref(),
-        )
-        .await?
-        .ok_or_else(|| anyhow!("route not found"))?;
-        return Ok(RouteResolution::Ready {
-            route: Box::new(selected.route),
-            quota_probe: selected.quota_probe,
-        });
-    }
-    Ok(RouteResolution::Ready {
-        route: Box::new(default_route_for_user(config, user_id)),
-        quota_probe: None,
-    })
 }
 
 async fn resolve_no_state_route(

@@ -235,6 +235,7 @@ pub struct AdminState {
     /// The shared Valkey revision this process resolved at startup. A newer
     /// database revision means the process is stale until it restarts.
     pub shared_valkey: SharedValkeyConfig,
+    pub node_registry: Arc<crate::node_registry::NodeRegistry>,
     pub relay_senders: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<BridgeMessage>>>>,
     /// The newest configuration snapshot published for the peer links.
     ///
@@ -526,6 +527,7 @@ pub struct AdminStateInit {
     pub mcp_allowed_origins: Vec<String>,
     pub endpoint_model_cache: EndpointModelCache,
     pub shared_valkey: SharedValkeyConfig,
+    pub node_registry: Arc<crate::node_registry::NodeRegistry>,
 }
 
 impl AdminState {
@@ -542,6 +544,7 @@ impl AdminState {
             config_repository,
             replay_cache: init.replay_cache,
             shared_valkey: init.shared_valkey,
+            node_registry: init.node_registry,
             relay_senders: Arc::new(Mutex::new(HashMap::new())),
             peer_snapshot: peer_snapshot_watch(),
             configured_relays: Arc::new(init.configured_relays),
@@ -576,22 +579,6 @@ impl AdminState {
         self.relay_secret_manager
             .as_ref()
             .ok_or_else(|| anyhow!("relay secret manager is not configured"))
-    }
-
-    pub fn sqlite_capability_unavailable(&self) -> Response {
-        error(
-            StatusCode::NOT_IMPLEMENTED,
-            "capability_unavailable",
-            "this Admin API capability is not available with SQLite yet",
-        )
-    }
-
-    pub fn capability_unavailable(&self, capability: crate::db::Capability) -> Response {
-        error(
-            StatusCode::NOT_IMPLEMENTED,
-            capability.as_code(),
-            capability.description(),
-        )
     }
 
     pub fn with_user_store(mut self, user_store: UserStore) -> Self {

@@ -11,7 +11,7 @@ use crate::relay_secrets::{EncryptedSecretEnvelope, RelaySecretManager};
 
 const PAGE_SIZE: u64 = 100;
 const REKEY_LOCK_KEY: i64 = 8_675_309_064;
-const FENCING: &str = "Registry-only fencing; operator must stop old nodes, and pre-protocol binaries cannot be fenced.";
+const FENCING: &str = "Transaction-owned modern node barrier and legacy-row guard; operator must stop old nodes, and pre-protocol binaries cannot be fenced.";
 
 #[derive(Debug, Default)]
 pub struct OwnerRekeyReport {
@@ -420,6 +420,15 @@ pub async fn rekey_database(
         )
         .await
         .map_err(|_| failure())?;
+    if apply {
+        if let Err(error) =
+            super::gate::acquire_rekey_fence(&tx, std::time::Duration::from_secs(5)).await
+        {
+            let _ = tx.rollback().await;
+            return Err(error);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    }
     acquire(&tx).await?;
     if apply {
         lock(&tx, "SET LOCAL lock_timeout = '2s'").await?;

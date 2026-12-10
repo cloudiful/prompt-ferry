@@ -135,7 +135,7 @@ export const settingsMessages = {
     settingsConfigArchive: '配置归档',
     sharedValkeyTitle: '共享 Valkey',
     sharedValkeyHint:
-      '共享 Valkey 只由数据库配置；修改后需要协调重启所有 node，不会在线热替换。',
+      '数据库 node 必须使用共享 Valkey；修改配置会停止旧配置的 node，需要协调重启，不会在线热替换。',
     sharedValkeyUrl: 'Valkey URL',
     sharedValkeyUrlHelp:
       '留空保持不变。URL 在数据库中以加密形式保存，读取时只回显脱敏地址。',
@@ -144,12 +144,14 @@ export const settingsMessages = {
     sharedValkeyTtlHelp:
       '重放快照、会话、MCP 缓存与请求租约的共享有效期，60 到 2592000 秒。',
     sharedValkeyConfigured: '已配置',
-    sharedValkeyNotConfigured: '未配置（单 node 降级模式）',
+    sharedValkeyNotConfigured: '未配置（数据库 node 无法启动）',
+    sharedValkeyWorkersUnknown: '需要重启的在线 node 数量暂时未知。',
     sharedValkeyClear: '清除已保存的 URL',
     sharedValkeyClearHelp: '保存后所有 node 重启前仍使用旧的已生效配置。',
-    sharedValkeySaved: '共享 Valkey 配置已保存，node 需要重启后生效',
+    sharedValkeySaved: '共享 Valkey 配置已保存',
     sharedValkeySaveFailed: '保存共享 Valkey 配置失败',
-    sharedValkeyRestartRequired: '当前 node 仍在旧配置上运行，需要重启。',
+    sharedValkeyRestartRequired:
+      '配置版本已变更，当前 node 将停止服务，需要重启。',
     sharedValkeyWorkersRestart: '需要重启的在线 node：{count}',
     sharedValkeyRevision: '已生效版本 {applied} / 期望版本 {desired}',
     sharedValkeyUnavailable: '当前环境不支持共享 Valkey 配置。',
@@ -313,7 +315,7 @@ export const settingsMessages = {
     settingsConfigArchive: 'Config archive',
     sharedValkeyTitle: 'Shared Valkey',
     sharedValkeyHint:
-      'Shared Valkey is configured only in the database; editing it requires a coordinated node restart, never a hot swap.',
+      'Database nodes require shared Valkey; changing its configuration stops nodes on the old revision and requires a coordinated restart, never a hot swap.',
     sharedValkeyUrl: 'Valkey URL',
     sharedValkeyUrlHelp:
       'Leave blank to keep the stored URL. The URL is encrypted in the database and only a masked address is returned.',
@@ -322,14 +324,16 @@ export const settingsMessages = {
     sharedValkeyTtlHelp:
       'Shared lifetime of replay snapshots, sessions, MCP caches and request leases, 60 to 2592000 seconds.',
     sharedValkeyConfigured: 'Configured',
-    sharedValkeyNotConfigured: 'Not configured (single-node degraded mode)',
+    sharedValkeyNotConfigured: 'Not configured (database nodes cannot start)',
+    sharedValkeyWorkersUnknown:
+      'Online node restart count is temporarily unknown.',
     sharedValkeyClear: 'Clear the stored URL',
     sharedValkeyClearHelp:
       'After saving, every node keeps its applied configuration until it restarts.',
-    sharedValkeySaved: 'Shared Valkey settings saved; nodes must restart',
+    sharedValkeySaved: 'Shared Valkey settings saved',
     sharedValkeySaveFailed: 'Failed to save shared Valkey settings',
     sharedValkeyRestartRequired:
-      'This node still runs the previous configuration and must restart.',
+      'The configuration revision changed; this node is stopping and must restart.',
     sharedValkeyWorkersRestart: 'Online nodes requiring a restart: {count}',
     sharedValkeyRevision: 'Applied revision {applied} / desired {desired}',
     sharedValkeyUnavailable:

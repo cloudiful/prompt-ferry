@@ -154,7 +154,8 @@ pub struct SharedValkeySettingsResponse {
     pub desired_revision: Option<i64>,
     pub applied_revision: Option<i64>,
     pub restart_required: bool,
-    pub workers_restart_required: i64,
+    #[schema(required = true)]
+    pub workers_restart_required: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

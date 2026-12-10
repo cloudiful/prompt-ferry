@@ -47,17 +47,6 @@ pub fn select_config_app_name() -> Result<&'static str> {
     Ok(CONFIG_APP_NAME)
 }
 
-pub fn resolve_standalone_database_path(configured_path: &str) -> Result<PathBuf> {
-    resolve_standalone_database_path_from(configured_path, |key| env::var_os(key))
-}
-
-/// Resolve the local raw-payload object directory. An explicit configuration
-/// value always wins; otherwise the deterministic default lives under the
-/// platform data root next to the standalone database.
-pub fn resolve_raw_object_store_local_dir(configured_dir: &str) -> Result<PathBuf> {
-    resolve_raw_object_store_local_dir_from(configured_dir, |key| env::var_os(key))
-}
-
 /// Resolve a named runtime data file (encryption key, bootstrap admin
 /// password) under `<data-root>/<app-name>/`.
 pub fn prompt_ferry_data_file(file_name: &str) -> Result<PathBuf> {
@@ -150,33 +139,6 @@ fn private_file_options() -> std::fs::OpenOptions {
         options.write(true);
         options
     }
-}
-
-fn resolve_raw_object_store_local_dir_from(
-    configured_dir: &str,
-    get_env: impl Fn(&str) -> Option<OsString>,
-) -> Result<PathBuf> {
-    let configured_dir = configured_dir.trim();
-    if !configured_dir.is_empty() {
-        return Ok(PathBuf::from(configured_dir));
-    }
-    Ok(data_root_from(get_env)?
-        .join(CONFIG_APP_NAME)
-        .join("raw-objects"))
-}
-
-fn resolve_standalone_database_path_from(
-    configured_path: &str,
-    get_env: impl Fn(&str) -> Option<OsString>,
-) -> Result<PathBuf> {
-    let configured_path = configured_path.trim();
-    if !configured_path.is_empty() {
-        return Ok(PathBuf::from(configured_path));
-    }
-
-    Ok(data_root_from(get_env)?
-        .join(CONFIG_APP_NAME)
-        .join("worker.sqlite3"))
 }
 
 fn default_config_path(app_name: &str) -> Result<PathBuf> {
@@ -283,54 +245,4 @@ fn config_root_from(get_env: impl Fn(&str) -> Option<OsString>) -> Result<PathBu
     env_path_with(&get_env, "XDG_CONFIG_HOME")
         .or_else(|| env_path_with(get_env, "HOME").map(|path| path.join(".config")))
         .ok_or_else(|| anyhow!("failed to resolve config directory from XDG_CONFIG_HOME or HOME"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_standalone_database_path_from;
-    use std::ffi::OsString;
-    use std::path::PathBuf;
-
-    #[cfg(unix)]
-    #[test]
-    fn standalone_database_path_trims_explicit_override() {
-        assert_eq!(
-            resolve_standalone_database_path_from("  ./state/worker.sqlite3  ", |_| None).unwrap(),
-            PathBuf::from("./state/worker.sqlite3")
-        );
-    }
-
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    #[test]
-    fn standalone_database_path_uses_xdg_data_home_by_default() {
-        assert_eq!(
-            resolve_standalone_database_path_from("", |key| {
-                (key == "XDG_DATA_HOME").then(|| OsString::from("/tmp/prompt-ferry-data"))
-            })
-            .unwrap(),
-            PathBuf::from("/tmp/prompt-ferry-data/prompt-ferry/worker.sqlite3")
-        );
-    }
-
-    #[test]
-    fn raw_object_store_local_dir_trims_explicit_override() {
-        use crate::runtime_env::resolve_raw_object_store_local_dir_from;
-        assert_eq!(
-            resolve_raw_object_store_local_dir_from("  /var/lib/pf/raw  ", |_| None).unwrap(),
-            PathBuf::from("/var/lib/pf/raw")
-        );
-    }
-
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    #[test]
-    fn raw_object_store_local_dir_defaults_under_xdg_data_home() {
-        use crate::runtime_env::resolve_raw_object_store_local_dir_from;
-        assert_eq!(
-            resolve_raw_object_store_local_dir_from("", |key| {
-                (key == "XDG_DATA_HOME").then(|| OsString::from("/tmp/prompt-ferry-data"))
-            })
-            .unwrap(),
-            PathBuf::from("/tmp/prompt-ferry-data/prompt-ferry/raw-objects")
-        );
-    }
 }

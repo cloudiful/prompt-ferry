@@ -192,7 +192,6 @@ pub(super) async fn build_request_context(
     .with_client_key_identity(client_key_id, client_key_label);
     let request_lease = services.runtime_state.spawn_request_lease_guard(
         services.admin_state(),
-        services.standalone_state(),
         request_ctx.request_id,
         request_ctx.created_at,
     );
@@ -283,20 +282,7 @@ pub(super) async fn prepare_upstream(
     let upstream_redaction_enabled =
         crate::redact::redaction_enabled_for_user(execution.request.user_id.filter(|id| *id > 0));
     let prior_session = if upstream_redaction_enabled {
-        let Some(state) = services.admin_state() else {
-            let context = execution.response_context(services);
-            Box::pin(send_failure(
-                services,
-                &context,
-                &execution.request.request_id,
-                StatusCode::NOT_IMPLEMENTED,
-                "sqlite_raw_payload_retention_unavailable",
-                "SQLite MCP upstream redaction session persistence is unavailable".to_string(),
-                "SQLite MCP upstream redaction session persistence is unavailable".to_string(),
-            ))
-            .await;
-            return None;
-        };
+        let state = services.admin_state()?;
         match load_prior_session(state, execution.conversation_id).await {
             Ok(session) => session,
             Err(err) => {

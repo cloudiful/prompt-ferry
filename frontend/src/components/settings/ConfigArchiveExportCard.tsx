@@ -1,10 +1,10 @@
 import { useStore } from '@tanstack/react-form'
 import { Button } from '@/components/ui/button'
-import { LoaderCircle, RefreshCw } from 'lucide-react'
+import { LoaderCircle } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SettingsCard } from '@/components/settings/SettingsCard'
-import { Download, TriangleAlert } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { useLocale } from '@/lib/i18n'
 import {
   configArchiveExportEnabled,
@@ -17,11 +17,8 @@ import type { ConfigArchiveExportForm } from '@/lib/config-archive'
 type ConfigArchiveExportCardProps = {
   error: string
   form: ConfigArchiveExportForm
-  onClearUnavailable: () => void
   pending: boolean
   summary: ConfigArchiveExportSummary | null
-  unavailable: boolean
-  unavailableMessage: string
 }
 
 /**
@@ -36,11 +33,8 @@ type ConfigArchiveExportCardProps = {
 export function ConfigArchiveExportCard({
   error,
   form,
-  onClearUnavailable,
   pending,
   summary,
-  unavailable,
-  unavailableMessage,
 }: ConfigArchiveExportCardProps) {
   const { t, locale } = useLocale()
   const passphrase = useStore(form.store, (state) => state.values.passphrase)
@@ -53,7 +47,7 @@ export function ConfigArchiveExportCard({
         onSubmit={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          if (pending || unavailable) return
+          if (pending) return
           void form.handleSubmit()
         }}
       >
@@ -70,7 +64,7 @@ export function ConfigArchiveExportCard({
                 <Input
                   autoComplete="new-password"
                   className="h-8 text-sm"
-                  disabled={pending || unavailable}
+                  disabled={pending}
                   id="settings-config-archive-passphrase"
                   name="settings-config-archive-passphrase"
                   onChange={(event) => field.handleChange(event.target.value)}
@@ -95,10 +89,7 @@ export function ConfigArchiveExportCard({
               </span>
             ) : null}
             <Button
-              disabled={
-                !configArchiveExportEnabled({ passphrase, pending }) ||
-                unavailable
-              }
+              disabled={!configArchiveExportEnabled({ passphrase, pending })}
               id="settings-config-archive-export"
               size="sm"
               type="submit"
@@ -109,31 +100,7 @@ export function ConfigArchiveExportCard({
           </div>
         </div>
 
-        {unavailable ? (
-          <p className="m-0 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-            <TriangleAlert
-              aria-hidden="true"
-              className="mt-0.5 size-3.5 shrink-0 text-warning"
-            />
-            <span className="min-w-0 break-words">
-              {unavailableMessage
-                ? `${t('error')}: ${unavailableMessage}`
-                : t('error')}
-            </span>
-            <Button
-              id="settings-config-archive-export-retry"
-              onClick={onClearUnavailable}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              <RefreshCw aria-hidden="true" />
-              {t('retry')}
-            </Button>
-          </p>
-        ) : null}
-
-        {!unavailable && error ? (
+        {error ? (
           <p
             className="m-0 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
             id="settings-config-archive-export-error"

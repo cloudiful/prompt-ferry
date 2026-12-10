@@ -1,6 +1,5 @@
 //! Worker registry lifecycle: admit the process before it serves, keep the
-//! registry row current while it is live, and mark the process stopped on
-//! shutdown.
+//! Valkey lease current while it is live, and release it after shutdown.
 //!
 //! Admission is a gate: the identity is claimed before any service starts,
 //! and a collision is rejected immediately instead of being retried while the
@@ -9,7 +8,7 @@
 //!
 //! The lease is bounded from the admission instant: the heartbeat task and
 //! the watchdog both measure the remaining lease against the last successful
-//! heartbeat, so a stalled or failing database stops the worker before
+//! heartbeat, so a stalled or failing Valkey operation stops the worker before
 //! another process can claim the identity.
 
 use std::sync::{
@@ -23,7 +22,7 @@ use tracing::{info, warn};
 
 use super::lifecycle::RuntimeControl;
 use crate::config::WorkerConfig;
-use crate::db;
+use crate::node_registry::{Admission, HEARTBEAT, LEASE, NodeRegistry, Ownership};
 
 /// How long a failed heartbeat may be retried while the registry row is
 /// still proven to be live.
@@ -32,17 +31,15 @@ use crate::db;
 /// heartbeat, so a retry is only allowed while the remaining lease covers it.
 const HEARTBEAT_RETRY_GRACE_SECONDS: u64 = 5;
 
-/// Upper bound for one registry database operation.
+/// Upper bound for one complete Valkey connection/script operation.
 ///
-/// A stalled query must not keep the worker alive past its lease, so every
-/// registry read and write is bounded.
-const REGISTRY_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+/// A stalled operation must not keep the worker alive past its lease.
+const REGISTRY_OPERATION_TIMEOUT: Duration = crate::node_registry::OPERATION_TIMEOUT;
 
 /// Upper bound for one whole heartbeat attempt.
 ///
-/// A heartbeat reads the desired configuration revision and then writes the
-/// heartbeat, so it spends up to two operation deadlines before it is known
-/// to have succeeded.
+/// The conservative whole-attempt safety budget is retained independently of
+/// the shorter Valkey operation deadline.
 const REGISTRY_HEARTBEAT_BUDGET: Duration = Duration::from_secs(10);
 
 /// How often the lease watchdog checks the remaining lease.
@@ -65,9 +62,9 @@ pub(super) fn may_retry_heartbeat(elapsed_since_success: Duration, lease: Durati
 
 /// Whether the remaining lease still covers a heartbeat that is in flight.
 ///
-/// The renewal timestamp is taken before the database write, so the local
+/// The renewal timestamp is taken before the Valkey operation, so the local
 /// estimate of the remaining lease is never longer than the lease the
-/// database grants. The budget also covers the operation deadline of the
+/// Valkey grants. The budget also covers the operation deadline of the
 /// heartbeat and the interval of the watchdog, so the worker stops before
 /// the recorded lease can expire.
 pub(super) fn lease_covers_heartbeat(
@@ -118,10 +115,14 @@ impl LeaseTracker {
         }
     }
 
+    pub(super) fn is_usable(&self, admitted_at: Instant) -> bool {
+        may_retry_heartbeat(self.elapsed_since_success(admitted_at), LEASE)
+    }
+
     /// Record a successful heartbeat.
     ///
-    /// The instant is the one taken before the database write, so the measured
-    /// lease is never longer than the lease the database granted.
+    /// The instant is the one taken before the Valkey operation, so the measured
+    /// lease is never longer than the lease the Valkey granted.
     fn record_success(&self, admitted_at: Instant, renewal_instant: Instant) {
         let elapsed = renewal_instant
             .saturating_duration_since(admitted_at)
@@ -140,69 +141,59 @@ impl LeaseTracker {
 
 /// Admit this process to the worker registry.
 ///
-/// The admission is atomic: the identity and the bootstrap capacity are
-/// checked under a database lock, so a second process with the same identity
-/// is rejected instead of taking the row over. The rejection is immediate;
-/// the operator retries after the previous incarnation expired.
-///
-/// The returned instant is the admission instant: the registry row expires
-/// relative to the heartbeat the admission wrote, so every later lease
-/// calculation starts here.
+/// The identity is claimed atomically in Valkey. Recovery quarantine waits
+/// without serving; a live identity collision is rejected immediately.
+/// The ownership carries the operation-start instant for conservative local validity.
 pub(super) async fn admit_worker(
-    pool: &sqlx::PgPool,
+    registry: &NodeRegistry,
     config: &WorkerConfig,
     control: &RuntimeControl,
-    coordination: db::CoordinationSnapshot,
-) -> anyhow::Result<Instant> {
+) -> anyhow::Result<Ownership> {
     let worker_id = config.resolved_worker_identity();
-    let role = "node";
-    let version = env!("CARGO_PKG_VERSION").to_string();
-    let incarnation = control.worker_instance_id();
-    let restart_required = match db::desired_shared_valkey_revision(pool).await {
-        Ok(desired) => desired.is_some_and(|desired| coordination.revision != Some(desired)),
-        Err(err) => {
-            warn!(error = %err, "failed to read the desired shared configuration revision");
-            false
+    loop {
+        if control.is_fail_closed() {
+            anyhow::bail!("node admission cancelled");
         }
-    };
-    // The admission instant is taken before the registration writes the first
-    // heartbeat, so the local lease is never longer than the database lease.
-    let admitted_at = Instant::now();
-    let outcome = db::register_worker(
-        pool,
-        &worker_id,
-        role,
-        &version,
-        incarnation,
-        coordination,
-        restart_required,
-    )
-    .await?;
-    match outcome {
-        db::RegisterOutcome::Registered => {
-            info!(%worker_id, "node admitted to the registry");
-            Ok(admitted_at)
+        let result = tokio::select! {
+            result = registry.admit(&worker_id, control.worker_instance_id()) => result?,
+            _ = control.wait_for_shutdown() => anyhow::bail!("node admission cancelled"),
+        };
+        match result {
+            Admission::Granted(owner) => {
+                if control.is_fail_closed()
+                    || !may_retry_heartbeat(owner.operation_started.elapsed(), owner.granted)
+                {
+                    anyhow::bail!("node admission no longer usable");
+                }
+                info!(%worker_id, "node admitted to Valkey registry");
+                return Ok(owner);
+            }
+            Admission::Warming(remaining) => {
+                info!(
+                    remaining_seconds = remaining.as_secs(),
+                    "node registry recovery quarantine"
+                );
+                tokio::select! {
+                    _ = tokio::time::sleep(remaining.min(Duration::from_secs(5))) => {},
+                    _ = control.wait_for_shutdown() => anyhow::bail!("node admission cancelled"),
+                }
+            }
+            Admission::Collision => {
+                anyhow::bail!("another live node owns the identity '{worker_id}'")
+            }
+            Admission::Fenced => {
+                anyhow::bail!("node registry rejected stale configuration or ownership")
+            }
         }
-        db::RegisterOutcome::IdentityCollision => Err(anyhow::anyhow!(
-            "another live node owns the identity '{worker_id}'; retry after it expired"
-        )),
-        db::RegisterOutcome::WorkerLimitReached => Err(anyhow::anyhow!(
-            "the degraded bootstrap mode already has a live node; retry after it expired"
-        )),
-        db::RegisterOutcome::CoordinationIncompatible => Err(anyhow::anyhow!(
-            "the worker coordination mode or applied shared configuration revision is incompatible \
-             with the live registry; stop the existing workers and start every worker on the \
-             current desired revision"
-        )),
     }
 }
 
 /// Release the registry row of this incarnation.
-pub(super) async fn release_worker(pool: &sqlx::PgPool, worker_id: &str, incarnation: uuid::Uuid) {
-    match db::stop_worker(pool, worker_id, incarnation).await {
-        Ok(true) => info!(%worker_id, "worker registry entry marked stopped"),
+pub(super) async fn release_worker(registry: &NodeRegistry, owner: &Ownership) {
+    match registry.release(owner).await {
+        Ok(true) => info!(worker_id = %owner.identity, "node registry entry released"),
         Ok(false) => {}
-        Err(err) => warn!(error = %err, "failed to mark the worker registry entry stopped"),
+        Err(err) => warn!(error = %err, "failed to release node registry entry; relying on expiry"),
     }
 }
 
@@ -222,22 +213,18 @@ enum HeartbeatOutcome {
 /// execution stopped, so a replacement worker never serves next to a worker
 /// that still executes accepted requests.
 pub(super) fn spawn_worker_registry(
-    pool: sqlx::PgPool,
-    config: &WorkerConfig,
+    registry: Arc<NodeRegistry>,
+    owner: Ownership,
     control: &RuntimeControl,
-    coordination: db::CoordinationSnapshot,
     admitted_at: Instant,
     tracker: LeaseTracker,
     stop: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
-    let worker_id = config.resolved_worker_identity();
-    let incarnation = control.worker_instance_id();
-    let config_applied_revision = coordination.revision;
-    let coordination_mode = coordination.mode;
+    let worker_id = owner.identity.clone();
     let control = control.clone();
     tokio::spawn(async move {
-        let lease = Duration::from_secs(db::WORKER_OFFLINE_AFTER_SECONDS as u64);
-        let heartbeat_interval = Duration::from_secs(db::WORKER_HEARTBEAT_SECONDS);
+        let lease = LEASE;
+        let heartbeat_interval = HEARTBEAT;
         let mut next_heartbeat = admitted_at + heartbeat_interval;
         loop {
             let wait = tokio::time::sleep_until(tokio::time::Instant::from_std(next_heartbeat));
@@ -247,21 +234,23 @@ pub(super) fn spawn_worker_registry(
                 _ = &mut wait => {}
             }
 
-            // The renewal timestamp is taken before the database write: the
-            // database sets its heartbeat timestamp when it executes the
-            // statement, so the local estimate of the remaining lease must
-            // never be longer than the lease the database granted.
+            // The renewal timestamp precedes the complete Valkey operation,
+            // so response latency never extends the local lease.
             let renewal_instant = Instant::now();
-            match heartbeat_once(
-                &pool,
-                &worker_id,
-                incarnation,
-                config_applied_revision,
-                coordination_mode,
-            )
-            .await
+            if control.is_fail_closed()
+                || !may_retry_heartbeat(tracker.elapsed_since_success(admitted_at), lease)
             {
+                control.begin_fail_closed_shutdown();
+                break;
+            }
+            match heartbeat_once(&registry, &owner).await {
                 Ok(HeartbeatOutcome::Renewed) => {
+                    if control.is_fail_closed()
+                        || !may_retry_heartbeat(tracker.elapsed_since_success(admitted_at), lease)
+                    {
+                        control.begin_fail_closed_shutdown();
+                        break;
+                    }
                     tracker.record_success(admitted_at, renewal_instant);
                     next_heartbeat = Instant::now() + heartbeat_interval;
                 }
@@ -309,7 +298,7 @@ pub(super) fn spawn_worker_registry(
 /// Stop the worker service when the registry lease is about to expire.
 ///
 /// The watchdog runs next to the heartbeat task, so a heartbeat that hangs
-/// inside the database cannot keep the worker alive past its lease. It stops
+/// inside Valkey cannot keep the worker alive past its lease. It stops
 /// the worker conservatively: the identity may already be claimed by another
 /// process, so the work is cancelled instead of drained.
 pub(super) fn spawn_lease_watchdog(
@@ -320,7 +309,7 @@ pub(super) fn spawn_lease_watchdog(
 ) -> JoinHandle<()> {
     let control = control.clone();
     tokio::spawn(async move {
-        let lease = Duration::from_secs(db::WORKER_OFFLINE_AFTER_SECONDS as u64);
+        let lease = LEASE;
         loop {
             tokio::select! {
                 _ = wait_for_registry_stop(stop.clone()) => break,
@@ -354,65 +343,17 @@ async fn wait_for_registry_stop(mut stop: watch::Receiver<bool>) {
 
 /// Run one bounded heartbeat attempt.
 ///
-/// The desired revision read and the heartbeat write are both bounded: a
-/// stalled query is a failed attempt, not a reason to keep serving.
+/// The complete Valkey connection/script invocation is bounded; PostgreSQL
+/// gate/configuration reads run only in the separate control watcher.
 async fn heartbeat_once(
-    pool: &sqlx::PgPool,
-    worker_id: &str,
-    incarnation: uuid::Uuid,
-    config_applied_revision: Option<i64>,
-    coordination_mode: db::WorkerCoordinationMode,
+    registry: &NodeRegistry,
+    owner: &Ownership,
 ) -> anyhow::Result<HeartbeatOutcome> {
-    let desired = tokio::time::timeout(
-        REGISTRY_OPERATION_TIMEOUT,
-        db::desired_shared_valkey_revision(pool),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("the desired shared configuration revision read timed out"))??;
-    let restart_required = desired.is_some_and(|desired| config_applied_revision != Some(desired));
-    let started = tokio::time::Instant::now();
-    let deadline = started + REGISTRY_OPERATION_TIMEOUT;
-    let mut connection = match tokio::time::timeout_at(deadline, pool.acquire()).await {
-        Err(_) => {
-            return Err(anyhow::anyhow!(
-                "timed out waiting for a worker registry connection to write the heartbeat"
-            ));
-        }
-        Ok(Err(err)) => {
-            return Err(anyhow::Error::new(err)
-                .context("failed to acquire a worker registry connection for the heartbeat"));
-        }
-        Ok(Ok(connection)) => connection,
-    };
+    let started = Instant::now();
+    let renewed = registry.renew(owner).await?;
     if remaining_operation_budget(started.elapsed(), REGISTRY_OPERATION_TIMEOUT).is_none() {
-        return Err(anyhow::anyhow!(
-            "the worker registry connection wait exhausted the heartbeat write deadline"
-        ));
+        anyhow::bail!("node registry heartbeat exhausted its operation budget");
     }
-    let renewed = match tokio::time::timeout_at(
-        deadline,
-        db::heartbeat_worker(
-            &mut connection,
-            worker_id,
-            incarnation,
-            config_applied_revision,
-            restart_required,
-            coordination_mode,
-        ),
-    )
-    .await
-    {
-        Err(_) => {
-            return Err(anyhow::anyhow!(
-                "timed out waiting for the worker registry heartbeat result after acquiring the \
-                 connection; server execution or cancellation is not proven"
-            ));
-        }
-        Ok(Err(err)) => {
-            return Err(err.context("the worker registry heartbeat statement failed"));
-        }
-        Ok(Ok(renewed)) => renewed,
-    };
     Ok(if renewed {
         HeartbeatOutcome::Renewed
     } else {

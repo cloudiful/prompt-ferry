@@ -4,7 +4,7 @@ default-members = [".", "tools/db-init", "crates/prompt-ferry-upstream-presets",
 
 [package]
 name = "prompt-ferry"
-version = "1.45.5"
+version = "1.46.0"
 edition = "2024"
 license = "Apache-2.0"
 readme = "README.md"
@@ -67,12 +67,12 @@ scheduler = { package = "cloudiful-scheduler", version = "0.4.12", git = "https:
 rustls = { version = "0.23.46", features = ["aws-lc-rs"] }
 rustls-native-certs = "0.8.5"
 rustls-pki-types = "1.16.0"
-sea-orm = { version = "=2.0.4", default-features = false, features = [ "macros", "sqlx-postgres", "sqlx-sqlite", "runtime-tokio", "with-json", "with-chrono", "with-uuid", "postgres-use-serial-pk" ] }
-sea-query-sqlx = { version = "0.9.1", features = [ "sqlx-postgres", "sqlx-sqlite", "postgres-array", "with-chrono", "with-json", "with-uuid" ] }
+sea-orm = { version = "=2.0.4", default-features = false, features = [ "macros", "sqlx-postgres", "runtime-tokio", "with-json", "with-chrono", "with-uuid", "postgres-use-serial-pk" ] }
+sea-query-sqlx = { version = "0.9.1", features = [ "sqlx-postgres", "postgres-array", "with-chrono", "with-json", "with-uuid" ] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
-sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "sqlite", "chrono", "uuid", "json", "macros", "migrate", "sqlx-toml"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "chrono", "uuid", "json", "macros", "migrate", "sqlx-toml"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = "0.26.6"
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }

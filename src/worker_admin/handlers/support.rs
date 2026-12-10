@@ -42,57 +42,36 @@ pub async fn publish_snapshot_if_changed(state: &AdminState) -> anyhow::Result<O
 /// uses.
 async fn publish_snapshot_locked(state: &AdminState, force: bool) -> anyhow::Result<Option<i64>> {
     let _publication = state.snapshot_publication_lock.lock().await;
-    match state.config_repository.as_postgres() {
-        Some(pool) => {
-            let mut transaction = crate::db::begin_snapshot_publication(pool).await?;
-            // Allocate the fence on the connection that holds the boundary,
-            // before the contents are read.
-            let version = crate::db::next_relay_snapshot_version(&mut transaction).await?;
-            let snapshot = relay_repo::build_unified_snapshot(&state.config_repository, 0).await?;
-            let fingerprint = relay_repo::snapshot_fingerprint(&snapshot)?;
-            if !force
-                && !relay_repo::should_publish(
-                    *state.published_snapshot_fingerprint.lock().await,
-                    fingerprint,
-                )
-            {
-                transaction.rollback().await?;
-                return Ok(None);
-            }
-            // The fence is already fixed, so no other publisher can read
-            // newer contents and label them with a lower version while this
-            // snapshot is on its way.
-            let published = send_snapshot(state, version, snapshot).await;
-            // The boundary is released only after the snapshot was sent.
-            transaction.commit().await?;
-            published?;
-            state
-                .published_snapshot_fingerprint
-                .lock()
-                .await
-                .replace(fingerprint);
-            Ok(Some(version))
+    {
+        let pool = state.config_repository.pool();
+        let mut transaction = crate::db::begin_snapshot_publication(pool).await?;
+        // Allocate the fence on the connection that holds the boundary,
+        // before the contents are read.
+        let version = crate::db::next_relay_snapshot_version(&mut transaction).await?;
+        let snapshot = relay_repo::build_unified_snapshot(&state.config_repository, 0).await?;
+        let fingerprint = relay_repo::snapshot_fingerprint(&snapshot)?;
+        if !force
+            && !relay_repo::should_publish(
+                *state.published_snapshot_fingerprint.lock().await,
+                fingerprint,
+            )
+        {
+            transaction.rollback().await?;
+            return Ok(None);
         }
-        None => {
-            let snapshot = relay_repo::build_unified_snapshot(&state.config_repository, 0).await?;
-            let fingerprint = relay_repo::snapshot_fingerprint(&snapshot)?;
-            if !force
-                && !relay_repo::should_publish(
-                    *state.published_snapshot_fingerprint.lock().await,
-                    fingerprint,
-                )
-            {
-                return Ok(None);
-            }
-            let version = state.snapshot_version.fetch_add(1, Ordering::SeqCst) + 1;
-            send_snapshot(state, version, snapshot).await?;
-            state
-                .published_snapshot_fingerprint
-                .lock()
-                .await
-                .replace(fingerprint);
-            Ok(Some(version))
-        }
+        // The fence is already fixed, so no other publisher can read
+        // newer contents and label them with a lower version while this
+        // snapshot is on its way.
+        let published = send_snapshot(state, version, snapshot).await;
+        // The boundary is released only after the snapshot was sent.
+        transaction.commit().await?;
+        published?;
+        state
+            .published_snapshot_fingerprint
+            .lock()
+            .await
+            .replace(fingerprint);
+        Ok(Some(version))
     }
 }
 

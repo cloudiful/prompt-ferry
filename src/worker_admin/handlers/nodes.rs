@@ -19,34 +19,43 @@ pub(super) async fn list_nodes(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Node).await {
         return response.into_response();
     }
-    let Some(pool) = state.config_repository.as_postgres() else {
-        return state.capability_unavailable(db::Capability::Workers);
-    };
     let first = query.first.unwrap_or(0).max(0);
     let rows = query.rows.unwrap_or(20).clamp(1, 200);
-    match db::list_workers(pool, first, rows).await {
-        Ok((total, online_count, nodes)) => {
-            let live_node_count = db::count_live_workers(pool, None)
-                .await
-                .unwrap_or(online_count);
-            let shared_valkey_configured = state.shared_valkey.is_configured();
-            Json(NodeListResponse {
-                nodes: nodes.into_iter().map(NodeSummary::from).collect(),
-                total,
-                first,
-                rows,
-                online_count,
-                coordination: NodeCoordinationState {
-                    mode: if shared_valkey_configured { "valkey" } else { "postgres" }.to_string(),
-                    shared_valkey_configured,
-                    degraded: !shared_valkey_configured,
-                    degraded_reason: (!shared_valkey_configured).then(|| {
-                        "no shared Valkey is configured, so only a single node incarnation can run".to_string()
-                    }),
-                    live_node_count,
-                },
-            }).into_response()
-        }
-        Err(err) => internal(&state, err),
+    let desired = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        db::desired_shared_valkey_revision(&state.pool),
+    )
+    .await;
+    if !matches!(desired, Ok(Ok(Some(revision))) if revision == state.node_registry.revision()) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let snapshot = match state.node_registry.snapshot().await {
+        Ok(snapshot) => snapshot,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let total = snapshot.len() as i64;
+    let nodes = snapshot
+        .into_iter()
+        .skip(first as usize)
+        .take(rows as usize)
+        .map(NodeSummary::try_from)
+        .collect::<anyhow::Result<Vec<_>>>();
+    match nodes {
+        Ok(nodes) => Json(NodeListResponse {
+            nodes,
+            total,
+            first,
+            rows,
+            online_count: total,
+            coordination: NodeCoordinationState {
+                mode: "valkey".to_owned(),
+                shared_valkey_configured: true,
+                degraded: false,
+                degraded_reason: None,
+                live_node_count: total,
+            },
+        })
+        .into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }

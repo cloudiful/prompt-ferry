@@ -69,8 +69,8 @@ async fn export_under_fence(
     passphrase: &str,
     out: &Path,
 ) -> Result<()> {
-    let fence = ExportFence::acquire(database_url, FENCE_WAIT).await?;
-    let outcome = export_locked(pool, manager, passphrase, out).await;
+    let mut fence = ExportFence::acquire(database_url, FENCE_WAIT).await?;
+    let outcome = export_locked(pool, manager, passphrase, out, &mut fence).await;
     fence.release().await;
     outcome
 }
@@ -80,8 +80,9 @@ async fn export_locked(
     manager: &RelaySecretManager,
     passphrase: &str,
     out: &Path,
+    fence: &mut ExportFence,
 ) -> Result<()> {
-    let live = crate::db::count_live_workers(pool, None)
+    let live = crate::db::count_live_legacy_workers(pool, None)
         .await
         .map_err(|error| unsupported_source_schema("the worker registry", error))?;
     if live > 0 {
@@ -142,6 +143,7 @@ async fn export_locked(
         );
     }
 
+    fence.verify_held().await?;
     write_archive(out, &archive.bytes)?;
 
     println!("Configuration export complete.");

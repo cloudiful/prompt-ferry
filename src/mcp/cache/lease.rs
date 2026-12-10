@@ -2,7 +2,7 @@
 //!
 //! Exactly one worker may refresh a given server at a time. Valkey owns that
 //! decision with `SET NX EX` and releases it with a token-safe
-//! compare-and-delete, SQLite reuses the standalone coordinator leases, and
+//! compare-and-delete, and
 //! the in-memory backend falls back to an in-process single-flight registry
 //! because no shared coordination is available there.
 
@@ -17,7 +17,7 @@ use tokio::sync::RwLock;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::{CacheBackend, CatalogActivity, SqliteCatalogBackend};
+use super::{CacheBackend, CatalogActivity};
 
 /// The Valkey key namespace of one refresh lease.
 pub(super) const REFRESH_KEY_PREFIX: &str = "pfy:mcp-catalog-refresh:";
@@ -99,11 +99,6 @@ enum LeaseKind {
         key: String,
         token: String,
     },
-    Sqlite {
-        store: SqliteCatalogBackend,
-        key: String,
-        owner: String,
-    },
 }
 
 /// The default cleanup budget of a drop-initiated lease release.
@@ -179,11 +174,6 @@ impl RefreshLease {
                     }
                 }
             }
-            LeaseKind::Sqlite { store, key, owner } => {
-                if let Err(err) = store.coordinator.release_lease(&key, &owner).await {
-                    warn!(error = %err, "failed to release the SQLite MCP catalog refresh lease");
-                }
-            }
         }
     }
 }
@@ -252,18 +242,6 @@ pub(super) async fn try_acquire(
                 }
             }
         }
-        CacheBackend::Sqlite(store) => match acquire_sqlite(store, server_id, ttl).await {
-            Ok(lease) => lease,
-            Err(err) => {
-                warn!(
-                    error = %err,
-                    server_id = %server_id,
-                    "shared MCP catalog refresh coordination is unavailable; \
-                     falling back to in-process coordination"
-                );
-                acquire_local(registry, server_id, ttl).await
-            }
-        },
     }
 }
 
@@ -309,22 +287,4 @@ async fn acquire_valkey(
             token,
         })
     }))
-}
-
-async fn acquire_sqlite(
-    store: &SqliteCatalogBackend,
-    server_id: Uuid,
-    ttl: Duration,
-) -> anyhow::Result<Option<RefreshLease>> {
-    let key = format!("{REFRESH_KEY_PREFIX}{server_id}");
-    let owner = Uuid::new_v4().to_string();
-    let acquired = store
-        .coordinator
-        .acquire_lease(&key, &owner, ttl.as_secs().max(1))
-        .await?;
-    Ok(acquired.then_some(RefreshLease::new(LeaseKind::Sqlite {
-        store: store.clone(),
-        key,
-        owner,
-    })))
 }

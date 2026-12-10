@@ -35,8 +35,6 @@ import {
   CONFIG_ARCHIVE_IMPORT_PREVIEW_ORIGIN,
   configArchiveApplied,
   configArchiveApplyEnabled,
-  configArchiveCapability,
-  configArchiveCapabilityMessage,
   configArchiveExportEnabled,
   configArchiveExportSummary,
   configArchiveImportRequestEnabled,
@@ -89,8 +87,6 @@ export function SettingsConfigArchiveTab() {
   const [exportPending, setExportPending] = useState(false)
   const [exportFailed, setExportFailed] = useState(false)
   const [exportError, setExportError] = useState('')
-  const [exportUnavailable, setExportUnavailable] = useState(false)
-  const [exportUnavailableMessage, setExportUnavailableMessage] = useState('')
   const [importFile, setImportFile] = useState<ConfigArchiveImportFile | null>(
     null,
   )
@@ -101,8 +97,6 @@ export function SettingsConfigArchiveTab() {
   const [importPending, setImportPending] = useState(false)
   const [importFailed, setImportFailed] = useState(false)
   const [importError, setImportError] = useState('')
-  const [importUnavailable, setImportUnavailable] = useState(false)
-  const [importUnavailableMessage, setImportUnavailableMessage] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const archiveRef = useRef('')
   const importGeneration = useRef(0)
@@ -150,12 +144,6 @@ export function SettingsConfigArchiveTab() {
   const auditLoading = auditQuery.isFetching
   const auditFailed = auditQuery.isError
   const auditError = auditQuery.error ? formatCause(auditQuery.error) : ''
-  const auditCapability = configArchiveCapability(auditQuery.error)
-  const auditUnavailable = auditCapability === 'audit'
-  const auditUnavailableMessage =
-    auditCapability === 'audit' && auditQuery.error
-      ? configArchiveCapabilityMessage(auditQuery.error)
-      : ''
 
   function reportApiError(cause: unknown): void {
     if (cause && typeof cause === 'object') {
@@ -211,16 +199,12 @@ export function SettingsConfigArchiveTab() {
     setExportPending(false)
     setExportFailed(false)
     setExportError('')
-    setExportUnavailable(false)
-    setExportUnavailableMessage('')
     setImportFile(null)
     setImportPreview(null)
     setImportApplied(null)
     setImportPending(false)
     setImportFailed(false)
     setImportError('')
-    setImportUnavailable(false)
-    setImportUnavailableMessage('')
     setConfirmOpen(false)
   }
 
@@ -264,8 +248,6 @@ export function SettingsConfigArchiveTab() {
           setExportSummary(configArchiveExportSummary(result))
           setExportFailed(false)
           setExportError('')
-          setExportUnavailable(false)
-          setExportUnavailableMessage('')
           try {
             await refreshAudit()
           } catch {
@@ -277,13 +259,8 @@ export function SettingsConfigArchiveTab() {
       )
       if (outcome.executed) notifySuccess(t('configArchiveExportDone'))
     } catch (cause) {
-      const capability = configArchiveCapability(cause)
       setExportFailed(true)
       setExportError(formatCause(cause))
-      setExportUnavailable(capability === 'export')
-      setExportUnavailableMessage(
-        capability === 'export' ? configArchiveCapabilityMessage(cause) : '',
-      )
       reportApiError(cause)
     } finally {
       setExportPending(false)
@@ -303,8 +280,6 @@ export function SettingsConfigArchiveTab() {
     setConfirmOpen(false)
     setImportError('')
     setImportFailed(false)
-    setImportUnavailable(false)
-    setImportUnavailableMessage('')
     importForm.setFieldValue('passphrase', '')
     const bytes = await readArchiveFile(file)
     if (disposed.current || generation !== importGeneration.current) return
@@ -322,8 +297,6 @@ export function SettingsConfigArchiveTab() {
     setConfirmOpen(false)
     setImportError('')
     setImportFailed(false)
-    setImportUnavailable(false)
-    setImportUnavailableMessage('')
   }
 
   function removeImportFile(): void {
@@ -360,8 +333,6 @@ export function SettingsConfigArchiveTab() {
     setImportFailed(false)
     setImportPending(true)
     setImportPreview(null)
-    setImportUnavailable(false)
-    setImportUnavailableMessage('')
     try {
       await asyncAction.run(
         CONFIG_ARCHIVE_IMPORT_KEY,
@@ -378,14 +349,9 @@ export function SettingsConfigArchiveTab() {
       )
     } catch (cause) {
       if (!disposed.current) {
-        const capability = configArchiveCapability(cause)
         setImportError(formatCause(cause))
         setImportFailed(true)
         setImportPreview(null)
-        setImportUnavailable(capability === 'import')
-        setImportUnavailableMessage(
-          capability === 'import' ? configArchiveCapabilityMessage(cause) : '',
-        )
         if (importForm.getFieldValue('passphrase') === passphrase) {
           importForm.setFieldValue('passphrase', '')
         }
@@ -431,8 +397,6 @@ export function SettingsConfigArchiveTab() {
     setImportError('')
     setImportFailed(false)
     setImportPending(true)
-    setImportUnavailable(false)
-    setImportUnavailableMessage('')
     try {
       await asyncAction.run(
         CONFIG_ARCHIVE_IMPORT_KEY,
@@ -457,13 +421,8 @@ export function SettingsConfigArchiveTab() {
       )
     } catch (cause) {
       if (!disposed.current) {
-        const capability = configArchiveCapability(cause)
         setImportError(formatCause(cause))
         setImportFailed(true)
-        setImportUnavailable(capability === 'import')
-        setImportUnavailableMessage(
-          capability === 'import' ? configArchiveCapabilityMessage(cause) : '',
-        )
         reportApiError(cause)
       }
     } finally {
@@ -483,35 +442,19 @@ export function SettingsConfigArchiveTab() {
       <ConfigArchiveExportCard
         error={exportError}
         form={exportForm as ConfigArchiveExportForm}
-        onClearUnavailable={() => {
-          setExportError('')
-          setExportFailed(false)
-          setExportUnavailable(false)
-          setExportUnavailableMessage('')
-        }}
         pending={exporting}
         summary={exportSummary}
-        unavailable={exportUnavailable}
-        unavailableMessage={exportUnavailableMessage}
       />
       <ConfigArchiveImportCard
         error={importError}
         file={importFile}
         form={importForm as ConfigArchiveImportForm}
-        onClearUnavailable={() => {
-          setImportError('')
-          setImportFailed(false)
-          setImportUnavailable(false)
-          setImportUnavailableMessage('')
-        }}
         onPassphraseChange={changeImportPassphrase}
         onRemoveFile={removeImportFile}
         onRequestApply={requestApply}
         onSelectFile={(file) => void selectImportFile(file)}
         pending={importing}
         hasPreview={importPreview !== null}
-        unavailable={importUnavailable}
-        unavailableMessage={importUnavailableMessage}
       />
       <ConfigArchiveImportPreview
         applied={importApplied}
@@ -527,8 +470,6 @@ export function SettingsConfigArchiveTab() {
         onRefresh={() => void refreshAuditFromTable()}
         rows={auditRows}
         total={auditTotal}
-        unavailable={auditUnavailable}
-        unavailableMessage={auditUnavailableMessage}
       />
       <ConfigArchiveImportConfirmDialog
         error={importError}
@@ -536,7 +477,6 @@ export function SettingsConfigArchiveTab() {
         onCancel={cancelApply}
         open={confirmOpen}
         pending={importing}
-        unavailable={importUnavailable}
       />
     </section>
   )

@@ -80,13 +80,6 @@ pub(super) async fn quota_key_observation_history(
             );
         }
     };
-    if state.config_repository.is_sqlite() {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "quota_history_unavailable",
-            "quota history requires PostgreSQL",
-        );
-    }
 
     let endpoint = match db::get_endpoint(&state.pool, endpoint_id).await {
         Ok(Some(endpoint)) => endpoint,
@@ -307,13 +300,7 @@ pub(super) async fn quota_key_observation_trend(
             );
         }
     };
-    if state.config_repository.is_sqlite() {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "quota_history_unavailable",
-            "quota history requires PostgreSQL",
-        );
-    }
+
     // Generic endpoints have no quota normalizer and therefore no per-key
     // observation identity; they read as no trend endpoint.
     match db::get_endpoint(&state.pool, endpoint_id).await {

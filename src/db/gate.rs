@@ -3,7 +3,8 @@ use std::{cmp::Ordering, str::FromStr, time::Duration};
 use anyhow::{Result, anyhow, bail};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
+    DbBackend, EntityTrait, QueryFilter, Statement,
 };
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -16,7 +17,7 @@ mod schema;
 
 pub const UPGRADE_CLAIM_KEY: i64 = 8_675_309_066;
 pub const SESSION_BARRIER_KEY: i64 = 8_675_309_067;
-pub const NODE_PROTOCOL_VERSION: u32 = 1;
+pub const NODE_PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct RuntimeVersion(pub u64, pub u64, pub u64);
@@ -186,6 +187,35 @@ impl GateControl {
         .map_err(|_| anyhow!("node gate connection timed out"))?
         .map_err(|_| failure())?;
         Ok(Self { connection })
+    }
+
+    pub async fn acquire_lifetime(&mut self, expected: GateSnapshot) -> Result<()> {
+        let acquired: bool = sqlx::query_scalar(include_str!("../sql/node_gate/try_shared.sql"))
+            .fetch_one(&mut self.connection)
+            .await
+            .map_err(|_| failure())?;
+        if !acquired || !expected_admission(expected, self.read().await?) {
+            bail!("node lifetime barrier admission denied");
+        }
+        Ok(())
+    }
+
+    pub async fn validate_runtime(&mut self, expected: GateSnapshot, revision: i64) -> Result<()> {
+        if !expected_admission(expected, self.read().await?) {
+            bail!("node gate no longer admits this runtime");
+        }
+        let desired = sqlx::query_file!(
+            "src/sql/settings/get_shared_valkey_revision.sql",
+            super::shared_valkey::SHARED_VALKEY_SETTINGS_KEY
+        )
+        .fetch_optional(&mut self.connection)
+        .await
+        .map_err(|_| failure())?
+        .and_then(|row| row.revision);
+        if desired != Some(revision) {
+            bail!("shared Valkey configuration changed; node restart required");
+        }
+        Ok(())
     }
 
     pub async fn read(&mut self) -> Result<GateSnapshot> {
@@ -404,6 +434,35 @@ async fn legacy_safety(connection: &mut PgConnection, acknowledged: bool) -> Res
     }
 }
 
+pub(crate) async fn acquire_rekey_fence(tx: &DatabaseTransaction, wait: Duration) -> Result<()> {
+    let deadline = Instant::now().checked_add(wait).ok_or_else(failure)?;
+    for statement in [
+        include_str!("../sql/node_gate/try_transaction_claim.sql"),
+        include_str!("../sql/node_gate/try_transaction_exclusive.sql"),
+    ] {
+        loop {
+            lock_wait_remaining(Instant::now(), deadline)?;
+            let row = timeout_at(
+                deadline,
+                tx.query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    statement.to_owned(),
+                )),
+            )
+            .await
+            .map_err(|_| anyhow!("rekey transaction fence timed out"))?
+            .map_err(|_| anyhow!("rekey transaction fence unavailable"))?
+            .ok_or_else(failure)?;
+            if row.try_get::<bool>("", "acquired").map_err(|_| failure())? {
+                break;
+            }
+            sleep(Duration::from_millis(100).min(lock_wait_remaining(Instant::now(), deadline)?))
+                .await;
+        }
+    }
+    Ok(())
+}
+
 /// Fencing for an offline maintenance export.
 ///
 /// The export takes the same upgrade claim and the exclusive session barrier a
@@ -430,6 +489,21 @@ impl ExportFence {
                 anyhow!("export fencing unavailable: another session holds the exclusive barrier ({error})")
             })?;
         Ok(Self { session })
+    }
+
+    pub(crate) async fn verify_held(&mut self) -> Result<()> {
+        let held: bool = timeout(
+            Duration::from_secs(5),
+            sqlx::query_scalar(include_str!("../sql/node_gate/holds_export_fence.sql"))
+                .fetch_one(&mut self.session.connection),
+        )
+        .await
+        .map_err(|_| anyhow!("export fence verification timed out"))?
+        .map_err(|_| anyhow!("export fence verification unavailable"))?;
+        if !held {
+            bail!("export fence ownership was lost during source reads");
+        }
+        Ok(())
     }
 
     /// Close the control session, releasing both advisory locks.

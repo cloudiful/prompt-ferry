@@ -1,4 +1,5 @@
 mod analytics;
+pub mod config;
 mod endpoints;
 mod mcp;
 mod mcp_credentials;

@@ -340,35 +340,18 @@ pub(super) async fn set_request_content_logging(
         mode: body.mode,
         raw_retention_days: body.raw_retention_days,
     };
-    if let Some(pool) = state.config_repository.as_postgres() {
-        match db::set_request_content_logging(pool, &normalized).await {
-            Ok(config) => {
-                *state.request_content_logging.write().await = config.clone();
-                if let Ok(retention) = db::get_usage_retention(pool).await {
-                    *state.usage_retention.write().await = retention;
-                }
-                return Json(config).into_response();
+
+    let pool = state.config_repository.pool();
+    match db::set_request_content_logging(pool, &normalized).await {
+        Ok(config) => {
+            *state.request_content_logging.write().await = config.clone();
+            if let Ok(retention) = db::get_usage_retention(pool).await {
+                *state.usage_retention.write().await = retention;
             }
-            Err(err) => return internal(&state, err),
+            return Json(config).into_response();
         }
+        Err(err) => return internal(&state, err),
     }
-    // SQLite: keep usage retention coherent in memory and persist the JSON.
-    if let Err(err) = state
-        .config_repository
-        .set_json_setting("request_content_logging", &normalized)
-        .await
-    {
-        return internal(&state, err);
-    }
-    if let Err(err) = state
-        .config_repository
-        .set_json_setting("usage_retention", &*state.usage_retention.read().await)
-        .await
-    {
-        return internal(&state, err);
-    }
-    *state.request_content_logging.write().await = normalized.clone();
-    Json(normalized).into_response()
 }
 
 #[utoipa::path(
@@ -402,29 +385,20 @@ pub(super) async fn set_usage_retention(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
         return response.into_response();
     }
-    if let Some(pool) = state.config_repository.as_postgres() {
-        match db::set_usage_retention(pool, &body).await {
-            Ok(config) => {
-                *state.usage_retention.write().await = config.clone();
-                state
-                    .request_content_logging
-                    .write()
-                    .await
-                    .raw_retention_days = config.raw_retention_days;
-                return Json(config).into_response();
-            }
-            Err(err) => return internal(&state, err),
+
+    let pool = state.config_repository.pool();
+    match db::set_usage_retention(pool, &body).await {
+        Ok(config) => {
+            *state.usage_retention.write().await = config.clone();
+            state
+                .request_content_logging
+                .write()
+                .await
+                .raw_retention_days = config.raw_retention_days;
+            return Json(config).into_response();
         }
+        Err(err) => return internal(&state, err),
     }
-    if let Err(err) = state
-        .config_repository
-        .set_json_setting("usage_retention", &body)
-        .await
-    {
-        return internal(&state, err);
-    }
-    *state.usage_retention.write().await = body.clone();
-    Json(body).into_response()
 }
 
 fn normalize_stream_delta_batching_settings(
@@ -495,23 +469,13 @@ pub(super) async fn get_endpoint_setting(
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    if let Some(pool) = state.config_repository.as_postgres() {
-        match db::get_user_endpoint_setting(pool, user.user_id).await {
-            Ok(endpoint_id) => {
-                return Json(serde_json::json!({ "endpoint_id": endpoint_id })).into_response();
-            }
-            Err(err) => return internal(&state, err),
+
+    let pool = state.config_repository.pool();
+    match db::get_user_endpoint_setting(pool, user.user_id).await {
+        Ok(endpoint_id) => {
+            return Json(serde_json::json!({ "endpoint_id": endpoint_id })).into_response();
         }
-    }
-    // SQLite: pull from the standalone `user_endpoint_setting` table via the
-    // repository layer (Phase 3 surface).
-    match state
-        .config_repository
-        .get_user_endpoint_setting(user.user_id)
-        .await
-    {
-        Ok(endpoint_id) => Json(serde_json::json!({ "endpoint_id": endpoint_id })).into_response(),
-        Err(err) => internal(&state, err),
+        Err(err) => return internal(&state, err),
     }
 }
 
@@ -531,25 +495,14 @@ pub(super) async fn set_endpoint_setting(
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    if let Some(pool) = state.config_repository.as_postgres() {
-        match db::set_user_endpoint_setting(pool, user.user_id, body.endpoint_id).await {
-            Ok(()) => {
-                let _ = publish_snapshot(&state).await;
-                return StatusCode::NO_CONTENT.into_response();
-            }
-            Err(err) => return internal(&state, err),
-        }
-    }
-    match state
-        .config_repository
-        .set_user_endpoint_setting(user.user_id, body.endpoint_id)
-        .await
-    {
+
+    let pool = state.config_repository.pool();
+    match db::set_user_endpoint_setting(pool, user.user_id, body.endpoint_id).await {
         Ok(()) => {
             let _ = publish_snapshot(&state).await;
-            StatusCode::NO_CONTENT.into_response()
+            return StatusCode::NO_CONTENT.into_response();
         }
-        Err(err) => internal(&state, err),
+        Err(err) => return internal(&state, err),
     }
 }
 
@@ -675,11 +628,21 @@ async fn shared_valkey_response(
     let applied_revision = state.shared_valkey.revision();
     let restart_required =
         desired_revision.is_some_and(|desired| Some(desired) != applied_revision);
-    let workers_restart_required =
-        match db::count_workers_requiring_restart(&state.pool, desired_revision).await {
-            Ok(count) => count,
-            Err(err) => return internal(state, err),
-        };
+    let workers_restart_required = match desired_revision {
+        None => Some(0),
+        Some(desired) if Some(desired) == applied_revision => {
+            match state.node_registry.snapshot().await {
+                Ok(snapshot) => Some(
+                    snapshot
+                        .iter()
+                        .filter(|member| member.revision.parse::<i64>().ok() != Some(desired))
+                        .count() as i64,
+                ),
+                Err(_) => None,
+            }
+        }
+        Some(_) => None,
+    };
     Json(SharedValkeySettingsResponse {
         configured,
         url_masked: url.map(db::mask_shared_valkey_url),
@@ -705,9 +668,7 @@ pub(super) async fn get_shared_valkey(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
         return response.into_response();
     }
-    if state.config_repository.is_sqlite() {
-        return state.capability_unavailable(db::Capability::SharedValkey);
-    }
+
     let Some(manager) = state.relay_secret_manager.as_ref() else {
         return internal(
             &state,
@@ -747,15 +708,20 @@ pub(super) async fn set_shared_valkey(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
         return response.into_response();
     }
-    if state.config_repository.is_sqlite() {
-        return state.capability_unavailable(db::Capability::SharedValkey);
-    }
+
     let Some(manager) = state.relay_secret_manager.as_ref() else {
         return internal(
             &state,
             anyhow::anyhow!("worker encryption key is unavailable"),
         );
     };
+    if matches!(&body.url, Some(SharedValkeySecretPatch::Clear)) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "shared_valkey_required",
+            "shared Valkey is required for database nodes",
+        );
+    }
     let existing_persisted = match db::get_shared_valkey_persisted(&state.pool).await {
         Ok(value) => value,
         Err(err) => return internal(&state, err),
@@ -787,6 +753,16 @@ pub(super) async fn set_shared_valkey(
             .and_then(|config| config.url())
             .map(str::to_string),
     };
+    if url_plaintext
+        .as_deref()
+        .is_none_or(|url| url.trim().is_empty())
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "shared_valkey_required",
+            "shared Valkey is required for database nodes",
+        );
+    }
     // The write is serialized inside the database and carries the revision
     // this request read. A concurrent writer wins the lock first and this
     // request reports a conflict instead of overwriting the newer value.

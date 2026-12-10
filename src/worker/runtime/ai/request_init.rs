@@ -47,10 +47,7 @@ pub(super) async fn initialize_request(
     };
     let content_logging_enabled = request_content_logging.mode.captures_normalized();
     let raw_content_logging_enabled = request_content_logging.mode.captures_raw();
-    let redact_content = services.standalone_state().map_or_else(
-        || redaction_enabled(services.admin_state()),
-        |state| state.redaction_enabled(),
-    );
+    let redact_content = redaction_enabled(services.admin_state());
     let request_prompt_log = if let Some(state) = services.admin_state() {
         prepare_request_prompt_log(
             state,

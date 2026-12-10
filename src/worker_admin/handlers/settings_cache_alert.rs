@@ -13,9 +13,7 @@ pub(super) async fn get_cache_alert_setting(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
         return response.into_response();
     }
-    if state.config_repository.is_sqlite() {
-        return state.sqlite_capability_unavailable();
-    }
+
     let settings = state.cache_alert.read().await.clone();
     Json(settings.redacted_response()).into_response()
 }
@@ -35,9 +33,7 @@ pub(super) async fn set_cache_alert_setting(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
         return response.into_response();
     }
-    let Some(pool) = state.config_repository.as_postgres() else {
-        return state.sqlite_capability_unavailable();
-    };
+    let pool = state.config_repository.pool();
     // The stored policy supplies anything the request deliberately leaves
     // blank: the write-only DingTalk secret, the SMTP password, and the whole
     // SMTP object when an older client omits it. Validation runs on the merged

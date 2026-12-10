@@ -13,7 +13,7 @@ use tracing::info;
 
 use crate::relay_secrets::{EncryptedSecretEnvelope, RelaySecretManager};
 
-use super::entities::postgres::{worker_settings, workers};
+use super::entities::postgres::worker_settings;
 
 /// `worker_settings` key holding [`SharedValkeyPersisted`].
 pub const SHARED_VALKEY_SETTINGS_KEY: &str = "shared_valkey";
@@ -78,8 +78,8 @@ pub struct SharedValkeyConfig {
 }
 
 impl SharedValkeyConfig {
-    /// A missing database row means the worker runs in the documented
-    /// single-worker degraded mode, not that a local fallback was configured.
+    /// An unresolved database row; database-node startup refuses this state.
+    /// It does not configure a local fallback.
     pub fn not_configured() -> Self {
         Self {
             url: None,
@@ -333,9 +333,11 @@ pub async fn save_shared_valkey_settings(
     expected_revision: Option<i64>,
 ) -> Result<SharedValkeyWriteOutcome> {
     validate_shared_valkey_ttl(ttl_seconds)?;
-    if let Some(url) = url_plaintext {
-        validate_shared_valkey_url(url.trim())?;
-    }
+    let url = url_plaintext
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| anyhow!("shared Valkey is required"))?;
+    validate_shared_valkey_url(url)?;
     let mut transaction = pool.begin().await?;
     sqlx::query_file!(
         "src/sql/settings/lock_shared_valkey_setting.sql",
@@ -354,8 +356,28 @@ pub async fn save_shared_valkey_settings(
         transaction.rollback().await?;
         return Ok(SharedValkeyWriteOutcome::Conflict { current_revision });
     }
-    let revision = next_shared_valkey_revision(current_revision);
-    let persisted = SharedValkeyPersisted::seal(revision, ttl_seconds, url_plaintext, manager)?;
+    use sea_orm::EntityTrait;
+    let native = super::seaorm::PostgresNativeConnection::new(&mut transaction);
+    let current = worker_settings::Entity::find_by_id(SHARED_VALKEY_SETTINGS_KEY.to_owned())
+        .one(&native)
+        .await
+        .map_err(super::seaorm::native_error)?
+        .map(|row| serde_json::from_value::<SharedValkeyPersisted>(row.setting_value))
+        .transpose()?;
+    if let Some(current) = current {
+        let resolved = SharedValkeyConfig::from_persisted(Some(current.clone()), manager)?;
+        if resolved.url_or_empty() == url && resolved.ttl_seconds() == ttl_seconds {
+            drop(native);
+            transaction.commit().await?;
+            return Ok(SharedValkeyWriteOutcome::Written(current));
+        }
+    }
+    drop(native);
+    let revision = current_revision
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| anyhow!("shared Valkey revision exhausted"))?;
+    let persisted = SharedValkeyPersisted::seal(revision, ttl_seconds, Some(url), manager)?;
     let encoded = serde_json::to_value(&persisted)?;
     sqlx::query_file!(
         "src/sql/settings/set_shared_valkey_setting.sql",
@@ -366,35 +388,6 @@ pub async fn save_shared_valkey_settings(
     .await?;
     transaction.commit().await?;
     Ok(SharedValkeyWriteOutcome::Written(persisted))
-}
-
-/// Count live workers whose applied shared revision differs from `desired`.
-/// Only a currently online row can masquerade as coherent running state; a
-/// stopped or expired row is reported offline instead.
-pub async fn count_workers_requiring_restart(pool: &PgPool, desired: Option<i64>) -> Result<i64> {
-    let Some(desired) = desired else {
-        return Ok(0);
-    };
-    let db = super::seaorm::postgres_connection(pool);
-    use sea_orm::{ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter};
-    let db_now: chrono::DateTime<chrono::Utc> =
-        sqlx::query_file_scalar!("src/sql/workers/database_now.sql")
-            .fetch_one(pool)
-            .await?
-            .ok_or_else(|| anyhow!("database time query returned no row"))?;
-    let offline_before = db_now - chrono::Duration::seconds(super::WORKER_OFFLINE_AFTER_SECONDS);
-    let count = workers::Entity::find()
-        .filter(workers::Column::StoppedAt.is_null())
-        .filter(workers::Column::LastHeartbeatAt.gte(offline_before))
-        .filter(
-            Condition::any()
-                .add(workers::Column::ConfigAppliedRevision.is_null())
-                .add(workers::Column::ConfigAppliedRevision.ne(desired)),
-        )
-        .count(&db)
-        .await
-        .map_err(super::seaorm::native_error)?;
-    Ok(count as i64)
 }
 
 /// Reject values a worker cannot use instead of persisting a broken shared

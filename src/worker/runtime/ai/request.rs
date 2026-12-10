@@ -37,7 +37,6 @@ pub(in crate::worker::runtime) async fn process_request(
     let mut request_ctx = initialized.request_ctx;
     let _request_lease = services.runtime_state.spawn_request_lease_guard(
         services.admin_state(),
-        services.standalone_state(),
         request_ctx.request_id,
         request_ctx.created_at,
     );

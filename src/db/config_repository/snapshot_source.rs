@@ -1,8 +1,7 @@
-//! Backend dispatch for the portable configuration snapshot.
+//! PostgreSQL source for the portable configuration snapshot.
 //!
-//! Users are read from the shared [`UserStore`] so both backends emit the same
-//! user records (including Argon2id password hashes, never plaintext); every
-//! other domain is read by the backend-specific reader module.
+//! Users are read from [`UserStore`] (including Argon2id password hashes, never
+//! plaintext); the other domains are read by the PostgreSQL reader.
 
 use anyhow::{Context, Result};
 
@@ -19,20 +18,9 @@ pub async fn build_config_snapshot(
     users: &UserStore,
     manager: Option<&RelaySecretManager>,
 ) -> Result<ConfigSnapshot> {
-    let backend_kind = if repository.is_sqlite() {
-        ConfigBackendKind::Sqlite
-    } else {
-        ConfigBackendKind::Postgres
-    };
+    let backend_kind = ConfigBackendKind::Postgres;
     let user_records = snapshot_users(users).await?;
-    let domains = match repository {
-        ConfigRepository::Postgres(_) => {
-            super::snapshot_postgres::read(repository, manager, user_records).await?
-        }
-        ConfigRepository::Sqlite(_) => {
-            super::snapshot_sqlite::read(repository, user_records).await?
-        }
-    };
+    let domains = { super::snapshot_postgres::read(repository, manager, user_records).await? };
     let mut snapshot = ConfigSnapshot::new(backend_kind, domains);
     snapshot
         .seal()
@@ -41,7 +29,7 @@ pub async fn build_config_snapshot(
 }
 
 /// Read every user with its password hash. The hash is fetched per login
-/// because neither backend exposes a bulk hash listing; configuration export
+/// because the user store exposes no bulk hash listing; configuration export
 /// is an operator action, so the extra round trips are acceptable.
 pub async fn snapshot_users(users: &UserStore) -> Result<Vec<UserSnapshot>> {
     let mut snapshot = Vec::new();

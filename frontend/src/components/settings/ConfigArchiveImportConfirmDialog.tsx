@@ -15,7 +15,6 @@ type ConfigArchiveImportConfirmDialogProps = {
   onCancel: () => void
   open: boolean
   pending: boolean
-  unavailable: boolean
 }
 
 /**
@@ -34,10 +33,8 @@ export function ConfigArchiveImportConfirmDialog({
   onCancel,
   open,
   pending,
-  unavailable,
 }: ConfigArchiveImportConfirmDialogProps) {
   const { t } = useLocale()
-  const blocked = pending || unavailable
 
   return (
     <Dialog
@@ -63,7 +60,7 @@ export function ConfigArchiveImportConfirmDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {error && !unavailable ? (
+        {error ? (
           <p
             className="m-0 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
             id="settings-config-archive-confirm-error"
@@ -75,7 +72,7 @@ export function ConfigArchiveImportConfirmDialog({
 
         <DialogFooter>
           <Button
-            disabled={blocked}
+            disabled={pending}
             id="settings-config-archive-confirm-cancel"
             onClick={onCancel}
             type="button"
@@ -84,7 +81,7 @@ export function ConfigArchiveImportConfirmDialog({
             {t('cancel')}
           </Button>
           <Button
-            disabled={blocked}
+            disabled={pending}
             id="settings-config-archive-confirm-apply"
             onClick={onApply}
             type="button"

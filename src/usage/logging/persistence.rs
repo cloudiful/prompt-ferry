@@ -19,18 +19,12 @@ static PERSIST_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UsageRecordingMode {
     SharedManaged,
-    Standalone,
     Noop,
 }
 
-pub(crate) fn usage_recording_mode(
-    has_admin_state: bool,
-    has_standalone_state: bool,
-) -> UsageRecordingMode {
+pub(crate) fn usage_recording_mode(has_admin_state: bool) -> UsageRecordingMode {
     if has_admin_state {
         UsageRecordingMode::SharedManaged
-    } else if has_standalone_state {
-        UsageRecordingMode::Standalone
     } else {
         UsageRecordingMode::Noop
     }

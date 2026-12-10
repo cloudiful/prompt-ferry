@@ -3,7 +3,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::db::WorkerRecord;
+use crate::node_registry::Member;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct NodeSummary {
@@ -18,19 +18,23 @@ pub struct NodeSummary {
     pub config_restart_required: bool,
 }
 
-impl From<WorkerRecord> for NodeSummary {
-    fn from(record: WorkerRecord) -> Self {
-        Self {
-            node_id: record.worker_id,
+impl TryFrom<Member> for NodeSummary {
+    type Error = anyhow::Error;
+
+    fn try_from(record: Member) -> Result<Self, Self::Error> {
+        Ok(Self {
+            node_id: record.identity,
             version: record.version,
             incarnation: record.incarnation,
-            started_at: record.started_at,
-            last_heartbeat_at: record.last_heartbeat_at,
-            stopped_at: record.stopped_at,
-            status: record.status.as_str().to_string(),
-            config_applied_revision: record.config_applied_revision,
-            config_restart_required: record.config_restart_required,
-        }
+            started_at: DateTime::from_timestamp_millis(record.started_at)
+                .ok_or_else(|| anyhow::anyhow!("invalid registry admission time"))?,
+            last_heartbeat_at: DateTime::from_timestamp_millis(record.last_heartbeat_at)
+                .ok_or_else(|| anyhow::anyhow!("invalid registry heartbeat time"))?,
+            stopped_at: None,
+            status: "online".to_owned(),
+            config_applied_revision: Some(record.revision.parse()?),
+            config_restart_required: false,
+        })
     }
 }
 

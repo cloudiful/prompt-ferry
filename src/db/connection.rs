@@ -1,16 +1,10 @@
 use anyhow::{Context, Result, anyhow};
 use db_init::run_migrations;
-use sqlx::{
-    PgConnection, PgPool, SqlitePool, migrate::Migrator, postgres::PgPoolOptions,
-    sqlite::SqliteConnectOptions, sqlite::SqlitePoolOptions,
-};
-use std::{env, path::Path, time::Duration};
+use sqlx::{PgConnection, PgPool, migrate::Migrator, postgres::PgPoolOptions};
+use std::{env, time::Duration};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
-static STANDALONE_MIGRATOR: Migrator = sqlx::migrate!("./migrations/standalone");
 
-const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const SQLITE_MAX_CONNECTIONS: u32 = 4;
 /// Bounded wait for the initial PostgreSQL handshake. Without this
 /// wrapper sqlx uses the OS TCP connect timeout (~60-120s) and the
 /// worker hangs in startup long after the orchestrator has moved on.
@@ -196,33 +190,6 @@ pub async fn revert_latest_migration(pool: &PgPool, ceiling: i64) -> Result<()> 
         .undo(pool, target)
         .await
         .context("failed to revert the latest migration")
-}
-
-pub async fn connect_sqlite(path: impl AsRef<Path>) -> sqlx::Result<SqlitePool> {
-    connect_sqlite_with_max_connections(path, SQLITE_MAX_CONNECTIONS).await
-}
-
-pub async fn connect_sqlite_with_max_connections(
-    path: impl AsRef<Path>,
-    max_connections: u32,
-) -> sqlx::Result<SqlitePool> {
-    let options = SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(true)
-        .foreign_keys(true)
-        .busy_timeout(SQLITE_BUSY_TIMEOUT)
-        .pragma("journal_mode", "WAL");
-    SqlitePoolOptions::new()
-        .max_connections(max_connections.max(1))
-        .connect_with(options)
-        .await
-}
-
-pub async fn migrate_standalone(pool: &SqlitePool) -> Result<()> {
-    STANDALONE_MIGRATOR
-        .run(pool)
-        .await
-        .context("failed to run standalone SQLite migrations")
 }
 
 #[cfg(test)]

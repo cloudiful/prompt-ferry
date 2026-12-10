@@ -6,7 +6,6 @@ import { DataTable, type DataTableColumnDef } from '@/components/shared/DataTabl
 import { TablePagination, useStoredPageSize } from '@/components/shared/TablePagination'
 import type { NodeSummary } from '@/generated/admin-api'
 import { listNodesOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
-import { formatApiError } from '@/api'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import type { TablePageChange } from '@/models/pagination'
@@ -17,10 +16,9 @@ export function NodesPage() {
   const [first, setFirst] = useState(0)
   const [rows, setRows] = useStoredPageSize('nodes')
   const query = useQuery({ ...listNodesOptions({ query: { first, rows } }), placeholderData: (previous) => previous })
-  const unavailable = query.error ? formatApiError(query.error).includes('sqlite_nodes_unavailable') : false
   useEffect(() => {
-    if (query.error && !unavailable) notifyApiError(query.error)
-  }, [notifyApiError, query.error, unavailable])
+    if (query.error) notifyApiError(query.error)
+  }, [notifyApiError, query.error])
   useEffect(() => {
     if (!query.data) return
     if (query.data.first !== first) setFirst(query.data.first)
@@ -49,7 +47,7 @@ export function NodesPage() {
     <p className="text-muted-foreground text-sm">{t('nodeGroupExplanation')}</p>
     <p className="text-muted-foreground text-sm">{t('nodeGroupOnlineCount', { count: query.data?.online_count ?? 0 })}</p>
     {coordination && <p className="text-muted-foreground text-sm">{coordination.degraded ? t('nodeGroupDegraded', { count: coordination.live_node_count, reason: coordination.degraded_reason ?? '' }) : t('nodeGroupShared', { count: coordination.live_node_count, mode: coordination.mode })}</p>}
-    {unavailable ? <p>{t('nodeGroupUnavailable')}</p> : <DataTable columns={columns} data={query.data?.nodes ?? []} emptyLabel={t('nodeGroupEmpty')} getRowId={(node) => node.node_id} label={t('nodeGroups')} loading={query.isPending} />}
+    <DataTable columns={columns} data={query.data?.nodes ?? []} emptyLabel={t('nodeGroupEmpty')} getRowId={(node) => node.node_id} label={t('nodeGroups')} loading={query.isPending} />
     <TablePagination first={query.data?.first ?? first} onChange={changePage} pageSizeOptions={[10, 20, 50]} rows={query.data?.rows ?? rows} total={query.data?.total ?? 0} />
   </section>
 }

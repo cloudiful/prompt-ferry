@@ -3398,7 +3398,7 @@ components:
           format: int64
         backend_kind:
           type: string
-          example: sqlite
+          example: postgres
         created_at:
           type: string
           format: date-time
@@ -3514,7 +3514,7 @@ components:
       properties:
         backend_kind:
           type: string
-          example: sqlite
+          example: postgres
         domains:
           type: array
           items:
@@ -3586,7 +3586,7 @@ components:
       properties:
         backend_kind:
           type: string
-          example: sqlite
+          example: postgres
         domains:
           type: array
           items:
@@ -7942,7 +7942,9 @@ components:
           - string
           - 'null'
         workers_restart_required:
-          type: integer
+          type:
+          - integer
+          - 'null'
           format: int64
     StreamDeltaBatchingSettings:
       type: object

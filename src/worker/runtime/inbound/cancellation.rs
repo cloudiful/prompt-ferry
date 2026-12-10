@@ -4,10 +4,7 @@ use tokio::sync::Mutex;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use crate::{
-    db::{self, RequestAbortReason, RequestRecordCategory, RequestRecordState, UsageEventKind},
-    worker_usage::{UsageLog, UsageRequestMetadata},
-};
+use crate::db::{self, RequestAbortReason};
 
 use super::super::WorkerRuntimeState;
 use super::super::context::RuntimeServices;
@@ -77,7 +74,6 @@ pub(super) async fn record_cancellation(
     services: RuntimeServices,
     request_id: String,
     reason: String,
-    category: RequestRecordCategory,
     response_started: bool,
 ) {
     let abort_reason = RequestAbortReason::from_relay_reason(&reason);
@@ -127,42 +123,6 @@ pub(super) async fn record_cancellation(
                 );
             }
         }
-    }
-
-    if let Some(state) = services.standalone_state()
-        && let Ok(request_id) = Uuid::parse_str(&request_id)
-    {
-        let log = match category {
-            RequestRecordCategory::Ai => UsageLog::ai_request(
-                request_id,
-                UsageRequestMetadata {
-                    path: "/v1/unknown".to_string(),
-                    ..UsageRequestMetadata::default()
-                },
-                None,
-            ),
-            RequestRecordCategory::Mcp => UsageLog::mcp_request(
-                request_id,
-                UsageRequestMetadata {
-                    path: "/mcp".to_string(),
-                    ..UsageRequestMetadata::default()
-                },
-                None,
-                None,
-                None,
-            ),
-        }
-        .with_state(UsageEventKind::Request, RequestRecordState::Aborted)
-        .with_status(None, Some(false), None, None)
-        .with_error(Some(abort_reason.as_str().to_string()), None, None);
-        // Mirror the standalone request-flow contract: push into the
-        // bounded in-memory cache synchronously, then await the durable
-        // SQLite write-through inline so the cancellation summary is
-        // durable before the tracked recorder completes. Persistence
-        // failures still warn and keep the in-memory copy as a fallback so
-        // the upstream cancellation is not failed by a persistence error.
-        let summary = state.record_usage(log);
-        state.persist_usage(&summary).await;
     }
 }
 
