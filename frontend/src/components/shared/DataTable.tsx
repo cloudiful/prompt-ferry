@@ -5,15 +5,9 @@ import {
   type ColumnDef,
   type RowData,
 } from '@tanstack/react-table'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { DataTableView } from '@cloudiful/ui/table'
 import { useLocale } from '@/lib/i18n'
+import { useThemeMode } from '@/lib/theme'
 
 export const dataTableFeatures = tableFeatures({})
 
@@ -83,6 +77,7 @@ export function DataTable<TData extends RowData>({
   renderCard,
 }: DataTableProps<TData>) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
   const table = useTable({
     features: dataTableFeatures,
     columns,
@@ -93,59 +88,26 @@ export function DataTable<TData extends RowData>({
   const emptyMessage = loading ? t('loading') : (emptyLabel ?? t('noData'))
 
   const tableElement = (
-    <Table
-      aria-busy={busy}
-      aria-label={label}
-      className={className}
-      {...tableAttributes}
-    >
-      <TableHeader>
-        {table.getHeaderGroups().map((headerGroup) => (
-          <TableRow key={headerGroup.id}>
-            {headerGroup.headers.map((header) => (
-              <TableHead key={header.id} {...headerAttributes?.(header.column)}>
-                {header.isPlaceholder ? null : (
-                  <table.FlexRender header={header} />
-                )}
-              </TableHead>
-            ))}
-          </TableRow>
-        ))}
-      </TableHeader>
-      <TableBody>
-        {rows.length === 0 ? (
-          <TableRow>
-            <TableCell
-              className="text-muted-foreground"
-              colSpan={Math.max(columns.length, 1)}
-            >
-              {emptyMessage}
-            </TableCell>
-          </TableRow>
-        ) : (
-          rows.map((row) => (
-            <TableRow
-              key={row.id}
-              {...rowAttributes?.(row.original)}
-              {...getRowProps?.(row.original)}
-            >
-              {row.getAllCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  {...cellAttributes?.({
-                    id: cell.id,
-                    column: cell.column,
-                    row: cell.row,
-                  })}
-                >
-                  <table.FlexRender cell={cell} />
-                </TableCell>
-              ))}
-            </TableRow>
-          ))
-        )}
-      </TableBody>
-    </Table>
+    <DataTableView
+      busy={busy}
+      cellProps={(cell) =>
+        cellAttributes?.({
+          id: cell.id,
+          column: cell.column,
+          row: cell.row,
+        }) ?? {}
+      }
+      emptyContent={emptyMessage}
+      headerProps={(header) => headerAttributes?.(header.column) ?? {}}
+      label={label}
+      rowProps={(row) => ({
+        ...rowAttributes?.(row.original),
+        ...getRowProps?.(row.original),
+      })}
+      table={table}
+      tableProps={{ className, ...tableAttributes }}
+      theme={mode}
+    />
   )
 
   if (!renderCard) return tableElement
