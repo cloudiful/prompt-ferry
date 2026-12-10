@@ -8,6 +8,12 @@ use crate::db::types::{
     RequestRecordToolCallReplayCandidate, RequestToolCallStatus,
 };
 
+#[derive(Clone, Copy, Debug)]
+pub struct RequestRecordIdentity {
+    pub request_id: Uuid,
+    pub created_at: DateTime<Utc>,
+}
+
 fn parse_request_tool_call_status(value: &str) -> Result<RequestToolCallStatus> {
     match value {
         "emitted" => Ok(RequestToolCallStatus::Emitted),
@@ -35,6 +41,7 @@ pub async fn allocate_conversation_seq(
 pub async fn heartbeat_request_record_lease(
     pool: &PgPool,
     request_id: Uuid,
+    created_at: DateTime<Utc>,
     owner_worker_id: Option<Uuid>,
     lease_expires_at: DateTime<Utc>,
     last_heartbeat_at: DateTime<Utc>,
@@ -42,16 +49,31 @@ pub async fn heartbeat_request_record_lease(
     // Issue #277 Phase P9: request admission touches the lease pool on every
     // heartbeat; observe the acquire so contention is attributed here.
     let mut connection = crate::db::pool_wait::acquire(pool, "lease_heartbeat").await?;
-    let result = sqlx::query_file!(
-        "src/sql/usage/heartbeat_request_record_lease.sql",
+    let mut tx = sqlx::Connection::begin(&mut *connection).await?;
+    let active = sqlx::query_file_scalar!(
+        "src/sql/usage/lock_active_request_record.sql",
         request_id,
-        owner_worker_id,
-        lease_expires_at,
-        last_heartbeat_at,
+        created_at,
     )
-    .execute(&mut *connection)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(result.rows_affected())
+    let affected = if active.is_some() {
+        sqlx::query_file!(
+            "src/sql/usage/heartbeat_request_record_lease.sql",
+            request_id,
+            owner_worker_id,
+            lease_expires_at,
+            last_heartbeat_at,
+            created_at,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+    } else {
+        0
+    };
+    tx.commit().await?;
+    Ok(affected)
 }
 
 pub async fn delete_request_record_lease(pool: &PgPool, request_id: Uuid) -> Result<u64> {
@@ -61,19 +83,33 @@ pub async fn delete_request_record_lease(pool: &PgPool, request_id: Uuid) -> Res
     Ok(result.rows_affected())
 }
 
-pub async fn abort_request_record(
+pub async fn find_active_request_record_identities(
     pool: &PgPool,
     request_id: Uuid,
+) -> Result<Vec<RequestRecordIdentity>> {
+    Ok(sqlx::query_file_as!(
+        RequestRecordIdentity,
+        "src/sql/usage/find_active_request_record_identities.sql",
+        request_id,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn abort_request_record(
+    pool: &PgPool,
+    identity: RequestRecordIdentity,
     reason: RequestAbortReason,
     response_started: bool,
     message: &str,
 ) -> Result<u64> {
     let result = sqlx::query_file!(
         "src/sql/usage/abort_request_record.sql",
-        request_id,
+        identity.request_id,
         message,
         reason.as_str(),
         response_started,
+        identity.created_at,
     )
     .execute(pool)
     .await?;
@@ -84,32 +120,67 @@ pub async fn abort_stale_request_records(pool: &PgPool) -> Result<u64> {
     // Issue #277 Phase P9: the reconcile sweep reads the lease pool; observe
     // the acquire so a saturated pool is visible in the sweep's own log.
     let mut connection = crate::db::pool_wait::acquire(pool, "lease_reconcile").await?;
-    let result = sqlx::query_file!("src/sql/usage/abort_stale_request_records.sql")
-        .execute(&mut *connection)
+    let identities = sqlx::query_file_as!(
+        RequestRecordIdentity,
+        "src/sql/usage/list_stale_request_record_identities.sql",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut affected = 0;
+    for identity in identities {
+        let mut tx = sqlx::Connection::begin(&mut *connection).await?;
+        let active = sqlx::query_file_scalar!(
+            "src/sql/usage/lock_active_request_record.sql",
+            identity.request_id,
+            identity.created_at,
+        )
+        .fetch_optional(&mut *tx)
         .await?;
-    Ok(result.rows_affected())
+        if active.is_some() {
+            affected += sqlx::query_file!(
+                "src/sql/usage/abort_stale_request_records.sql",
+                identity.request_id,
+                identity.created_at,
+            )
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        }
+        tx.commit().await?;
+    }
+    Ok(affected)
 }
 
-pub async fn list_active_request_record_ids(pool: &PgPool) -> Result<Vec<Uuid>> {
+pub async fn list_active_request_record_ids(pool: &PgPool) -> Result<Vec<RequestRecordIdentity>> {
     let mut connection = crate::db::pool_wait::acquire(pool, "lease_reconcile").await?;
-    let rows = sqlx::query_file_scalar!("src/sql/usage/list_active_request_record_ids.sql")
-        .fetch_all(&mut *connection)
-        .await?;
-    Ok(rows)
+    Ok(sqlx::query_file_as!(
+        RequestRecordIdentity,
+        "src/sql/usage/list_active_request_record_ids.sql",
+    )
+    .fetch_all(&mut *connection)
+    .await?)
 }
 
-pub async fn abort_request_records_by_ids(pool: &PgPool, request_ids: &[Uuid]) -> Result<u64> {
-    if request_ids.is_empty() {
+pub async fn abort_request_records_by_ids(
+    pool: &PgPool,
+    identities: &[RequestRecordIdentity],
+) -> Result<u64> {
+    if identities.is_empty() {
         return Ok(0);
     }
     let mut connection = crate::db::pool_wait::acquire(pool, "lease_reconcile").await?;
-    let result = sqlx::query_file!(
-        "src/sql/usage/abort_request_records_by_ids.sql",
-        request_ids
-    )
-    .execute(&mut *connection)
-    .await?;
-    Ok(result.rows_affected())
+    let mut affected = 0;
+    for identity in identities {
+        affected += sqlx::query_file!(
+            "src/sql/usage/abort_request_records_by_ids.sql",
+            identity.request_id,
+            identity.created_at,
+        )
+        .execute(&mut *connection)
+        .await?
+        .rows_affected();
+    }
+    Ok(affected)
 }
 
 pub async fn upsert_request_record_tool_call(

@@ -194,6 +194,7 @@ pub(super) async fn build_request_context(
         services.admin_state(),
         services.standalone_state(),
         request_ctx.request_id,
+        request_ctx.created_at,
     );
     Box::pin(record_mcp_admission_event(
         services,

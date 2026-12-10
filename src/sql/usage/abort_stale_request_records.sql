@@ -2,9 +2,12 @@ WITH stale AS (
     SELECT rr.event_id, rr.request_id, rr.request_state
     FROM request_records rr
     JOIN request_record_leases lease ON lease.request_id = rr.request_id
-    WHERE rr.event_kind = 'request'
+    WHERE rr.request_id = $1
+      AND rr.created_at = $2
+      AND rr.event_kind = 'request'
       AND rr.request_state IN ('received', 'upstream_processing')
       AND lease.lease_expires_at <= NOW()
+    FOR UPDATE OF rr
 ), cleaned AS (
     DELETE FROM request_record_leases lease
     USING stale
@@ -25,3 +28,11 @@ SET
     updated_at = NOW()
 FROM stale
 WHERE rr.event_id = stale.event_id
+  AND rr.request_id = $1
+  AND rr.created_at = $2
+  AND rr.event_kind = 'request'
+  AND rr.request_state IN ('received', 'upstream_processing')
+  AND EXISTS (
+      SELECT 1 FROM request_record_leases lease
+      WHERE lease.request_id = $1 AND lease.lease_expires_at <= NOW()
+  )
