@@ -173,22 +173,29 @@ async fn record_request_record_with_created_at(
             .map_err(crate::db::seaorm::native_error)?;
     }
 
-    tx.commit().await?;
-
     if input.request_state.is_terminal() {
-        delete_request_record_lease(pool, input.request_id).await?;
+        sqlx::query_file!(
+            "src/sql/usage/delete_request_record_lease.sql",
+            input.request_id
+        )
+        .execute(&mut *tx)
+        .await?;
     } else if let (Some(lease_expires_at), Some(last_heartbeat_at)) =
         (input.lease_expires_at, input.last_heartbeat_at)
     {
-        let _ = heartbeat_request_record_lease(
-            pool,
+        sqlx::query_file!(
+            "src/sql/usage/heartbeat_request_record_lease.sql",
             input.request_id,
             input.owner_worker_id,
             lease_expires_at,
             last_heartbeat_at,
+            created_at,
         )
+        .execute(&mut *tx)
         .await?;
     }
+
+    tx.commit().await?;
 
     insert_request_record_block_refs(
         pool,

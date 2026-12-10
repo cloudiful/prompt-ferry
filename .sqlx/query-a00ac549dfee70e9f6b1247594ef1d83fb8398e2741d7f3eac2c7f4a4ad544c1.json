@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rr.request_id AS \"request_id!\", rr.created_at\nFROM request_records rr\nJOIN request_record_leases lease ON lease.request_id = rr.request_id\nWHERE rr.event_kind = 'request'\n  AND rr.request_state IN ('received', 'upstream_processing')\n  AND rr.request_id IS NOT NULL\n  AND lease.lease_expires_at <= NOW()\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "request_records",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "request_records",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a00ac549dfee70e9f6b1247594ef1d83fb8398e2741d7f3eac2c7f4a4ad544c1"
+}

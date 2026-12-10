@@ -39,6 +39,7 @@ pub(in crate::worker::runtime) async fn process_request(
         services.admin_state(),
         services.standalone_state(),
         request_ctx.request_id,
+        request_ctx.created_at,
     );
     Box::pin(services.record_usage_event(request_ctx.ai_usage_log(&request, None))).await;
     if request.path == "/v1/responses" {

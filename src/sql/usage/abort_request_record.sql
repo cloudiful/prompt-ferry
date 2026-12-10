@@ -2,6 +2,7 @@ WITH active AS (
     SELECT event_id, request_id, request_state
     FROM request_records
     WHERE request_id = $1
+      AND created_at = $5
       AND event_kind = 'request'
       AND request_state IN ('received', 'upstream_processing')
     FOR UPDATE
@@ -22,3 +23,7 @@ SET
     updated_at = NOW()
 FROM active
 WHERE rr.event_id = active.event_id
+  AND rr.request_id = $1
+  AND rr.created_at = $5
+  AND rr.event_kind = 'request'
+  AND rr.request_state IN ('received', 'upstream_processing')

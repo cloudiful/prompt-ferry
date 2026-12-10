@@ -346,6 +346,7 @@ impl RequestLeaseGuard {
     pub(super) fn spawn(
         admin_state: Option<&AdminState>,
         request_id: Uuid,
+        created_at: chrono::DateTime<chrono::Utc>,
         control: RuntimeControl,
     ) -> Option<Self> {
         let state = admin_state?.clone();
@@ -401,6 +402,7 @@ impl RequestLeaseGuard {
                 match db::heartbeat_request_record_lease(
                     &state.lease_pool,
                     request_id,
+                    created_at,
                     Some(worker_instance_id),
                     lease_expires_at,
                     last_heartbeat_at,
@@ -605,19 +607,19 @@ async fn abort_requests_missing_valkey_leases(
 ) -> anyhow::Result<u64> {
     diagnostics.pool_source = "lease_pool";
     diagnostics.pool_wait_start = db::pool_wait_snapshot();
-    let request_ids = db::list_active_request_record_ids(&state.lease_pool).await?;
-    diagnostics.active_requests = request_ids.len();
+    let identities = db::list_active_request_record_ids(&state.lease_pool).await?;
+    diagnostics.active_requests = identities.len();
     const VALKEY_LEASE_CHECK_CONCURRENCY: usize = 32;
     let replay_cache = state.replay_cache.clone();
     diagnostics.pool_source = "valkey";
-    let checked = futures::stream::iter(request_ids.into_iter().map(|request_id| {
+    let checked = futures::stream::iter(identities.into_iter().map(|identity| {
         let replay_cache = replay_cache.clone();
         async move {
             let exists = replay_cache
-                .request_lease_exists(request_id)
+                .request_lease_exists(identity.request_id)
                 .await?
                 .unwrap_or(false);
-            Ok::<_, anyhow::Error>((request_id, exists))
+            Ok::<_, anyhow::Error>((identity, exists))
         }
     }))
     .buffer_unordered(VALKEY_LEASE_CHECK_CONCURRENCY)
@@ -625,7 +627,7 @@ async fn abort_requests_missing_valkey_leases(
     .await?;
     let missing = checked
         .into_iter()
-        .filter_map(|(request_id, exists)| (!exists).then_some(request_id))
+        .filter_map(|(identity, exists)| (!exists).then_some(identity))
         .collect::<Vec<_>>();
     diagnostics.pool_source = "lease_pool";
     db::abort_request_records_by_ids(&state.lease_pool, &missing).await

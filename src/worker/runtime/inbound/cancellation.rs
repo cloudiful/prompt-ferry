@@ -85,15 +85,24 @@ pub(super) async fn record_cancellation(
     if let Some(state) = services.admin_state()
         && let Ok(request_id) = Uuid::parse_str(&request_id)
     {
-        match db::abort_request_record(
-            &state.lease_pool,
-            request_id,
-            abort_reason,
-            response_started,
-            &abort_message,
-        )
-        .await
-        {
+        let result = async {
+            let identities =
+                db::find_active_request_record_identities(&state.lease_pool, request_id).await?;
+            let mut affected = 0;
+            for identity in identities {
+                affected += db::abort_request_record(
+                    &state.lease_pool,
+                    identity,
+                    abort_reason,
+                    response_started,
+                    &abort_message,
+                )
+                .await?;
+            }
+            Ok::<_, anyhow::Error>(affected)
+        }
+        .await;
+        match result {
             Ok(0) => {
                 debug!(
                     request_id = %request_id,

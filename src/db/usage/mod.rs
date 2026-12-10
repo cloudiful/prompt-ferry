@@ -72,9 +72,9 @@ pub use replay_snapshots::{
 };
 pub use route_locator::{RequestRecordRouteLocator, get_request_record_route_locator};
 pub use runtime::{
-    abort_request_record, abort_request_records_by_ids, abort_stale_request_records,
-    allocate_conversation_seq, delete_request_record_lease,
-    find_request_record_tool_calls_by_call_ids, heartbeat_request_record_lease,
-    list_active_request_record_ids, list_request_record_tool_calls,
+    RequestRecordIdentity, abort_request_record, abort_request_records_by_ids,
+    abort_stale_request_records, allocate_conversation_seq, delete_request_record_lease,
+    find_active_request_record_identities, find_request_record_tool_calls_by_call_ids,
+    heartbeat_request_record_lease, list_active_request_record_ids, list_request_record_tool_calls,
     upsert_request_record_tool_call,
 };

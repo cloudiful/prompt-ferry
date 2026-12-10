@@ -3,7 +3,9 @@ WITH target AS (
     FROM request_records
     WHERE event_kind = 'request'
       AND request_state IN ('received', 'upstream_processing')
-      AND request_id = ANY($1::UUID[])
+      AND request_id = $1
+      AND created_at = $2
+    FOR UPDATE
 ), cleaned AS (
     DELETE FROM request_record_leases lease
     USING target
@@ -21,3 +23,7 @@ SET
     updated_at = NOW()
 FROM target
 WHERE rr.event_id = target.event_id
+  AND rr.request_id = $1
+  AND rr.created_at = $2
+  AND rr.event_kind = 'request'
+  AND rr.request_state IN ('received', 'upstream_processing')

@@ -186,6 +186,7 @@ impl WorkerRuntimeState {
         admin_state: Option<&AdminState>,
         standalone_state: Option<&StandaloneRuntimeState>,
         request_id: uuid::Uuid,
+        created_at: chrono::DateTime<chrono::Utc>,
     ) -> Option<RequestLeaseGuard> {
         if let Some(state) = standalone_state {
             let inputs = StandaloneLeaseInputs::from_standalone_state(
@@ -200,7 +201,7 @@ impl WorkerRuntimeState {
                 return Some(RequestLeaseGuard::standalone(guard));
             }
         }
-        RequestLeaseGuard::spawn(admin_state, request_id, self.control.clone())
+        RequestLeaseGuard::spawn(admin_state, request_id, created_at, self.control.clone())
     }
 
     async fn request_cancellation(&self, request_id: &str) -> Option<RequestCancellation> {
