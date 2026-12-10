@@ -15,7 +15,6 @@ mod aggregate;
 mod artifacts;
 mod buckets;
 mod cache_alert;
-mod cleanup;
 mod detail;
 mod endpoint_usage;
 mod insert;
@@ -35,7 +34,6 @@ pub use cache_alert::{
     CACHE_ALERT_SETTINGS_KEY, LowCacheConversation, find_low_cache_conversations,
     get_cache_alert_settings, last_cache_alert_at, record_cache_alert, set_cache_alert_settings,
 };
-pub use cleanup::{RawPayloadMaintenanceReport, run_raw_payload_maintenance};
 pub use detail::{
     get_replayable_usage_event_by_provider_conversation_key,
     get_replayable_usage_event_locator_by_provider_conversation_key,

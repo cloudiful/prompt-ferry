@@ -144,33 +144,18 @@ async fn run_once(dependencies: &MaintenanceDependencies) -> anyhow::Result<()> 
     let horizons = db::PartitionHorizons {
         metadata_retention_days: i64::from(retention.metadata_retention_days),
         content_retention_days: i64::from(retention.content_retention_days),
+        raw_retention_days: Some(i64::from(retention.raw_retention_days)),
     };
     match db::run_partition_maintenance(&dependencies.pool, horizons).await {
         Ok(Some(report)) => info!(
             chunks_dropped = report.chunks_dropped,
             metadata_retention_days = retention.metadata_retention_days,
             content_retention_days = retention.content_retention_days,
+            raw_retention_days = retention.raw_retention_days,
             "chunk maintenance completed"
         ),
         Ok(None) => {}
         Err(error) => warn!(error = %error, "chunk maintenance failed"),
-    }
-    match db::run_raw_payload_maintenance(
-        &dependencies.pool,
-        i64::from(retention.raw_retention_days),
-    )
-    .await
-    {
-        Ok(Some(report)) => info!(
-            chunks_dropped = report.chunks_dropped,
-            raw_rows_deleted = report.raw_rows_deleted,
-            retention_days = retention.raw_retention_days,
-            "raw payload maintenance completed"
-        ),
-        Ok(None) => {}
-        Err(error) => {
-            warn!(error = %error, "raw payload maintenance failed");
-        }
     }
     // Plain tables outside the chunk lifecycle still need bounded cleanups:
     // chunk drops can orphan leases and redaction sessions.
