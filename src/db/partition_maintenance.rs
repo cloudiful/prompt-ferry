@@ -1,9 +1,9 @@
 //! Settings-driven TimescaleDB chunk retention for the request family.
 //!
 //! Every 15 minutes the maintenance tick calls [`run_partition_maintenance`],
-//! which drops whole expired chunks for the metadata parent and the six
-//! normalized content parents through `drop_chunks`. Raw payloads are owned by
-//! their own maintenance path because they have an independent horizon.
+//! which drops whole expired chunks for the metadata, normalized content and
+//! participating raw payload parents through `drop_chunks`, each with an
+//! independent horizon.
 //!
 //! Chunk drops are metadata-only catalog operations: no rows are deleted
 //! row-by-row, no bloat is produced, and whole chunks disappear atomically.
@@ -25,8 +25,7 @@ pub const PARTITION_MAINTENANCE_LOCK_KEY: i64 = 0x7066_7970_6172_7438;
 const METADATA_FAMILY_PARENTS: &[&str] = &["request_records"];
 
 /// Content parents share the normalized-content horizon. Raw payloads are
-/// deliberately absent: their retention is independent and raw maintenance
-/// owns their chunk drop.
+/// deliberately absent: their retention has an independent optional horizon.
 const CONTENT_FAMILY_PARENTS: &[&str] = &[
     "request_record_content",
     "request_record_block_refs",
@@ -52,6 +51,7 @@ pub struct PartitionHorizons {
     pub content_retention_days: i64,
     /// Whole days the metadata parent survives past its chunk's day start.
     pub metadata_retention_days: i64,
+    pub raw_retention_days: Option<i64>,
 }
 
 /// Metadata minutes actually affected by a prune or clear, for the P5
@@ -128,7 +128,7 @@ fn today_midnight(now: DateTime<Utc>) -> DateTime<Utc> {
         .and_utc()
 }
 
-/// Tick entry point: drop expired chunks for the metadata and content parents.
+/// Tick entry point: drop expired chunks for metadata, content and participating raw parents.
 /// `Ok(None)` means the advisory lock was held elsewhere.
 pub async fn run_partition_maintenance(
     pool: &PgPool,
@@ -179,6 +179,10 @@ async fn run_partition_maintenance_locked(
     }
     for parent in CONTENT_FAMILY_PARENTS {
         report.chunks_dropped += drop_parent_chunks(conn, parent, content_cutoff).await?;
+    }
+    if let Some(raw_retention_days) = horizons.raw_retention_days {
+        let raw_cutoff = chunk_retention_cutoff(now, raw_retention_days);
+        report.chunks_dropped += drop_parent_chunks(conn, RAW_PAYLOAD_PARENT, raw_cutoff).await?;
     }
     report.affected_metadata =
         (metadata_chunks > 0).then(|| AffectedRange::unbounded_before(metadata_cutoff));
@@ -317,6 +321,7 @@ mod tests {
         let horizons = PartitionHorizons {
             content_retention_days: 2,
             metadata_retention_days: 90,
+            raw_retention_days: None,
         };
         assert_eq!(
             chunk_retention_cutoff(now(), horizons.metadata_retention_days),

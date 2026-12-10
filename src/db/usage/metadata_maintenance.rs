@@ -50,6 +50,7 @@ pub async fn prune_usage_events(
     let horizons = PartitionHorizons {
         metadata_retention_days: metadata_retention_days.max(1),
         content_retention_days: content_retention_days.max(1),
+        raw_retention_days: None,
     };
     let report = run_partition_maintenance(pool, horizons)
         .await?
@@ -346,6 +347,7 @@ mod tests {
         let horizons = PartitionHorizons {
             metadata_retention_days: 90,
             content_retention_days: 3,
+            raw_retention_days: None,
         };
         assert_eq!(horizons.metadata_retention_days, 90);
         assert_eq!(horizons.content_retention_days, 3);
