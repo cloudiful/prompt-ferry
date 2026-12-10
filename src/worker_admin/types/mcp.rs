@@ -86,7 +86,7 @@ impl From<&db::McpServer> for McpServer {
             has_basic_password: server.has_basic_password(),
             // Issue #375 Phase F: carry the saved-proxy indicator; the
             // secret itself stays redacted (`skip_serializing` on the db
-            // shape). Derive from the stored value so PG and SQLite agree.
+            // shape). Derive from the stored value.
             has_proxy_url: server.has_proxy_url
                 || server
                     .proxy_url

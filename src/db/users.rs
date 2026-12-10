@@ -11,33 +11,20 @@ use crate::{
     db::seaorm::{native_error, postgres_connection},
     db::types::{ClientKey, ClientKeyIdentity, User, UserCreate, UserPassword, UserUpdate},
     keys::hash_password,
-    standalone_config::SqliteUserStore,
 };
 
 #[derive(Clone)]
-pub enum UserStore {
-    Postgres(PgPool),
-    Sqlite(SqliteUserStore),
+pub struct UserStore {
+    pool: PgPool,
 }
 
 impl UserStore {
     pub fn postgres(pool: &PgPool) -> Self {
-        Self::Postgres(pool.clone())
-    }
-
-    pub fn sqlite(pool: sqlx::SqlitePool) -> Self {
-        Self::Sqlite(SqliteUserStore::new(pool))
-    }
-
-    pub fn is_sqlite(&self) -> bool {
-        matches!(self, Self::Sqlite(_))
+        Self { pool: pool.clone() }
     }
 
     pub async fn bootstrap_admin(&self, login: &str, password: &str) -> Result<Option<String>> {
-        match self {
-            Self::Postgres(pool) => bootstrap_admin(pool, login, password).await,
-            Self::Sqlite(store) => store.bootstrap_admin(login, password).await,
-        }
+        bootstrap_admin(&self.pool, login, password).await
     }
 
     /// See [`ensure_bootstrap_admin`]: the resolver returns the effective
@@ -49,72 +36,39 @@ impl UserStore {
         password: Option<&str>,
         resolve_generated: impl FnOnce(&str) -> Result<String>,
     ) -> Result<()> {
-        match self {
-            Self::Postgres(pool) => {
-                ensure_bootstrap_admin(pool, login, password, resolve_generated).await
-            }
-            Self::Sqlite(store) => {
-                store
-                    .ensure_bootstrap_admin(login, password, resolve_generated)
-                    .await
-            }
-        }
+        ensure_bootstrap_admin(&self.pool, login, password, resolve_generated).await
     }
 
     pub async fn get_user_password_by_login(&self, login: &str) -> Result<Option<UserPassword>> {
-        match self {
-            Self::Postgres(pool) => get_user_password_by_login(pool, login).await,
-            Self::Sqlite(store) => store.get_user_password_by_login(login).await,
-        }
+        get_user_password_by_login(&self.pool, login).await
     }
 
     pub async fn get_active_user(&self, user_id: i64) -> Result<Option<User>> {
-        match self {
-            Self::Postgres(pool) => get_active_user(pool, user_id).await,
-            Self::Sqlite(store) => store.get_active_user(user_id).await,
-        }
+        get_active_user(&self.pool, user_id).await
     }
 
     pub async fn list_users(&self) -> Result<Vec<User>> {
-        match self {
-            Self::Postgres(pool) => list_users(pool).await,
-            Self::Sqlite(store) => store.list_users().await,
-        }
+        list_users(&self.pool).await
     }
 
     pub async fn list_users_page(&self, first: i64, rows: i64) -> Result<(i64, Vec<User>)> {
-        match self {
-            Self::Postgres(pool) => list_users_page(pool, first, rows).await,
-            Self::Sqlite(store) => store.list_users_page(first, rows).await,
-        }
+        list_users_page(&self.pool, first, rows).await
     }
 
     pub async fn create_user(&self, input: UserCreate) -> Result<User> {
-        match self {
-            Self::Postgres(pool) => create_user(pool, input).await,
-            Self::Sqlite(store) => store.create_user(input).await,
-        }
+        create_user(&self.pool, input).await
     }
 
     pub async fn update_user(&self, user_id: i64, input: UserUpdate) -> Result<Option<User>> {
-        match self {
-            Self::Postgres(pool) => update_user(pool, user_id, input).await,
-            Self::Sqlite(store) => store.update_user(user_id, input).await,
-        }
+        update_user(&self.pool, user_id, input).await
     }
 
     pub async fn reset_password(&self, user_id: i64, password_hash: String) -> Result<bool> {
-        match self {
-            Self::Postgres(pool) => reset_password(pool, user_id, password_hash).await,
-            Self::Sqlite(store) => store.reset_password(user_id, password_hash).await,
-        }
+        reset_password(&self.pool, user_id, password_hash).await
     }
 
     pub async fn delete_user(&self, user_id: i64) -> Result<bool> {
-        match self {
-            Self::Postgres(pool) => delete_user(pool, user_id).await,
-            Self::Sqlite(store) => store.delete_user(user_id).await,
-        }
+        delete_user(&self.pool, user_id).await
     }
 }
 

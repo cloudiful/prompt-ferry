@@ -6,4 +6,4 @@ select count(*)::bigint as live_count
 from workers
 where stopped_at is null
   and last_heartbeat_at >= now() - ($1::bigint * interval '1 second')
-  and incarnation <> $2
+  and ($2::uuid is null or incarnation <> $2)

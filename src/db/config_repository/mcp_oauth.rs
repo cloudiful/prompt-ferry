@@ -1,4 +1,4 @@
-//! Personal MCP OAuth persistence dispatch for PostgreSQL and SQLite.
+//! Personal MCP OAuth persistence dispatch for PostgreSQL.
 //!
 //! This layer owns the storage-boundary checks: a secret is only read or
 //! written for a user-scoped HTTP server in `oauth` auth mode whose stored
@@ -55,21 +55,9 @@ impl super::ConfigRepository {
         let fingerprint = self
             .require_mcp_oauth_fingerprint(server_id, owner_user_id)
             .await?;
-        let loaded = match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::load_credential(
-                    repo.pool(),
-                    manager,
-                    server_id,
-                    owner_user_id,
-                )
+        let loaded = {
+            crate::db::mcp_oauth::load_credential(self.pool(), manager, server_id, owner_user_id)
                 .await?
-            }
-            Self::Sqlite(repo) => {
-                repo.store()
-                    .load_mcp_oauth_credential(manager, server_id, owner_user_id)
-                    .await?
-            }
         };
         Ok(loaded.filter(|secrets| secrets.credential.config_fingerprint == fingerprint))
     }
@@ -83,16 +71,9 @@ impl super::ConfigRepository {
         let fingerprint = self
             .require_mcp_oauth_fingerprint(server_id, owner_user_id)
             .await?;
-        let status = match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::load_credential_status(repo.pool(), server_id, owner_user_id)
-                    .await?
-            }
-            Self::Sqlite(repo) => {
-                repo.store()
-                    .load_mcp_oauth_credential_status(server_id, owner_user_id)
-                    .await?
-            }
+        let status = {
+            crate::db::mcp_oauth::load_credential_status(self.pool(), server_id, owner_user_id)
+                .await?
         };
         Ok(status.filter(|status| status.config_fingerprint == fingerprint))
     }
@@ -108,23 +89,16 @@ impl super::ConfigRepository {
         let fingerprint = self
             .require_mcp_oauth_fingerprint(server_id, owner_user_id)
             .await?;
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::install_grant(
-                    repo.pool(),
-                    manager,
-                    server_id,
-                    owner_user_id,
-                    &fingerprint,
-                    grant,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .install_mcp_oauth_grant(manager, server_id, owner_user_id, &fingerprint, grant)
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::install_grant(
+                self.pool(),
+                manager,
+                server_id,
+                owner_user_id,
+                &fingerprint,
+                grant,
+            )
+            .await
         }
     }
 
@@ -140,31 +114,17 @@ impl super::ConfigRepository {
         let fingerprint = self
             .require_mcp_oauth_fingerprint(server_id, owner_user_id)
             .await?;
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::save_refresh(
-                    repo.pool(),
-                    manager,
-                    server_id,
-                    owner_user_id,
-                    &fingerprint,
-                    fence,
-                    credentials,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .save_mcp_oauth_refresh(
-                    manager,
-                    server_id,
-                    owner_user_id,
-                    &fingerprint,
-                    fence,
-                    credentials,
-                )
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::save_refresh(
+                self.pool(),
+                manager,
+                server_id,
+                owner_user_id,
+                &fingerprint,
+                fence,
+                credentials,
+            )
+            .await
         }
     }
 
@@ -176,16 +136,7 @@ impl super::ConfigRepository {
     ) -> Result<bool> {
         self.require_mcp_oauth_owner(server_id, owner_user_id)
             .await?;
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::clear_credential(repo.pool(), server_id, owner_user_id).await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .clear_mcp_oauth_credential(server_id, owner_user_id)
-                .await
-                .map_err(Into::into),
-        }
+        crate::db::mcp_oauth::clear_credential(self.pool(), server_id, owner_user_id).await
     }
 
     /// Store one single-use authorization state for the current config.
@@ -201,16 +152,7 @@ impl super::ConfigRepository {
             input.config_fingerprint == fingerprint,
             "MCP OAuth state was created for a stale server configuration"
         );
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::create_state(repo.pool(), manager, input).await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .create_mcp_oauth_state(manager, input)
-                .await
-                .map_err(Into::into),
-        }
+        crate::db::mcp_oauth::create_state(self.pool(), manager, input).await
     }
 
     /// Whether an unexpired authorization state is still pending for this
@@ -224,21 +166,14 @@ impl super::ConfigRepository {
         owner_user_id: i64,
         config_fingerprint: &str,
     ) -> Result<bool> {
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::has_active_state(
-                    repo.pool(),
-                    server_id,
-                    owner_user_id,
-                    config_fingerprint,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .has_mcp_oauth_state(server_id, owner_user_id, config_fingerprint)
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::has_active_state(
+                self.pool(),
+                server_id,
+                owner_user_id,
+                config_fingerprint,
+            )
+            .await
         }
     }
 
@@ -247,16 +182,7 @@ impl super::ConfigRepository {
         &self,
         state_key_hash: &str,
     ) -> Result<Option<McpOAuthStateBinding>> {
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::peek_state(repo.pool(), state_key_hash).await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .peek_mcp_oauth_state(state_key_hash)
-                .await
-                .map_err(Into::into),
-        }
+        crate::db::mcp_oauth::peek_state(self.pool(), state_key_hash).await
     }
 
     /// Read one unexpired pending authorization without consuming it.
@@ -276,31 +202,17 @@ impl super::ConfigRepository {
         let fingerprint = self
             .require_mcp_oauth_fingerprint(server_id, owner_user_id)
             .await?;
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::peek_authorization_state(
-                    repo.pool(),
-                    manager,
-                    state_key_hash,
-                    server_id,
-                    owner_user_id,
-                    session_binding_hash,
-                    &fingerprint,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .peek_mcp_oauth_authorization(
-                    manager,
-                    state_key_hash,
-                    server_id,
-                    owner_user_id,
-                    session_binding_hash,
-                    &fingerprint,
-                )
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::peek_authorization_state(
+                self.pool(),
+                manager,
+                state_key_hash,
+                server_id,
+                owner_user_id,
+                session_binding_hash,
+                &fingerprint,
+            )
+            .await
         }
     }
 
@@ -327,29 +239,16 @@ impl super::ConfigRepository {
         if binding.config_fingerprint != fingerprint {
             return Ok(None);
         }
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::consume_state(
-                    repo.pool(),
-                    manager,
-                    state_key_hash,
-                    owner_user_id,
-                    session_binding_hash,
-                    &fingerprint,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .consume_mcp_oauth_state(
-                    manager,
-                    state_key_hash,
-                    owner_user_id,
-                    session_binding_hash,
-                    &fingerprint,
-                )
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::consume_state(
+                self.pool(),
+                manager,
+                state_key_hash,
+                owner_user_id,
+                session_binding_hash,
+                &fingerprint,
+            )
+            .await
         }
     }
 
@@ -374,31 +273,17 @@ impl super::ConfigRepository {
             return Ok(None);
         }
         let expires_at = Utc::now() + ttl;
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::claim_lease(
-                    repo.pool(),
-                    server_id,
-                    owner_user_id,
-                    status.connection_id,
-                    status.generation,
-                    lease_owner,
-                    expires_at,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .claim_mcp_oauth_lease(
-                    server_id,
-                    owner_user_id,
-                    status.connection_id,
-                    status.generation,
-                    lease_owner,
-                    expires_at,
-                )
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::claim_lease(
+                self.pool(),
+                server_id,
+                owner_user_id,
+                status.connection_id,
+                status.generation,
+                lease_owner,
+                expires_at,
+            )
+            .await
         }
     }
 
@@ -409,29 +294,16 @@ impl super::ConfigRepository {
         owner_user_id: i64,
         fence: McpOAuthRefreshFence,
     ) -> Result<bool> {
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::mcp_oauth::release_lease(
-                    repo.pool(),
-                    server_id,
-                    owner_user_id,
-                    fence.connection_id,
-                    fence.generation,
-                    fence.lease_owner,
-                )
-                .await
-            }
-            Self::Sqlite(repo) => repo
-                .store()
-                .release_mcp_oauth_lease(
-                    server_id,
-                    owner_user_id,
-                    fence.connection_id,
-                    fence.generation,
-                    fence.lease_owner,
-                )
-                .await
-                .map_err(Into::into),
+        {
+            crate::db::mcp_oauth::release_lease(
+                self.pool(),
+                server_id,
+                owner_user_id,
+                fence.connection_id,
+                fence.generation,
+                fence.lease_owner,
+            )
+            .await
         }
     }
 }

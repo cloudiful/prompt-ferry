@@ -7,8 +7,7 @@ use crate::relay_secrets::{
 use std::path::Path;
 
 const LEGACY_KEY_ENV: &str = "PROMPT_FERRY_LEGACY_WORKER_CONFIG_ENCRYPTION_KEY";
-const FENCING_NOTICE: &str =
-    "Registry-only fencing: stop old nodes; pre-protocol binaries cannot be fenced.";
+const FENCING_NOTICE: &str = "Modern nodes are fenced by the apply transaction's barrier; legacy rows and stop acknowledgement guard old nodes. Pre-protocol binaries require operator shutdown.";
 
 enum LegacyKeySource<'a> {
     Environment(&'a str),

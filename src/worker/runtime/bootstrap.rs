@@ -43,9 +43,9 @@ fn attach_mcp_oauth(state: AdminState, config: &crate::config::WorkerConfig) -> 
 
 /// Resolve the shared Valkey configuration from the database.
 ///
-/// Shared Valkey ownership is database-only. A missing row is the degraded
-/// single-worker state; a decryption or parse failure aborts startup instead
-/// of silently falling back to process-local coordination.
+/// Shared Valkey configuration ownership is database-only. Missing configuration,
+/// decryption and parse failures abort database-node startup instead of falling
+/// back to process-local coordination.
 async fn resolve_shared_valkey(
     pool: &sqlx::PgPool,
     relay_secret_manager: &RelaySecretManager,
@@ -77,6 +77,13 @@ async fn build_postgres_admin_state(
     relay_secret_manager: RelaySecretManager,
     shared_valkey: db::SharedValkeyConfig,
 ) -> anyhow::Result<AdminState> {
+    let node_registry = Arc::new(
+        crate::node_registry::NodeRegistry::connect(
+            shared_valkey.url_or_empty(),
+            shared_valkey.revision(),
+        )
+        .await?,
+    );
     let usage_retention = db::get_usage_retention(&pool).await?;
     let cache_alert = db::get_cache_alert_settings(&pool).await?;
     // These settings live on independent rows so their reads are safe to
@@ -140,6 +147,7 @@ async fn build_postgres_admin_state(
             config.endpoint_model_cache_ttl_seconds.max(1),
         )),
         shared_valkey,
+        node_registry,
     })
     .with_user_store(user_store)
     .with_cache_alert(cache_alert);

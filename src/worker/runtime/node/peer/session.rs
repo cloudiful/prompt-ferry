@@ -96,7 +96,6 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
         out_tx.clone(),
         context.client.clone(),
         context.runtime_state.clone(),
-        None,
     )
     .with_node_attribution(crate::db::NodeAttribution::peer_link(
         context.node_id.as_uuid(),
@@ -1245,7 +1244,6 @@ mod tests {
             sender.clone(),
             reqwest::Client::new(),
             WorkerRuntimeState::default(),
-            None,
         );
         let (peer, local) = MemoryPeer::pair(8);
         let (_peer_reader, mut peer_writer) = peer.into_halves();
@@ -1331,7 +1329,6 @@ mod tests {
                 sender.clone(),
                 reqwest::Client::new(),
                 state,
-                None,
             );
             let (route_tx, _route_rx) = super::super::forwarding::envelope_channel();
             tasks.push(tokio::spawn(async move {

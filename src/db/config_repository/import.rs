@@ -10,14 +10,12 @@
 //! secret, passphrase, or archive byte is ever logged, echoed, or placed in a
 //! URL. The passphrase exists only inside the request scope.
 //!
-//! Backend readers/writers live in [`postgres`] and [`sqlite`]; this module
+//! The configuration writer lives in [`postgres`]; this module
 //! owns the portable types, validation, and preview diff.
 
 mod diff;
 mod postgres;
 mod postgres_domains;
-mod sqlite;
-mod sqlite_rows;
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -140,7 +138,7 @@ pub struct ConfigImportDomainDiff {
 /// Non-secret preview of what an import would change.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ConfigImportPreview {
-    #[schema(value_type = String, example = "sqlite")]
+    #[schema(value_type = String, example = "postgres")]
     pub backend_kind: ConfigBackendKind,
     pub format_version: u16,
     #[schema(value_type = String)]
@@ -161,7 +159,7 @@ pub struct ConfigImportDomainSummary {
 /// Result of a committed import.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ConfigImportApplied {
-    #[schema(value_type = String, example = "sqlite")]
+    #[schema(value_type = String, example = "postgres")]
     pub backend_kind: ConfigBackendKind,
     pub format_version: u16,
     pub payload_fingerprint: String,
@@ -170,15 +168,11 @@ pub struct ConfigImportApplied {
 
 /// Decode and validate the archive against the running backend. Read-only.
 pub fn decode_for_repository(
-    repository: &ConfigRepository,
+    _repository: &ConfigRepository,
     passphrase: &str,
     archive_bytes: &[u8],
 ) -> Result<ConfigSnapshot, ImportError> {
-    let expected = if repository.is_sqlite() {
-        ConfigBackendKind::Sqlite
-    } else {
-        ConfigBackendKind::Postgres
-    };
+    let expected = ConfigBackendKind::Postgres;
     let snapshot = decode_archive_for_backend(passphrase, archive_bytes, Some(expected))?;
     validate_snapshot(&snapshot, expected)?;
     Ok(snapshot)
@@ -188,7 +182,7 @@ pub fn decode_for_repository(
 /// or whose domains the destination backend cannot store.
 fn validate_snapshot(
     snapshot: &ConfigSnapshot,
-    backend: ConfigBackendKind,
+    _backend: ConfigBackendKind,
 ) -> Result<(), ImportError> {
     if snapshot.manifest.format_version != SNAPSHOT_FORMAT_VERSION {
         return Err(ImportError::InvalidArchive("unsupported format version"));
@@ -226,29 +220,7 @@ fn validate_snapshot(
             "the archive carries the raw object store setting",
         ));
     }
-    if backend == ConfigBackendKind::Sqlite {
-        // SQLite stores neither per-user redaction rules nor personal MCP
-        // OAuth grants; a payload carrying them is a foreign shape and must be
-        // rejected instead of silently dropped.
-        if !snapshot.domains.user_redaction_configs.is_empty() {
-            return Err(ImportError::UnsupportedDomain {
-                domain: "user_redaction_configs",
-                backend,
-            });
-        }
-        if !snapshot.domains.mcp_oauth.is_empty() {
-            return Err(ImportError::UnsupportedDomain {
-                domain: "mcp_oauth",
-                backend,
-            });
-        }
-        if !snapshot.domains.user_endpoint_settings.is_empty() {
-            return Err(ImportError::UnsupportedDomain {
-                domain: "user_endpoint_settings",
-                backend,
-            });
-        }
-    }
+
     validate_grant_parents(snapshot)?;
     validate_user_endpoint_preferences(snapshot)?;
     validate_endpoint_api_key_ids(snapshot)?;
@@ -385,20 +357,13 @@ pub async fn apply_config_import(
     archive_bytes: &[u8],
 ) -> Result<ConfigImportApplied, ImportError> {
     let archive = decode_for_repository(repository, passphrase, archive_bytes)?;
-    match repository {
-        ConfigRepository::Postgres(repo) => {
-            let import_manager = manager.ok_or(ImportError::InvalidArchive(
-                "the worker has no configuration encryption key for relay secrets",
-            ))?;
-            postgres::apply(repo.pool(), import_manager, &archive.domains)
-                .await
-                .map_err(|err| ImportError::Write(format!("{err:#}")))?;
-        }
-        ConfigRepository::Sqlite(repo) => {
-            sqlite::apply(repo.store(), repo.manager(), &archive.domains)
-                .await
-                .map_err(|err| ImportError::Write(format!("{err:#}")))?;
-        }
+    {
+        let import_manager = manager.ok_or(ImportError::InvalidArchive(
+            "the worker has no configuration encryption key for relay secrets",
+        ))?;
+        postgres::apply(repository.pool(), import_manager, &archive.domains)
+            .await
+            .map_err(|err| ImportError::Write(format!("{err:#}")))?;
     }
     Ok(ConfigImportApplied {
         backend_kind: archive.manifest.backend_kind,
@@ -420,7 +385,6 @@ pub async fn apply_config_import(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::config_repository::archive_test_fixtures::GRANT_OWNER_USER_ID;
     use crate::db::config_repository::snapshot::{
         ConfigSnapshot, McpServerSnapshot, SnapshotDomainSummary, SnapshotDomains,
     };
@@ -570,20 +534,6 @@ mod tests {
             Err(ImportError::InvalidArchive(_))
         ));
     }
-
-    #[test]
-    fn sqlite_cannot_store_a_grant() {
-        let mut snapshot = snapshot_with_domains(manifest_with(&DOMAIN_NAMES));
-        snapshot.domains.mcp_servers = vec![server(GRANT_OWNER_USER_ID)];
-        snapshot.domains.mcp_oauth = vec![grant()];
-        assert!(matches!(
-            validate_snapshot(&snapshot, ConfigBackendKind::Sqlite),
-            Err(ImportError::UnsupportedDomain {
-                domain: "mcp_oauth",
-                ..
-            })
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -669,17 +619,6 @@ mod preference_tests {
         assert!(matches!(
             validate_snapshot(&duplicate, ConfigBackendKind::Postgres),
             Err(ImportError::InvalidArchive(_))
-        ));
-    }
-
-    #[test]
-    fn sqlite_rejects_nonempty_preferences_like_other_postgres_only_domains() {
-        assert!(matches!(
-            validate_snapshot(&current_with_pref(1, None), ConfigBackendKind::Sqlite),
-            Err(ImportError::UnsupportedDomain {
-                domain: "user_endpoint_settings",
-                ..
-            })
         ));
     }
 }

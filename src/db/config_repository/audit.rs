@@ -182,7 +182,7 @@ pub struct ConfigAuditEntry {
     /// account was deleted; the audit row itself survives.
     pub actor_login_name: Option<String>,
     pub action: ConfigAuditAction,
-    #[schema(value_type = String, example = "sqlite")]
+    #[schema(value_type = String, example = "postgres")]
     pub backend_kind: ConfigBackendKind,
     pub format_version: Option<u16>,
     pub archive_bytes: Option<i64>,
@@ -203,8 +203,8 @@ pub struct ConfigAuditPage {
     pub entries: Vec<ConfigAuditEntry>,
 }
 
-/// Backend-neutral audit row, produced by the PostgreSQL decoder and by the
-/// SQLite reader, then converted into the public entry shape.
+/// Audit row produced by the PostgreSQL decoder, then converted into the
+/// public entry shape.
 #[derive(Debug, sea_orm::FromQueryResult)]
 pub(crate) struct RawConfigAuditRow {
     pub audit_id: i64,
@@ -244,25 +244,6 @@ impl RawConfigAuditRow {
     }
 }
 
-impl ConfigRepository {
-    /// Persist one audit row on the active backend. Best-effort by contract:
-    /// callers decide whether a failure is fatal, and it never is.
-    pub async fn record_config_audit(&self, record: &ConfigAuditRecord) -> Result<i64> {
-        match self {
-            Self::Postgres(repo) => repo.record_config_audit(record).await,
-            Self::Sqlite(repo) => repo.store().record_config_audit(record).await,
-        }
-    }
-
-    /// Read one page of the audit trail, newest first.
-    pub async fn list_config_audit(&self, first: i64, rows: i64) -> Result<ConfigAuditPage> {
-        match self {
-            Self::Postgres(repo) => repo.list_config_audit(first, rows).await,
-            Self::Sqlite(repo) => repo.store().list_config_audit(first, rows).await,
-        }
-    }
-}
-
 /// Clamp a requested page to the accepted window.
 pub(crate) fn clamp_audit_page(first: i64, rows: i64) -> (i64, i64) {
     (first.max(0), rows.clamp(1, MAX_AUDIT_PAGE_ROWS))
@@ -283,12 +264,8 @@ fn parse_domains(value: serde_json::Value) -> Result<Vec<ConfigAuditDomainCount>
 }
 
 /// The audit backend kind of the running repository.
-pub fn repository_backend_kind(repository: &ConfigRepository) -> ConfigBackendKind {
-    if repository.is_sqlite() {
-        ConfigBackendKind::Sqlite
-    } else {
-        ConfigBackendKind::Postgres
-    }
+pub fn repository_backend_kind(_repository: &ConfigRepository) -> ConfigBackendKind {
+    ConfigBackendKind::Postgres
 }
 
 /// Persist an audit row best-effort. A failing audit never fails the

@@ -1,9 +1,4 @@
-//! Per-path capability gating for the unified admin API.
-//!
-//! The router middleware uses `Capability::for_path` to map a request path to
-//! a backend capability and `sqlite_supported` to decide whether SQLite is
-//! ready to serve it. Phase 3 turns on the core configuration domains; later
-//! phases expand the set.
+//! Per-path admin API capabilities.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
@@ -28,79 +23,6 @@ pub enum Capability {
 }
 
 impl Capability {
-    pub fn as_code(self) -> &'static str {
-        match self {
-            Self::Endpoints => "sqlite_endpoints_unavailable",
-            Self::ModelRoutes => "sqlite_model_routes_unavailable",
-            Self::ModelRouteTest => "sqlite_model_route_test_unavailable",
-            Self::ClientKeys => "sqlite_client_keys_unavailable",
-            Self::Settings => "sqlite_settings_unavailable",
-            Self::RequestRecords => "sqlite_request_records_unavailable",
-            Self::EndpointSetting => "sqlite_endpoint_setting_unavailable",
-            Self::McpServers => "sqlite_mcp_servers_unavailable",
-            Self::McpCredentials => "sqlite_mcp_credentials_unavailable",
-            Self::McpCatalog => "sqlite_mcp_catalog_unavailable",
-            Self::ConversationEndpointOverride => {
-                "sqlite_conversation_endpoint_override_unavailable"
-            }
-            Self::AvailableModels => "sqlite_available_models_unavailable",
-            Self::SnapshotPublication => "sqlite_snapshot_publication_unavailable",
-            Self::SharedValkey => "sqlite_shared_valkey_unavailable",
-            Self::ConfigExport => "sqlite_config_export_unavailable",
-            Self::ConfigImport => "sqlite_config_import_unavailable",
-            Self::ConfigAudit => "sqlite_config_audit_unavailable",
-            Self::Workers => "sqlite_nodes_unavailable",
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::Endpoints => "endpoint CRUD is available on SQLite",
-            Self::ModelRoutes => "model route CRUD is available on SQLite",
-            Self::ModelRouteTest => "model route resolution test is not yet available on SQLite",
-            Self::ClientKeys => "client key CRUD is available on SQLite",
-            Self::Settings => "settings CRUD is available on SQLite",
-            Self::RequestRecords => {
-                "durable request records and usage history are not available on SQLite"
-            }
-            Self::EndpointSetting => "user endpoint setting is available on SQLite",
-            Self::McpServers => "MCP server configuration is available on SQLite",
-            Self::McpCredentials => "MCP credential configuration is available on SQLite",
-            Self::McpCatalog => "MCP catalog probing is available on SQLite",
-            Self::ConversationEndpointOverride => {
-                "conversation endpoint overrides are not yet available on SQLite"
-            }
-            Self::AvailableModels => "available model discovery is not yet available on SQLite",
-            Self::SnapshotPublication => "snapshot publication is available on SQLite",
-            Self::SharedValkey => "shared Valkey configuration is not available on SQLite",
-            Self::ConfigExport => "encrypted configuration export is available on SQLite",
-            Self::ConfigImport => "encrypted configuration import is available on SQLite",
-            Self::ConfigAudit => "the configuration archive audit trail is available on SQLite",
-            Self::Workers => "node discovery is not available on SQLite",
-        }
-    }
-
-    pub fn sqlite_supported(self) -> bool {
-        // Core configuration and supported MCP domains use the unified
-        // repository. Durable usage and quota ledgers remain PostgreSQL-only
-        // until their SQLite retention semantics exist.
-        matches!(
-            self,
-            Self::Endpoints
-                | Self::ModelRoutes
-                | Self::ClientKeys
-                | Self::Settings
-                | Self::EndpointSetting
-                | Self::McpServers
-                | Self::McpCredentials
-                | Self::McpCatalog
-                | Self::SnapshotPublication
-                | Self::ConfigExport
-                | Self::ConfigImport
-                | Self::ConfigAudit
-        )
-    }
-
     pub fn for_path(path: &str) -> Option<Self> {
         if path == "/admin/config-audit" || path.starts_with("/admin/config-audit/") {
             return Some(Self::ConfigAudit);
@@ -291,32 +213,5 @@ mod tests {
             Some(Capability::RequestRecords)
         );
         assert_eq!(Capability::for_path("/auth/me"), None);
-    }
-
-    #[test]
-    fn sqlite_supported_capabilities_are_explicit() {
-        assert!(Capability::SnapshotPublication.sqlite_supported());
-        assert!(Capability::Endpoints.sqlite_supported());
-        assert!(Capability::ModelRoutes.sqlite_supported());
-        assert!(Capability::ClientKeys.sqlite_supported());
-        assert!(Capability::Settings.sqlite_supported());
-        assert!(Capability::EndpointSetting.sqlite_supported());
-        assert!(Capability::McpServers.sqlite_supported());
-        assert!(Capability::McpCredentials.sqlite_supported());
-        assert!(Capability::McpCatalog.sqlite_supported());
-        assert!(!Capability::RequestRecords.sqlite_supported());
-        assert!(!Capability::Workers.sqlite_supported());
-        assert!(!Capability::ConversationEndpointOverride.sqlite_supported());
-        assert!(!Capability::AvailableModels.sqlite_supported());
-        assert!(!Capability::ModelRouteTest.sqlite_supported());
-        assert!(!Capability::SharedValkey.sqlite_supported());
-        // The encrypted configuration export reads the active backend, so it
-        // must stay reachable on both PostgreSQL and SQLite.
-        assert!(Capability::ConfigExport.sqlite_supported());
-        // The import replace transaction is backend-dispatched, so the SQLite
-        // path keeps the same reachability as the export.
-        assert!(Capability::ConfigImport.sqlite_supported());
-        // The audit trail has a standalone table on both backends.
-        assert!(Capability::ConfigAudit.sqlite_supported());
     }
 }

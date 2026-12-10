@@ -15,7 +15,6 @@ use crate::{
     config::WorkerConfig,
     protocol::BridgeMessage,
     worker::runtime::context::{BridgeSender, ResponseLimits},
-    worker::runtime::standalone::StandaloneRuntimeState,
     worker::runtime::{WorkerRuntimeState, handle_relay_bridge_message},
     worker_admin,
 };
@@ -45,7 +44,6 @@ impl ExecutorPump {
         out_tx: BridgeSender,
         client: Client,
         runtime_state: WorkerRuntimeState,
-        standalone_state: Option<StandaloneRuntimeState>,
     ) -> Self {
         let services = super::super::context::RuntimeServices::new(
             admin_state,
@@ -54,10 +52,6 @@ impl ExecutorPump {
             runtime_state,
             ResponseLimits::from(&config),
         );
-        let services = match standalone_state {
-            Some(state) => services.with_standalone_state(state),
-            None => services,
-        };
         Self { config, services }
     }
 
@@ -300,7 +294,6 @@ mod tests {
             sender,
             reqwest::Client::new(),
             super::super::super::WorkerRuntimeState::default(),
-            None,
         );
         let (request_tx, request_rx) = mpsc::channel(4);
         let task = tokio::spawn(async move { pump.run(request_rx).await });

@@ -195,9 +195,7 @@ pub(super) async fn list_available_models(
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    if state.user_store.is_sqlite() {
-        return state.capability_unavailable(db::Capability::AvailableModels);
-    }
+
     let first = query.first.unwrap_or(0).max(0);
     let rows = query.rows.unwrap_or(20).clamp(1, 200);
     match available_models(&state, user.user_id).await {

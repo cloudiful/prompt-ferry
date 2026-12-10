@@ -8,7 +8,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
@@ -17,8 +16,8 @@ import { useSettingsSharedValkey } from '@/lib/settings-shared-valkey'
 /**
  * The shared Valkey card: the database-owned URL and shared TTL.
  *
- * The stored URL is never echoed; an empty draft keeps it and the clear switch
- * is explicit. Save claims `setting:sharedValkey`, so a double click sends one
+ * The stored URL is never echoed; an empty draft keeps the required URL.
+ * Save claims `setting:sharedValkey`, so a double click sends one
  * PATCH. The revisions show that every running worker keeps its applied
  * configuration until it restarts.
  */
@@ -107,7 +106,11 @@ export function SettingsSharedValkeyCard() {
               {t('sharedValkeyRestartRequired')}
             </p>
           ) : null}
-          {response.workers_restart_required > 0 ? (
+          {response.workers_restart_required == null ? (
+            <p className="m-0 text-[11px] text-muted-foreground">
+              {t('sharedValkeyWorkersUnknown')}
+            </p>
+          ) : response.workers_restart_required > 0 ? (
             <p className="m-0 text-[11px] text-muted-foreground">
               {t('sharedValkeyWorkersRestart', {
                 count: String(response.workers_restart_required),
@@ -138,7 +141,7 @@ export function SettingsSharedValkeyCard() {
             <Input
               autoComplete="off"
               className="h-8 font-mono text-xs"
-              disabled={disabled || form.clear}
+              disabled={disabled}
               id="settings-shared-valkey-url"
               name="settings-shared-valkey-url"
               onChange={(event) => settings.setField('url', event.target.value)}
@@ -180,26 +183,6 @@ export function SettingsSharedValkeyCard() {
         </div>
 
         <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <Switch
-              aria-label={t('sharedValkeyClear')}
-              checked={form.clear}
-              disabled={disabled}
-              id="settings-shared-valkey-clear"
-              name="settings-shared-valkey-clear"
-              onCheckedChange={(checked) =>
-                settings.setField('clear', checked === true)
-              }
-            />
-            <span className="inline-flex min-w-0 flex-col">
-              <span className="text-xs font-medium">
-                {t('sharedValkeyClear')}
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {t('sharedValkeyClearHelp')}
-              </span>
-            </span>
-          </div>
           <Button
             aria-busy={savePending}
             disabled={disabled}

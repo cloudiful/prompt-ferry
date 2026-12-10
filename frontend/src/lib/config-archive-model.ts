@@ -1,11 +1,10 @@
 /**
  * Pure presentation and classification rules for the configuration archive.
  *
- * The export and audit surface is built from three kinds of fact: the bytes the
- * server returned and their non-secret metadata headers, the audit page the
- * server answered, and the structured capability code that says this setting is
- * unavailable on the running backend. Everything here is a pure projection of
- * those facts, so the store stays about coordination and the components stay
+ * The export and audit surface is built from the bytes the server returned,
+ * their non-secret metadata headers, and the audit page the server answered.
+ * Everything here is a pure projection of those facts, so the store stays about
+ * coordination and the components stay
  * about rendering.
  *
  * Nothing in this module can hold a passphrase or an archive body: the summary
@@ -280,49 +279,6 @@ export function formatAuditCount(
     return '-'
   }
   return formatNumber(value, locale)
-}
-
-/**
- * The distinct capability answers of this tab.
- *
- * The three archive routes are unavailable on SQLite, each with its own code.
- * They stay distinguishable here so the export card and the audit table can
- * each show their own unavailability instead of one generic error.
- */
-export type ConfigArchiveCapability = 'export' | 'audit' | 'import'
-
-const CAPABILITY_CODES: Readonly<Record<string, ConfigArchiveCapability>> = {
-  sqlite_config_export_unavailable: 'export',
-  sqlite_config_import_unavailable: 'import',
-  sqlite_config_audit_unavailable: 'audit',
-}
-
-export function configArchiveCapability(
-  cause: unknown,
-): ConfigArchiveCapability | null {
-  if (!cause || typeof cause !== 'object') return null
-  if (!('error' in cause)) return null
-  const envelope = (cause as { error?: unknown }).error
-  if (!envelope || typeof envelope !== 'object') return null
-  const code = (envelope as { code?: unknown }).code
-  if (typeof code !== 'string') return null
-  return CAPABILITY_CODES[code] ?? null
-}
-
-/** The capability answer's own text, for the unavailability box. */
-export function configArchiveCapabilityMessage(cause: unknown): string {
-  if (cause && typeof cause === 'object' && 'error' in cause) {
-    const envelope = (cause as { error?: unknown }).error
-    if (envelope && typeof envelope === 'object') {
-      const code = (envelope as { code?: unknown }).code
-      const message = (envelope as { message?: unknown }).message
-      if (typeof code === 'string' && typeof message === 'string') {
-        return `${code}: ${message}`
-      }
-      if (typeof message === 'string') return message
-    }
-  }
-  return ''
 }
 
 /**

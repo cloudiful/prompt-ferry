@@ -45,9 +45,6 @@ pub(super) async fn token_plan_usage(
     };
     // ChatGPT subscription quota is display-only and remains separate from
     // routing weights and Platform API usage.
-    // Attempt 4: the unified read above is dual-backend (PG/SQLite) so the
-    // SQLite-backed admin state reaches this branch; the PG-only read below
-    // stays for the other providers to keep their behavior identical.
     if unified.provider == db::EndpointProvider::OpenAi {
         let endpoint = unified.into_pg();
         return chatgpt_subscription_usage(

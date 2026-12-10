@@ -2,29 +2,22 @@
 //!
 //! The contract describes what a backend can safely provide today. It is
 //! intentionally independent from the domain repositories, which can adopt
-//! it incrementally without making PostgreSQL and SQLite look interchangeable
-//! before their schemas and queries are compatible.
+//! it incrementally.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageBackend {
     Postgres,
-    Sqlite,
 }
 
 impl StorageBackend {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Postgres => "postgres",
-            Self::Sqlite => "sqlite",
         }
     }
 
     pub const fn is_postgres(self) -> bool {
         matches!(self, Self::Postgres)
-    }
-
-    pub const fn is_sqlite(self) -> bool {
-        matches!(self, Self::Sqlite)
     }
 
     pub const fn capabilities(self) -> StorageCapabilities {
@@ -44,21 +37,6 @@ impl StorageBackend {
                 durable_replay: true,
                 shared_workers: true,
             },
-            Self::Sqlite => StorageCapabilities {
-                backend: self,
-                durable_configuration: true,
-                encrypted_secrets: true,
-                users: true,
-                client_keys: true,
-                endpoints: true,
-                routes: true,
-                settings: true,
-                request_usage: false,
-                raw_payload_retention: false,
-                mcp: true,
-                durable_replay: false,
-                shared_workers: false,
-            },
         }
     }
 }
@@ -67,7 +45,6 @@ impl StorageBackend {
 pub enum CoordinatorBackend {
     Valkey,
     Postgres,
-    Sqlite,
     InMemory,
 }
 
@@ -76,16 +53,13 @@ impl CoordinatorBackend {
         match self {
             Self::Valkey => "valkey",
             Self::Postgres => "postgres",
-            Self::Sqlite => "sqlite",
             Self::InMemory => "memory",
         }
     }
 
     /// Shared-worker coordination is supported when the coordinator can
     /// safely arbitrate between processes on different hosts. Valkey and
-    /// PostgreSQL do that natively; SQLite keeps a durable coordinator
-    /// table for single-host/lease coordination but is explicitly
-    /// single-worker on one host.
+    /// PostgreSQL do that natively.
     pub const fn supports_shared_workers(self) -> bool {
         matches!(self, Self::Valkey | Self::Postgres)
     }
@@ -105,10 +79,10 @@ impl CoordinatorBackend {
     }
 
     /// True when the coordinator backend survives process restart. Valkey,
-    /// PostgreSQL, and SQLite all qualify; only the in-memory fallback does
+    /// and PostgreSQL qualify; the in-memory fallback does
     /// not.
     pub const fn is_durable(self) -> bool {
-        matches!(self, Self::Valkey | Self::Postgres | Self::Sqlite)
+        matches!(self, Self::Valkey | Self::Postgres)
     }
 }
 
@@ -116,7 +90,6 @@ impl CoordinatorBackend {
 pub enum StateBackend {
     Valkey,
     Postgres,
-    Sqlite,
     Memory,
     Unavailable,
 }
@@ -126,7 +99,6 @@ impl StateBackend {
         match self {
             Self::Valkey => "valkey",
             Self::Postgres => "postgres",
-            Self::Sqlite => "sqlite",
             Self::Memory => "memory",
             Self::Unavailable => "unavailable",
         }
@@ -139,7 +111,7 @@ impl StateBackend {
     /// True when the state backend is durable across process restart.
     /// Unavailable is not considered durable because no data is held.
     pub const fn is_durable(self) -> bool {
-        matches!(self, Self::Valkey | Self::Postgres | Self::Sqlite)
+        matches!(self, Self::Valkey | Self::Postgres)
     }
 }
 
@@ -178,14 +150,11 @@ impl StorageContract {
     pub fn for_backend(backend: StorageBackend, valkey_url: &str) -> Self {
         let coordinator = if !valkey_url.trim().is_empty() {
             CoordinatorBackend::Valkey
-        } else if backend.is_sqlite() {
-            CoordinatorBackend::Sqlite
         } else {
             CoordinatorBackend::Postgres
         };
         let cache_backend = match coordinator {
             CoordinatorBackend::Valkey => StateBackend::Valkey,
-            CoordinatorBackend::Sqlite => StateBackend::Sqlite,
             CoordinatorBackend::Postgres => StateBackend::Memory,
             CoordinatorBackend::InMemory => StateBackend::Memory,
         };
@@ -219,7 +188,6 @@ impl StorageContract {
             maintenance: match coordinator {
                 CoordinatorBackend::Valkey => StateBackend::Valkey,
                 CoordinatorBackend::Postgres => StateBackend::Postgres,
-                CoordinatorBackend::Sqlite => StateBackend::Sqlite,
                 CoordinatorBackend::InMemory => StateBackend::Unavailable,
             },
         }
@@ -231,18 +199,10 @@ mod tests {
     use super::{CoordinatorBackend, StateBackend, StorageBackend, StorageContract};
 
     fn assert_contract_invariants(contract: &StorageContract) {
-        // quota_ledger availability must track the durable backend: only
-        // SQLite is currently gated to Unavailable; PostgreSQL always owns
-        // the quota ledger.
-        if contract.backend.is_postgres() {
-            assert_eq!(contract.quota_ledger, StateBackend::Postgres);
-        } else {
-            assert_eq!(
-                contract.quota_ledger,
-                StateBackend::Unavailable,
-                "SQLite quota ledger must be explicitly unavailable until Phase 5",
-            );
-        }
+        // PostgreSQL always owns the quota ledger.
+
+        assert_eq!(contract.quota_ledger, StateBackend::Postgres);
+
         // Maintenance is unavailable only when the coordinator falls back to
         // the in-memory variant. All non-process-local coordinators own a
         // durable maintenance backend.
@@ -276,72 +236,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn sqlite_without_valkey_uses_sqlite_for_durable_state_and_single_worker_coordination() {
-        let contract = StorageContract::for_backend(StorageBackend::Sqlite, "");
-
-        assert_eq!(contract.backend, StorageBackend::Sqlite);
-        assert_eq!(contract.coordinator, CoordinatorBackend::Sqlite);
-        assert!(contract.coordinator.is_durable());
-        assert!(
-            !contract.coordinator.supports_shared_workers(),
-            "SQLite coordinator must not advertise shared-worker support",
-        );
-
-        assert_eq!(contract.replay, StateBackend::Sqlite);
-        assert_eq!(contract.sessions, StateBackend::Sqlite);
-        assert_eq!(contract.response_affinity, StateBackend::Sqlite);
-        assert_eq!(contract.mcp_catalog_cache, StateBackend::Sqlite);
-        assert_eq!(contract.mcp_session_cache, StateBackend::Sqlite);
-        assert_eq!(contract.quota_ledger, StateBackend::Unavailable);
-        assert_eq!(contract.maintenance, StateBackend::Sqlite);
-
-        assert!(contract.capabilities.durable_configuration);
-        assert!(contract.capabilities.encrypted_secrets);
-        assert!(contract.capabilities.users);
-        assert!(contract.capabilities.client_keys);
-        assert!(contract.capabilities.endpoints);
-        assert!(contract.capabilities.routes);
-        assert!(contract.capabilities.settings);
-        assert!(contract.capabilities.mcp);
-        assert!(!contract.capabilities.request_usage);
-        assert!(!contract.capabilities.raw_payload_retention);
-        assert!(!contract.capabilities.durable_replay);
-        assert!(
-            !contract.capabilities.shared_workers,
-            "SQLite storage backend must not advertise shared-worker support",
-        );
-
-        assert_contract_invariants(&contract);
-    }
-
-    #[test]
-    fn sqlite_with_valkey_uses_valkey_for_coordination_but_keeps_sqlite_storage_single_worker() {
-        let contract = StorageContract::for_backend(StorageBackend::Sqlite, " redis://valkey ");
-
-        assert_eq!(contract.backend, StorageBackend::Sqlite);
-        assert_eq!(contract.coordinator, CoordinatorBackend::Valkey);
-        assert!(contract.coordinator.supports_shared_workers());
-        assert!(contract.coordinator.is_durable());
-
-        assert_eq!(contract.replay, StateBackend::Valkey);
-        assert_eq!(contract.sessions, StateBackend::Valkey);
-        assert_eq!(contract.response_affinity, StateBackend::Valkey);
-        assert_eq!(contract.mcp_catalog_cache, StateBackend::Valkey);
-        assert_eq!(contract.mcp_session_cache, StateBackend::Valkey);
-        assert_eq!(contract.quota_ledger, StateBackend::Unavailable);
-        assert_eq!(contract.maintenance, StateBackend::Valkey);
-
-        assert!(contract.capabilities.mcp);
-        assert!(!contract.capabilities.request_usage);
-        assert!(
-            !contract.capabilities.shared_workers,
-            "SQLite storage backend must remain single-host even when Valkey coordinates",
-        );
-
-        assert_contract_invariants(&contract);
     }
 
     #[test]

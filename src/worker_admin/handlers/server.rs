@@ -275,10 +275,6 @@ fn api_router(state: AdminState) -> Router<AdminState> {
         .merge(oauth::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            reject_unsupported_sqlite_capabilities,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
             track_admin_execution,
         ))
         .fallback(admin_api_fallback)
@@ -296,26 +292,6 @@ fn config_import_routes() -> Router<AdminState> {
         .route("/admin/config-import/preview", post(preview_config_import))
         .route("/admin/config-import", post(import_config))
         .layer(DefaultBodyLimit::max(limit))
-}
-
-async fn reject_unsupported_sqlite_capabilities(
-    State(state): State<AdminState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if state.user_store.is_sqlite() {
-        let path = request
-            .uri()
-            .path()
-            .strip_prefix("/api/v1")
-            .unwrap_or_else(|| request.uri().path());
-        if let Some(capability) = db::Capability::for_path(normalize_admin_path(path))
-            && !capability.sqlite_supported()
-        {
-            return state.capability_unavailable(capability);
-        }
-    }
-    next.run(request).await
 }
 
 /// Track one admin API handler and cancel it when shutdown asks.
@@ -357,6 +333,7 @@ fn admin_shutting_down_response() -> Response {
     )
 }
 
+#[cfg(test)]
 fn normalize_admin_path(path: &str) -> &str {
     // The current router routes on concrete path segments, so we only ever see
     // literal URI paths here. A simple pass-through keeps the middleware
@@ -364,16 +341,12 @@ fn normalize_admin_path(path: &str) -> &str {
     path
 }
 
-async fn admin_api_fallback(State(state): State<AdminState>) -> Response {
-    if state.user_store.is_sqlite() {
-        state.sqlite_capability_unavailable()
-    } else {
-        error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "Admin API route not found",
-        )
-    }
+async fn admin_api_fallback() -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        "Admin API route not found",
+    )
 }
 
 /// Cheap liveness probe — returns 200 as soon as the admin HTTP server
@@ -433,7 +406,7 @@ mod admin_routing_tests {
                 Some(Capability::RequestRecords),
             ),
             // The read-only provider registry is served from memory and stays
-            // available on SQLite; it must not map to an unsupported capability.
+            // available; it must not map to an unsupported capability.
             ("/admin/mcp-providers", None),
             ("/me/models", Some(Capability::AvailableModels)),
             ("/admin/config-export", Some(Capability::ConfigExport)),

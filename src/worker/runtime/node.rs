@@ -24,7 +24,7 @@ use crate::{
     bridge::link::{InMemoryLink, in_memory_link},
     config::{NODE_ENDPOINT_PATH, NodeConfig, WorkerConfig},
     db,
-    db::gate::{GateState, RuntimeIdentity},
+    db::gate::RuntimeIdentity,
     relay::{attach_in_memory_worker, node_apps},
     relay_tls::TlsListener,
     tls,
@@ -174,14 +174,6 @@ impl NodeDbRuntime {
                 return Err(err.context("failed to open the gated node lease pool"));
             }
         };
-        let registry_pool = match db::gate::connect_node_pool(&database_url, 2, gate).await {
-            Ok(registry_pool) => registry_pool,
-            Err(err) => {
-                close_pool(&lease_pool).await;
-                close_pool(&pool).await;
-                return Err(err.context("failed to open the gated node registry pool"));
-            }
-        };
         let mut admin_state = match build_admin_state_from_pools(
             &worker_config,
             pool.clone(),
@@ -193,7 +185,6 @@ impl NodeDbRuntime {
         {
             Ok(state) => state,
             Err(err) => {
-                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err);
@@ -232,41 +223,64 @@ impl NodeDbRuntime {
         let coordinated_store = match coordinated_store(&shared_valkey).await {
             Ok(store) => store,
             Err(err) => {
-                close_pool(&registry_pool).await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err);
             }
         };
-        let coordination = if shared_valkey.is_configured() {
-            db::CoordinationSnapshot::shared(shared_valkey.revision())
-        } else {
-            db::CoordinationSnapshot::bootstrap(shared_valkey.revision())
+        let registry_client = admin_state.node_registry.clone();
+        let lifetime_control = async {
+            let mut connection = db::gate::GateControl::connect(&database_url).await?;
+            connection.acquire_lifetime(gate).await?;
+            connection
+                .validate_runtime(gate, registry_client.revision())
+                .await?;
+            if db::count_live_legacy_workers(&pool, None).await? > 0 {
+                return Err(anyhow!(
+                    "live legacy PostgreSQL workers prevent node admission"
+                ));
+            }
+            anyhow::Ok(Arc::new(tokio::sync::Mutex::new(connection)))
         };
+        let gate_control =
+            match tokio::time::timeout(Duration::from_secs(5), lifetime_control).await {
+                Ok(Ok(connection)) => connection,
+                result => {
+                    close_pool(&lease_pool).await;
+                    close_pool(&pool).await;
+                    return Err(match result {
+                        Ok(Err(err)) => err,
+                        _ => anyhow!("node lifetime admission timed out"),
+                    });
+                }
+            };
+        let mut gate_watch_task = GateWatch(Some(spawn_gate_watcher(
+            gate_control.clone(),
+            gate,
+            registry_client.revision(),
+            runtime_state.control.clone(),
+        )));
         // The admission is the gate of the whole node: the identity is
         // claimed before the listener and the schedulers start.
-        let admitted_at = match registry::admit_worker(
-            &registry_pool,
-            &worker_config,
-            &runtime_state.control,
-            coordination,
-        )
-        .await
-        {
-            Ok(admitted_at) => admitted_at,
-            Err(err) => {
-                close_pool(&registry_pool).await;
-                close_pool(&lease_pool).await;
-                close_pool(&pool).await;
-                return Err(err);
-            }
-        };
+        let admission =
+            match registry::admit_worker(&registry_client, &worker_config, &runtime_state.control)
+                .await
+            {
+                Ok(admitted_at) => admitted_at,
+                Err(err) => {
+                    gate_watch_task.stop().await;
+                    close_pool(&lease_pool).await;
+                    close_pool(&pool).await;
+                    return Err(err);
+                }
+            };
+        let admitted_at = admission.operation_started;
+        let tracker = registry::LeaseTracker::new();
         let (registry_stop, registry_task, lease_watchdog) = spawn_registry_tasks(
-            &registry_pool,
-            &worker_config,
+            registry_client.clone(),
+            admission.clone(),
             &runtime_state.control,
-            coordination,
-            admitted_at,
+            tracker.clone(),
         );
 
         // The stale request reconciliation runs before the listener starts, so
@@ -284,6 +298,15 @@ impl NodeDbRuntime {
             );
         }
 
+        if runtime_state.control.is_fail_closed() || !tracker.is_usable(admitted_at) {
+            runtime_state.control.begin_fail_closed_shutdown();
+            stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
+            registry::release_worker(&registry_client, &admission).await;
+            gate_watch_task.stop().await;
+            close_pool(&lease_pool).await;
+            close_pool(&pool).await;
+            return Err(anyhow!("node admission expired during bootstrap"));
+        }
         let mut background_tasks = spawn_background_tasks(
             &admin_state,
             &worker_config,
@@ -362,8 +385,8 @@ impl NodeDbRuntime {
             None => {
                 stop_started_tasks(&mut background_tasks, None, None, None).await;
                 stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
-                close_pool(&registry_pool).await;
+                registry::release_worker(&registry_client, &admission).await;
+                gate_watch_task.stop().await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(anyhow!("the local executor was refused as a relay worker"));
@@ -375,7 +398,6 @@ impl NodeDbRuntime {
             executor_response_tx.clone(),
             client.clone(),
             runtime_state.clone(),
-            None,
         )
         .with_node_attribution(crate::db::NodeAttribution::local(self.node_id));
         let mut pump_task = Some(tokio::spawn(async move {
@@ -418,8 +440,8 @@ impl NodeDbRuntime {
                 )
                 .await;
                 stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
-                close_pool(&registry_pool).await;
+                registry::release_worker(&registry_client, &admission).await;
+                gate_watch_task.stop().await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err).context("failed to bind the node listener");
@@ -436,8 +458,8 @@ impl NodeDbRuntime {
                 )
                 .await;
                 stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
-                close_pool(&registry_pool).await;
+                registry::release_worker(&registry_client, &admission).await;
+                gate_watch_task.stop().await;
                 close_pool(&lease_pool).await;
                 close_pool(&pool).await;
                 return Err(err).context("failed to read the address of the node listener");
@@ -457,14 +479,43 @@ impl NodeDbRuntime {
                     )
                     .await;
                     stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
-                    release_admission(&registry_pool, &worker_config, &runtime_state.control).await;
-                    close_pool(&registry_pool).await;
+                    registry::release_worker(&registry_client, &admission).await;
+                    gate_watch_task.stop().await;
                     close_pool(&lease_pool).await;
                     close_pool(&pool).await;
                     return Err(err);
                 }
             },
         };
+        let validation = tokio::time::timeout(Duration::from_secs(5), async {
+            gate_control
+                .lock()
+                .await
+                .validate_runtime(gate, registry_client.revision())
+                .await
+        })
+        .await;
+        if !matches!(validation, Ok(Ok(())))
+            || runtime_state.control.is_fail_closed()
+            || !tracker.is_usable(admitted_at)
+        {
+            runtime_state.control.begin_fail_closed_shutdown();
+            stop_started_tasks(
+                &mut background_tasks,
+                admin_forward_task.take(),
+                pump_task.take(),
+                link_task.take(),
+            )
+            .await;
+            stop_registry_tasks(registry_stop, registry_task, lease_watchdog).await;
+            registry::release_worker(&registry_client, &admission).await;
+            gate_watch_task.stop().await;
+            close_pool(&lease_pool).await;
+            close_pool(&pool).await;
+            return Err(anyhow!(
+                "fresh pre-listener node authority validation failed"
+            ));
+        }
         let serve_control = runtime_state.control.clone();
         let serve_task = tokio::spawn(async move {
             let shutdown = {
@@ -515,11 +566,6 @@ impl NodeDbRuntime {
         // shared application barrier. A node that may no longer serve stops
         // instead of keeping the listener open next to an incompatible
         // runtime.
-        let gate_watch_task = spawn_gate_watcher(
-            database_url.clone(),
-            identity,
-            runtime_state.control.clone(),
-        );
 
         // The OS signal uses the same internal shutdown path as an internal
         // failure, so both stop the listener, the executor and the
@@ -534,7 +580,8 @@ impl NodeDbRuntime {
             runtime_state: runtime_state.clone(),
             admin_state: admin_state.clone(),
             worker_config: worker_config.clone(),
-            registry_pool,
+            registry_client,
+            admission,
             serve_task,
             pump_task: pump_task.expect("the executor task is owned"),
             link_task: link_task.expect("the link task is owned"),
@@ -551,8 +598,7 @@ impl NodeDbRuntime {
 
         signal_task.abort();
         let _ = signal_task.await;
-        gate_watch_task.abort();
-        let _ = gate_watch_task.await;
+        gate_watch_task.stop().await;
         worker_shutdown.trigger();
         outcome
     }
@@ -563,7 +609,8 @@ struct NodeShutdown {
     runtime_state: WorkerRuntimeState,
     admin_state: AdminState,
     worker_config: WorkerConfig,
-    registry_pool: sqlx::PgPool,
+    registry_client: Arc<crate::node_registry::NodeRegistry>,
+    admission: crate::node_registry::Ownership,
     serve_task: JoinHandle<anyhow::Result<()>>,
     pump_task: JoinHandle<()>,
     link_task: JoinHandle<()>,
@@ -623,8 +670,7 @@ async fn stop_peer_dialers_on_shutdown(
 /// drains inside the existing shutdown budget while the response link is
 /// still alive, the background schedulers stop, the link and the executor
 /// stop, the registry row is released and only then are the gated pools
-/// closed. Closing a pool before the registry row is released would break
-/// the release itself.
+/// closed. The dedicated lifetime barrier remains held until this shutdown ends.
 async fn shutdown_node(node: NodeShutdown) -> anyhow::Result<()> {
     let runtime_state = node.runtime_state;
     let control = runtime_state.control.clone();
@@ -701,9 +747,7 @@ async fn shutdown_node(node: NodeShutdown) -> anyhow::Result<()> {
 
     // The registry row is released before the pools are closed.
     stop_registry_tasks(node.registry_stop, node.registry_task, node.lease_watchdog).await;
-    release_admission(&node.registry_pool, &node.worker_config, &control).await;
-
-    close_pool(&node.registry_pool).await;
+    registry::release_worker(&node.registry_client, &node.admission).await;
     close_pool(&node.admin_state.lease_pool).await;
     close_pool(&node.admin_state.pool).await;
     Ok(())
@@ -719,21 +763,19 @@ type RegistryTasks = (
 
 /// Start the registry heartbeat and the lease watchdog of the node.
 fn spawn_registry_tasks(
-    registry_pool: &sqlx::PgPool,
-    worker_config: &WorkerConfig,
+    registry_client: Arc<crate::node_registry::NodeRegistry>,
+    admission: crate::node_registry::Ownership,
     control: &RuntimeControl,
-    coordination: db::CoordinationSnapshot,
-    admitted_at: std::time::Instant,
+    tracker: registry::LeaseTracker,
 ) -> RegistryTasks {
+    let admitted_at = admission.operation_started;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-    let tracker = registry::LeaseTracker::new();
     let lease_watchdog =
         registry::spawn_lease_watchdog(control, admitted_at, tracker.clone(), stop_rx.clone());
     let registry_task = registry::spawn_worker_registry(
-        registry_pool.clone(),
-        worker_config,
+        registry_client,
+        admission,
         control,
-        coordination,
         admitted_at,
         tracker,
         stop_rx,
@@ -815,53 +857,55 @@ fn spawn_background_tasks(
 /// The watcher owns a dedicated control connection. That connection holds no
 /// shared application barrier, so reading the gate can never delay an
 /// application session or hold back an upgrade claim.
+struct GateWatch(Option<JoinHandle<()>>);
+
+impl GateWatch {
+    async fn stop(&mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for GateWatch {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
+}
+
 fn spawn_gate_watcher(
-    database_url: String,
-    identity: RuntimeIdentity,
+    gate: Arc<tokio::sync::Mutex<db::gate::GateControl>>,
+    expected: db::gate::GateSnapshot,
+    revision: i64,
     control: RuntimeControl,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut gate = match db::gate::GateControl::connect(&database_url).await {
-            Ok(gate) => gate,
-            Err(err) => {
-                warn!(error = %err, "failed to open the node gate control connection");
-                control.begin_fail_closed_shutdown();
-                return;
-            }
-        };
         let mut interval = tokio::time::interval(GATE_WATCH_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            match gate.read().await {
-                Ok(snapshot) => {
-                    if snapshot.state != GateState::Ready || snapshot.identity != identity {
-                        warn!(
-                            state = ?snapshot.state,
-                            runtime_version = %snapshot.identity.version,
-                            protocol = snapshot.identity.protocol,
-                            "the node gate no longer admits this runtime; stopping the node"
-                        );
-                        control.begin_fail_closed_shutdown();
-                        return;
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, "failed to read the node gate; stopping the node");
-                    control.begin_fail_closed_shutdown();
-                    return;
-                }
+            let result = tokio::time::timeout(Duration::from_secs(5), async {
+                gate.lock().await.validate_runtime(expected, revision).await
+            })
+            .await;
+            if !matches!(result, Ok(Ok(()))) {
+                warn!("node gate/configuration control failed; stopping node without reconnecting");
+                control.begin_fail_closed_shutdown();
+                std::future::pending::<()>().await;
             }
         }
     })
 }
 
-/// Connect the coordinated store of the shared Valkey, when one is configured.
+/// Connect the required shared Valkey coordinated store.
 async fn coordinated_store(
     shared_valkey: &db::SharedValkeyConfig,
 ) -> anyhow::Result<Option<CoordinatedStore>> {
     if !shared_valkey.is_configured() {
-        return Ok(None);
+        return Err(anyhow!("shared Valkey is required for database nodes"));
     }
     let store = super::background_job::connect_coordinated_store(shared_valkey.url_or_empty())
         .await
@@ -891,18 +935,6 @@ async fn stop_registry_tasks(
 }
 
 /// Release the registry admission of the node.
-async fn release_admission(
-    registry_pool: &sqlx::PgPool,
-    worker_config: &WorkerConfig,
-    control: &RuntimeControl,
-) {
-    registry::release_worker(
-        registry_pool,
-        &worker_config.resolved_worker_identity(),
-        control.worker_instance_id(),
-    )
-    .await;
-}
 
 /// The drain budget of a node shutdown.
 ///

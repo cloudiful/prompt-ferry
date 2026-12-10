@@ -1,7 +1,7 @@
 //! Per-domain record shapes of the configuration snapshot.
 //!
 //! Every struct here is plain serializable data; the readers in
-//! `snapshot_postgres`/`snapshot_sqlite` fill them and the manifest in
+//! `snapshot_postgres` fills them and the manifest in
 //! [`super::manifest`] summarizes them. Secret-shaped fields are `Option` so a
 //! record can say "the source had nothing recoverable" instead of inventing a
 //! value.

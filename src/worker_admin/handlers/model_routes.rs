@@ -139,57 +139,28 @@ async fn load_existing_route_carry(
     HashMap<Uuid, Vec<db::ActiveWindow>>,
     crate::worker_admin_types::DimensionOverrideCarry,
 ) {
-    if let Some(pool) = state.config_repository.as_postgres() {
-        if let Ok(Some(rule)) = db::get_model_endpoint_rule(pool, rule_id).await {
-            return carry_from_targets(
-                rule.targets
-                    .iter()
-                    .map(|target| {
-                        (
-                            target.endpoint_id,
-                            target.upstream_model.clone(),
-                            target.proxy_url_override.clone(),
-                            target.active_windows.clone(),
-                            target.embedding_dimensions_override,
-                        )
-                    })
-                    .collect(),
-            );
-        }
-        return (
-            HashMap::new(),
-            HashMap::new(),
-            crate::worker_admin_types::DimensionOverrideCarry::default(),
-        );
-    }
-    if let Some(repo) = state.config_repository.as_sqlite()
-        && let Ok(Some(route)) = repo
-            .store()
-            .get_route(repo.manager(), rule_id)
-            .await
-            .map_err(|_| anyhow::anyhow!("sqlite lookup failed"))
-    {
+    let pool = state.config_repository.pool();
+    if let Ok(Some(rule)) = db::get_model_endpoint_rule(pool, rule_id).await {
         return carry_from_targets(
-            route
-                .targets
+            rule.targets
                 .iter()
                 .map(|target| {
                     (
                         target.endpoint_id,
                         target.upstream_model.clone(),
                         target.proxy_url_override.clone(),
-                        parse_sqlite_windows(&target.active_windows),
+                        target.active_windows.clone(),
                         target.embedding_dimensions_override,
                     )
                 })
                 .collect(),
         );
     }
-    (
+    return (
         HashMap::new(),
         HashMap::new(),
         crate::worker_admin_types::DimensionOverrideCarry::default(),
-    )
+    );
 }
 
 type TargetCarryRow = (
@@ -227,10 +198,6 @@ fn carry_from_targets(targets: Vec<TargetCarryRow>) -> TargetCarryMaps {
         windows,
         crate::worker_admin_types::DimensionOverrideCarry::from_targets(dimensions),
     )
-}
-
-fn parse_sqlite_windows(raw: &Option<String>) -> Vec<db::ActiveWindow> {
-    db::parse_stored_windows(raw.as_deref()).unwrap_or_default()
 }
 
 #[utoipa::path(
@@ -288,9 +255,7 @@ pub(super) async fn test_model_route(
     // For Phase 3 the test path is only implemented against PostgreSQL because
     // it needs `model_route_candidates` which still joins against the
     // `provider_endpoints` and `endpoint_api_keys` PostgreSQL tables.
-    let Some(pool) = state.config_repository.as_postgres() else {
-        return state.capability_unavailable(db::Capability::ModelRouteTest);
-    };
+    let pool = state.config_repository.pool();
     let rule = match db::get_model_endpoint_rule(pool, body.rule_id).await {
         Ok(Some(rule)) => rule,
         Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "model route not found"),

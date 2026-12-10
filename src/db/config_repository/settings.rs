@@ -3,14 +3,13 @@
 //! The repository handles every JSON-backed setting the worker reads at
 //! startup (request content logging, usage retention, redaction config,
 //! relay IP whitelist, model route whitelist, etc.) and persists
-//! them through the matching backend.
+//! them in PostgreSQL.
 
 use anyhow::{Context, Result};
 use serde::{Serialize, de::DeserializeOwned};
 
+use super::ConfigRepository;
 use super::snapshot::SettingSnapshot;
-use super::{PostgresConfigRepository, SqliteConfigRepository};
-use crate::standalone_config::SettingConfig;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UnifiedSetting {
@@ -27,14 +26,6 @@ impl UnifiedSetting {
             value,
         }
     }
-
-    fn from_sqlite(setting: SettingConfig) -> Self {
-        Self {
-            key: setting.key,
-            version: setting.version,
-            value: setting.value,
-        }
-    }
 }
 
 impl super::ConfigRepository {
@@ -42,41 +33,37 @@ impl super::ConfigRepository {
     where
         T: DeserializeOwned,
     {
-        match self {
-            Self::Postgres(repo) => repo.get_json_setting(key).await,
-            Self::Sqlite(repo) => repo.get_json_setting(key).await,
-        }
+        crate::db::get_json_setting(self.pool(), key).await
     }
 
     pub async fn set_json_setting<T>(&self, key: &str, value: &T) -> Result<()>
     where
         T: Serialize,
     {
-        match self {
-            Self::Postgres(repo) => repo.set_json_setting(key, value).await,
-            Self::Sqlite(repo) => repo.set_json_setting(key, value).await,
-        }
+        crate::db::set_json_setting(self.pool(), key, value)
+            .await
+            .context("failed to set JSON setting")?;
+        Ok(())
     }
 
     pub async fn get_setting(&self, key: &str) -> Result<Option<UnifiedSetting>> {
-        match self {
-            Self::Postgres(repo) => repo.get_setting(key).await,
-            Self::Sqlite(repo) => repo.get_setting(key).await,
-        }
+        let setting = crate::db::get_json_setting::<serde_json::Value>(self.pool(), key).await?;
+        let Some(value) = setting else {
+            return Ok(None);
+        };
+        Ok(Some(UnifiedSetting::from_postgres(
+            key.to_string(),
+            1,
+            value,
+        )))
     }
 
     pub async fn get_bool_setting(&self, key: &str, default: bool) -> Result<bool> {
-        match self {
-            Self::Postgres(repo) => crate::db::get_bool_setting(repo.pool(), key, default).await,
-            Self::Sqlite(repo) => repo.get_bool_setting(key, default).await,
-        }
+        crate::db::get_bool_setting(self.pool(), key, default).await
     }
 
     pub async fn set_bool_setting(&self, key: &str, enabled: bool) -> Result<()> {
-        match self {
-            Self::Postgres(repo) => crate::db::set_bool_setting(repo.pool(), key, enabled).await,
-            Self::Sqlite(repo) => repo.set_bool_setting(key, enabled).await,
-        }
+        crate::db::set_bool_setting(self.pool(), key, enabled).await
     }
 }
 
@@ -111,8 +98,7 @@ pub(super) async fn list_all_settings_postgres(
         .filter(|row| !is_internal_coordination_setting(&row.setting_key))
         .map(|row| SettingSnapshot {
             key: row.setting_key,
-            // `worker_settings` has no per-row version; the standalone
-            // backend owns that column and always exports its own value.
+            // `worker_settings` has no per-row version.
             version: 1,
             value: row.setting_value,
             updated_at: Some(row.updated_at),
@@ -120,118 +106,7 @@ pub(super) async fn list_all_settings_postgres(
         .collect())
 }
 
-impl PostgresConfigRepository {
-    async fn get_json_setting<T>(&self, key: &str) -> Result<Option<T>>
-    where
-        T: DeserializeOwned,
-    {
-        crate::db::get_json_setting(self.pool(), key).await
-    }
-
-    async fn set_json_setting<T>(&self, key: &str, value: &T) -> Result<()>
-    where
-        T: Serialize,
-    {
-        crate::db::set_json_setting(self.pool(), key, value)
-            .await
-            .context("failed to set JSON setting")?;
-        Ok(())
-    }
-
-    async fn get_setting(&self, key: &str) -> Result<Option<UnifiedSetting>> {
-        let setting = crate::db::get_json_setting::<serde_json::Value>(self.pool(), key).await?;
-        let Some(value) = setting else {
-            return Ok(None);
-        };
-        Ok(Some(UnifiedSetting::from_postgres(
-            key.to_string(),
-            1,
-            value,
-        )))
-    }
-}
-
-impl SqliteConfigRepository {
-    async fn get_json_setting<T>(&self, key: &str) -> Result<Option<T>>
-    where
-        T: DeserializeOwned,
-    {
-        let setting = self
-            .store
-            .get_setting(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let Some(setting) = setting else {
-            return Ok(None);
-        };
-        let value = serde_json::from_value(setting.value)?;
-        Ok(Some(value))
-    }
-
-    async fn set_json_setting<T>(&self, key: &str, value: &T) -> Result<()>
-    where
-        T: Serialize,
-    {
-        let json_value = serde_json::to_value(value)?;
-        let version = self
-            .store
-            .get_setting(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?
-            .map(|setting| setting.version.saturating_add(1))
-            .unwrap_or(1);
-        self.store
-            .set_setting(&SettingConfig {
-                key: key.to_string(),
-                version,
-                value: json_value,
-            })
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(())
-    }
-
-    async fn get_setting(&self, key: &str) -> Result<Option<UnifiedSetting>> {
-        let setting = self
-            .store
-            .get_setting(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(setting.map(UnifiedSetting::from_sqlite))
-    }
-
-    async fn get_bool_setting(&self, key: &str, default: bool) -> Result<bool> {
-        let setting = self
-            .store
-            .get_setting(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let Some(setting) = setting else {
-            return Ok(default);
-        };
-        Ok(setting.value.as_bool().unwrap_or(default))
-    }
-
-    async fn set_bool_setting(&self, key: &str, enabled: bool) -> Result<()> {
-        let value = serde_json::Value::Bool(enabled);
-        let version = self
-            .store
-            .get_setting(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?
-            .map(|setting| setting.version.saturating_add(1))
-            .unwrap_or(1);
-        self.store
-            .set_setting(&SettingConfig {
-                key: key.to_string(),
-                version,
-                value,
-            })
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(())
-    }
-}
+impl ConfigRepository {}
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 //! Native SeaORM bridges over the existing SQLx pools.
 //!
-//! The repository keeps one PostgreSQL pool and one standalone SQLite pool.
+//! The repository uses PostgreSQL pools.
 //! The native bridge adopts those existing handles instead of connecting
 //! again, so no second pool, connection or shutdown duty is created: the
 //! application stays the only pool owner, and the returned wrapper is never
@@ -19,13 +19,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use sea_orm::sea_query::Values;
+use sea_orm::sqlx::PgPool;
 use sea_orm::sqlx::error::Error as SqlxError;
 use sea_orm::sqlx::postgres::PgConnection;
-use sea_orm::sqlx::sqlite::SqliteConnection;
-use sea_orm::sqlx::{PgPool, SqlitePool};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, DbErr, ExecResult, QueryResult, RuntimeErr,
-    SqlxPostgresConnector, SqlxSqliteConnector, Statement,
+    SqlxPostgresConnector, Statement,
 };
 use sea_query_sqlx::SqlxValues;
 
@@ -35,14 +34,6 @@ use sea_query_sqlx::SqlxValues;
 /// pool.
 pub fn postgres_connection(pool: &PgPool) -> DatabaseConnection {
     SqlxPostgresConnector::from_sqlx_postgres_pool(pool.clone())
-}
-
-/// Adopts the existing standalone SQLite pool in a native connection.
-///
-/// The returned wrapper shares the pool handle, so the WAL, busy timeout and
-/// foreign key settings of the existing pool stay in force.
-pub fn sqlite_connection(pool: &SqlitePool) -> DatabaseConnection {
-    SqlxSqliteConnector::from_sqlx_sqlite_pool(pool.clone())
 }
 
 /// Driver level facts of a native error.
@@ -169,7 +160,6 @@ macro_rules! native_connection {
 }
 
 native_connection!(PostgresNativeConnection, PgConnection, DbBackend::Postgres);
-native_connection!(SqliteNativeConnection, SqliteConnection, DbBackend::Sqlite);
 
 /// The bound values of a native statement, or an empty value list.
 fn statement_values(stmt: &Statement) -> Values {

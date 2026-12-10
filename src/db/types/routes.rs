@@ -177,7 +177,7 @@ pub struct ModelRouteTarget {
     /// Issue #409 Phase 1: per-target port type. `None` (omitted/null)
     /// means `Auto` (follow the caller); an explicit value wins over the
     /// upstream endpoint `native_api`.
-    #[serde(default = "crate::standalone_config::default_target_native_api")]
+    #[serde(default = "crate::db::types::config::default_target_native_api")]
     pub native_api: NativeApi,
     // Issue #368 Phase A: per-target proxy override (PG plaintext).
     // `None` falls back to the endpoint default; never echoed without
@@ -270,7 +270,7 @@ pub struct ModelRouteTargetCreate {
     // Issue #409 Phase 1: per-target native API override, default `Auto`
     // (follow the caller). `NativeApi::default` is `Responses`, so an
     // explicit serde default keeps create payloads backward compatible.
-    #[serde(default = "crate::standalone_config::default_target_native_api")]
+    #[serde(default = "crate::db::types::config::default_target_native_api")]
     pub native_api: NativeApi,
     // Issue #368 Phase A: plaintext override for the PG write path
     // (SQLite encrypts via the 0018 envelope). `None`/empty means inherit.

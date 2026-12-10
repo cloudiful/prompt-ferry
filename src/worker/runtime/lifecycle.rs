@@ -333,7 +333,6 @@ impl Drop for ActiveRequestGuard {
 
 pub(super) struct RequestLeaseGuard {
     _managed: Option<Box<ManagedLeaseGuard>>,
-    _standalone: Option<super::lifecycle_standalone::StandaloneRequestLeaseGuard>,
 }
 
 pub(super) struct ManagedLeaseGuard {
@@ -430,21 +429,7 @@ impl RequestLeaseGuard {
                 request_id,
                 admin_state: admin_state.cloned(),
             })),
-            _standalone: None,
         })
-    }
-
-    /// Construct a guard that owns a standalone SQLite lease. Used by
-    /// the runtime dispatcher in `runtime/mod.rs` when the standalone
-    /// path is active; this keeps the existing `RequestLeaseGuard` API
-    /// surface unchanged for PostgreSQL callers.
-    pub(super) fn standalone(
-        guard: super::lifecycle_standalone::StandaloneRequestLeaseGuard,
-    ) -> Self {
-        Self {
-            _managed: None,
-            _standalone: Some(guard),
-        }
     }
 }
 

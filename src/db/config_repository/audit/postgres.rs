@@ -6,12 +6,12 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait};
 
 use super::{ConfigAuditPage, ConfigAuditRecord, RawConfigAuditRow, clamp_audit_page};
-use crate::db::config_repository::PostgresConfigRepository;
+use crate::db::config_repository::ConfigRepository;
 use crate::db::entities::postgres::config_archive_audit;
 use crate::db::seaorm::{native_error, postgres_connection};
 
-impl PostgresConfigRepository {
-    pub(super) async fn record_config_audit(&self, record: &ConfigAuditRecord) -> Result<i64> {
+impl ConfigRepository {
+    pub async fn record_config_audit(&self, record: &ConfigAuditRecord) -> Result<i64> {
         let domains = serde_json::to_value(&record.domains).context("serialize audit domains")?;
         let db = postgres_connection(self.pool());
         let row = config_archive_audit::Entity::insert(config_archive_audit::ActiveModel {
@@ -33,7 +33,7 @@ impl PostgresConfigRepository {
         Ok(row.audit_id)
     }
 
-    pub(super) async fn list_config_audit(&self, first: i64, rows: i64) -> Result<ConfigAuditPage> {
+    pub async fn list_config_audit(&self, first: i64, rows: i64) -> Result<ConfigAuditPage> {
         let db = postgres_connection(self.pool());
         let total = config_archive_audit::Entity::find()
             .count(&db)

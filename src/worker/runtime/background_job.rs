@@ -217,7 +217,7 @@ pub(super) struct PostgresMaintenanceLease {
 impl PostgresMaintenanceLease {
     pub(super) async fn release(mut self) -> anyhow::Result<()> {
         sqlx::query_file_unchecked!(
-            "src/sql/standalone/postgres_release_advisory_lock.sql",
+            "src/sql/maintenance/postgres_release_advisory_lock.sql",
             self.lock_key
         )
         .fetch_one(&mut *self.connection)
@@ -232,7 +232,7 @@ pub(super) async fn try_postgres_advisory_lease(
 ) -> anyhow::Result<Option<PostgresMaintenanceLease>> {
     let mut connection = pool.acquire().await?;
     let row = sqlx::query_file!(
-        "src/sql/standalone/postgres_try_advisory_lock.sql",
+        "src/sql/maintenance/postgres_try_advisory_lock.sql",
         lock_key
     )
     .fetch_one(&mut *connection)

@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::ConfigRepository;
 use super::model_routes_map;
-use super::{PostgresConfigRepository, SqliteConfigRepository};
 use crate::db::{
     ModelEndpointRuleCreate, ModelRoutePage as PgModelRoutePage,
     ModelRouteTarget as PgModelRouteTarget,
@@ -144,58 +144,6 @@ impl super::ConfigRepository {
         rows: i64,
         viewer: Option<i64>,
     ) -> Result<UnifiedModelRoutePage> {
-        match self {
-            Self::Postgres(repo) => repo.list_model_routes_page(first, rows, viewer).await,
-            Self::Sqlite(repo) => repo.list_model_routes_page(first, rows, viewer).await,
-        }
-    }
-
-    pub async fn get_model_route(&self, rule_id: Uuid) -> Result<Option<UnifiedModelRoute>> {
-        match self {
-            Self::Postgres(repo) => repo.get_model_route(rule_id).await,
-            Self::Sqlite(repo) => repo.get_model_route(rule_id).await,
-        }
-    }
-
-    pub async fn create_model_route(
-        &self,
-        rule_id: Uuid,
-        input: ModelEndpointRuleCreate,
-    ) -> Result<UnifiedModelRoute> {
-        match self {
-            Self::Postgres(repo) => repo.create_model_route(input).await,
-            Self::Sqlite(repo) => repo.create_model_route(rule_id, input).await,
-        }
-    }
-
-    pub async fn update_model_route(
-        &self,
-        rule_id: Uuid,
-        input: ModelEndpointRuleCreate,
-    ) -> Result<Option<UnifiedModelRoute>> {
-        match self {
-            Self::Postgres(repo) => repo.update_model_route(rule_id, input).await,
-            Self::Sqlite(repo) => repo.update_model_route(rule_id, input).await,
-        }
-    }
-
-    pub async fn delete_model_route(&self, rule_id: Uuid) -> Result<bool> {
-        match self {
-            Self::Postgres(repo) => {
-                crate::db::delete_model_endpoint_rule(repo.pool(), rule_id).await
-            }
-            Self::Sqlite(repo) => repo.delete_model_route(rule_id).await,
-        }
-    }
-}
-
-impl PostgresConfigRepository {
-    async fn list_model_routes_page(
-        &self,
-        first: i64,
-        rows: i64,
-        viewer: Option<i64>,
-    ) -> Result<UnifiedModelRoutePage> {
         let page: PgModelRoutePage =
             crate::db::list_model_endpoint_rules_page(&self.pool, first, rows, viewer).await?;
         Ok(UnifiedModelRoutePage {
@@ -210,14 +158,15 @@ impl PostgresConfigRepository {
         })
     }
 
-    async fn get_model_route(&self, rule_id: Uuid) -> Result<Option<UnifiedModelRoute>> {
+    pub async fn get_model_route(&self, rule_id: Uuid) -> Result<Option<UnifiedModelRoute>> {
         Ok(crate::db::get_model_endpoint_rule(&self.pool, rule_id)
             .await?
             .map(model_routes_map::from_postgres))
     }
 
-    async fn create_model_route(
+    pub async fn create_model_route(
         &self,
+        _rule_id: Uuid,
         input: ModelEndpointRuleCreate,
     ) -> Result<UnifiedModelRoute> {
         let rule = crate::db::create_model_endpoint_rule(&self.pool, input)
@@ -226,7 +175,7 @@ impl PostgresConfigRepository {
         Ok(model_routes_map::from_postgres(rule))
     }
 
-    async fn update_model_route(
+    pub async fn update_model_route(
         &self,
         rule_id: Uuid,
         input: ModelEndpointRuleCreate,
@@ -237,145 +186,10 @@ impl PostgresConfigRepository {
                 .map(model_routes_map::from_postgres),
         )
     }
-}
 
-impl SqliteConfigRepository {
-    async fn list_model_routes_page(
-        &self,
-        first: i64,
-        rows: i64,
-        viewer: Option<i64>,
-    ) -> Result<UnifiedModelRoutePage> {
-        // Issue #99 P1: the SQLite route table carries scope and owner, so a
-        // viewer's page holds only the shared rules and their own rules.
-        let (total, routes) = self
-            .store
-            .list_routes_page(&self.manager, first, rows, viewer)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let snapshot = self
-            .store
-            .load_snapshot(&self.manager)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let endpoint_lookup = |endpoint_id: Uuid| -> (String, bool) {
-            snapshot
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
-                .map(|endpoint| (endpoint.name.clone(), endpoint.enabled))
-                .unwrap_or_default()
-        };
-        let unified = routes
-            .into_iter()
-            .map(|route| model_routes_map::from_sqlite(route, &endpoint_lookup))
-            .collect();
-        Ok(UnifiedModelRoutePage {
-            total,
-            routes: unified,
-            first,
-            rows,
-        })
-    }
-
-    async fn get_model_route(&self, rule_id: Uuid) -> Result<Option<UnifiedModelRoute>> {
-        let route = self
-            .store
-            .get_route(&self.manager, rule_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let Some(route) = route else { return Ok(None) };
-        let snapshot = self
-            .store
-            .load_snapshot(&self.manager)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let endpoint_lookup = |endpoint_id: Uuid| -> (String, bool) {
-            snapshot
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
-                .map(|endpoint| (endpoint.name.clone(), endpoint.enabled))
-                .unwrap_or_default()
-        };
-        Ok(Some(model_routes_map::from_sqlite(route, &endpoint_lookup)))
-    }
-
-    async fn create_model_route(
-        &self,
-        rule_id: Uuid,
-        input: ModelEndpointRuleCreate,
-    ) -> Result<UnifiedModelRoute> {
-        let config = model_routes_map::sqlite_route_from_create(rule_id, input)?;
-        self.store
-            .save_route_direct(&self.manager, &config)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let route = self
-            .store
-            .get_route(&self.manager, rule_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?
-            .ok_or_else(|| anyhow::anyhow!("route not found after insert"))?;
-        let snapshot = self
-            .store
-            .load_snapshot(&self.manager)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let endpoint_lookup = |endpoint_id: Uuid| -> (String, bool) {
-            snapshot
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
-                .map(|endpoint| (endpoint.name.clone(), endpoint.enabled))
-                .unwrap_or_default()
-        };
-        Ok(model_routes_map::from_sqlite(route, &endpoint_lookup))
-    }
-
-    async fn update_model_route(
-        &self,
-        rule_id: Uuid,
-        input: ModelEndpointRuleCreate,
-    ) -> Result<Option<UnifiedModelRoute>> {
-        let existing = self
-            .store
-            .get_route(&self.manager, rule_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        if existing.is_none() {
-            return Ok(None);
-        }
-        let config = model_routes_map::sqlite_route_from_create(rule_id, input)?;
-        self.store
-            .save_route_direct(&self.manager, &config)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let route = self
-            .store
-            .get_route(&self.manager, rule_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let snapshot = self
-            .store
-            .load_snapshot(&self.manager)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let endpoint_lookup = |endpoint_id: Uuid| -> (String, bool) {
-            snapshot
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
-                .map(|endpoint| (endpoint.name.clone(), endpoint.enabled))
-                .unwrap_or_default()
-        };
-        Ok(route.map(|route| model_routes_map::from_sqlite(route, &endpoint_lookup)))
-    }
-
-    async fn delete_model_route(&self, rule_id: Uuid) -> Result<bool> {
-        self.store
-            .delete_route(rule_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))
+    pub async fn delete_model_route(&self, rule_id: Uuid) -> Result<bool> {
+        crate::db::delete_model_endpoint_rule(self.pool(), rule_id).await
     }
 }
+
+impl ConfigRepository {}

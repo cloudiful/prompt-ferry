@@ -105,8 +105,6 @@ mod tests {
 
     use super::*;
 
-    /// A worker harness over a real SQLite configuration store.
-
     #[test]
     fn the_periodic_interval_stays_inside_the_documented_window() {
         for _ in 0..64 {

@@ -1,4 +1,4 @@
-import { Clock, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Clock, RefreshCw } from 'lucide-react'
 import type { ConfigAuditEntry } from '@/generated/admin-api'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,8 +27,6 @@ type ConfigArchiveAuditTableProps = {
   onRefresh: () => void
   rows: number
   total: number
-  unavailable: boolean
-  unavailableMessage: string
 }
 
 /**
@@ -50,8 +48,6 @@ export function ConfigArchiveAuditTable({
   onRefresh,
   rows,
   total,
-  unavailable,
-  unavailableMessage,
 }: ConfigArchiveAuditTableProps) {
   const { t, locale } = useLocale()
   const { effective: timeZone } = useDisplayTimeZone()
@@ -167,7 +163,7 @@ export function ConfigArchiveAuditTable({
           </span>
         ) : null}
         <Button
-          disabled={loading || unavailable}
+          disabled={loading}
           id="settings-config-archive-audit-refresh"
           onClick={onRefresh}
           size="xs"
@@ -179,31 +175,7 @@ export function ConfigArchiveAuditTable({
         </Button>
       </div>
 
-      {unavailable ? (
-        <p className="m-0 flex items-start gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          <TriangleAlert
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0 text-warning"
-          />
-          <span className="min-w-0 break-words">
-            {unavailableMessage
-              ? `${t('error')}: ${unavailableMessage}`
-              : t('error')}
-          </span>
-          <Button
-            id="settings-config-archive-audit-unavailable-retry"
-            onClick={onRefresh}
-            size="xs"
-            type="button"
-            variant="outline"
-          >
-            <RefreshCw aria-hidden="true" />
-            {t('retry')}
-          </Button>
-        </p>
-      ) : null}
-
-      {!unavailable && failed ? (
+      {failed ? (
         <div
           className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2"
           role="alert"

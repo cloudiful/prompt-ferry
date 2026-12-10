@@ -1000,17 +1000,11 @@ fn error_chain_contains(
 }
 
 /// Issue #599 R2c: config-repository handle for the ChatGPT OAuth token path.
-/// Managed workers carry it on the admin state; standalone SQLite workers build
-/// one over their shared store + secret manager.
+/// Managed workers carry it on the admin state.
 fn chatgpt_repository(services: &RuntimeServices) -> Option<db::ConfigRepository> {
     services
         .admin_state()
         .map(|state| state.config_repository.clone())
-        .or_else(|| {
-            services
-                .standalone_state()
-                .map(|state| state.config_repository())
-        })
 }
 
 /// Issue #599 R2c: resolve the ChatGPT subscription credential for a route.

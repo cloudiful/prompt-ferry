@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use redis::{AsyncCommands, aio::ConnectionManager};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, SqlitePool};
+use sqlx::PgPool;
 use tokio::sync::Mutex;
 use tracing::warn;
 use uuid::Uuid;
@@ -53,7 +53,6 @@ pub struct ReplayCache {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayStateBackend {
     Valkey,
-    Sqlite,
     Memory,
     Unavailable,
 }
@@ -62,7 +61,6 @@ pub enum ReplayStateBackend {
 enum ReplayCacheBackend {
     Disabled,
     Redis(Arc<RedisBackend>),
-    Sqlite(Arc<SqliteBackend>),
     Local(Arc<LocalBackend>),
 }
 
@@ -79,12 +77,6 @@ struct LocalBackend {
     replay_snapshot_ttl: Duration,
     replay_snapshots: Mutex<HashMap<Uuid, LocalReplaySnapshotEntry>>,
     replay_enabled: bool,
-}
-
-struct SqliteBackend {
-    coordinator: crate::standalone_config::StandaloneCoordinatorStore,
-    replay_ttl_seconds: u64,
-    session_ttl_seconds: u64,
 }
 
 struct LocalSessionEntry {
@@ -185,20 +177,9 @@ impl ReplayCache {
     }
 
     pub async fn from_config(config: &WorkerConfig, shared: &SharedValkeyConfig) -> Result<Self> {
-        Self::from_config_with_sqlite(config, shared, None).await
-    }
-
-    pub async fn from_config_with_sqlite(
-        config: &WorkerConfig,
-        shared: &SharedValkeyConfig,
-        sqlite_pool: Option<SqlitePool>,
-    ) -> Result<Self> {
         let url = shared.url_or_empty().trim();
         let valkey_ttl_seconds = shared.ttl_seconds();
         if url.is_empty() {
-            if let Some(pool) = sqlite_pool {
-                return Ok(Self::sqlite(config, shared, pool, "valkey_not_configured"));
-            }
             return Ok(Self::local_sessions_only(
                 config,
                 "valkey_not_configured_without_durable_store",
@@ -240,33 +221,6 @@ impl ReplayCache {
         })
     }
 
-    fn sqlite(
-        config: &WorkerConfig,
-        shared: &SharedValkeyConfig,
-        pool: SqlitePool,
-        reason: &str,
-    ) -> Self {
-        warn!(
-            backend = "sqlite",
-            reason,
-            scope = "single-host",
-            network_filesystem_safe = false,
-            "using WAL-backed SQLite coordinator for replay and sessions"
-        );
-        let coordinator = crate::standalone_config::StandaloneCoordinatorStore::new(pool);
-        Self {
-            backend: ReplayCacheBackend::Sqlite(Arc::new(SqliteBackend {
-                coordinator: coordinator.clone(),
-                replay_ttl_seconds: shared.ttl_seconds(),
-                session_ttl_seconds: config.session_ttl_seconds.max(1),
-            })),
-            response_affinity: ResponseAffinityStore::sqlite_with_ttl(
-                coordinator,
-                config.session_ttl_seconds,
-            ),
-        }
-    }
-
     pub fn enabled(&self) -> bool {
         matches!(self.backend, ReplayCacheBackend::Redis(_))
     }
@@ -274,7 +228,7 @@ impl ReplayCache {
     pub fn state_backend(&self) -> ReplayStateBackend {
         match &self.backend {
             ReplayCacheBackend::Redis(_) => ReplayStateBackend::Valkey,
-            ReplayCacheBackend::Sqlite(_) => ReplayStateBackend::Sqlite,
+
             ReplayCacheBackend::Local(_) => ReplayStateBackend::Memory,
             ReplayCacheBackend::Disabled => ReplayStateBackend::Unavailable,
         }
@@ -292,7 +246,7 @@ impl ReplayCache {
         match &self.backend {
             ReplayCacheBackend::Disabled => false,
             ReplayCacheBackend::Local(inner) => inner.replay_enabled,
-            ReplayCacheBackend::Redis(_) | ReplayCacheBackend::Sqlite(_) => true,
+            ReplayCacheBackend::Redis(_) => true,
         }
     }
 
@@ -347,19 +301,6 @@ impl ReplayCache {
                         serde_json::from_str(&text).context("invalid replay valkey snapshot json")
                     })
                     .transpose()
-            }
-            ReplayCacheBackend::Sqlite(inner) => {
-                let Some(payload) = inner
-                    .coordinator
-                    .get("replay", &conversation_id.to_string())
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    serde_json::from_str(&payload)
-                        .context("invalid SQLite replay snapshot json")?,
-                ))
             }
         }
     }
@@ -430,47 +371,6 @@ impl ReplayCache {
                     .context("failed to compare-and-set replay valkey snapshot")?;
                 Ok(updated == 1)
             }
-            ReplayCacheBackend::Sqlite(inner) => {
-                let next = ReplaySnapshotValue {
-                    conversation_id: update.conversation_id,
-                    base_event_id: update.event_id,
-                    conversation_seq: update.conversation_seq,
-                    prompt_refs: update.prompt_refs.clone(),
-                    ref_count: i32::try_from(update.prompt_refs.len()).unwrap_or(i32::MAX),
-                    byte_size: update.byte_size()?,
-                    updated_at: Utc::now(),
-                };
-                let key = update.conversation_id.to_string();
-                let payload = serde_json::to_string(&next)?;
-                let current = inner.coordinator.get("replay", &key).await?;
-                if let Some(current) = current {
-                    let current: ReplaySnapshotValue = serde_json::from_str(&current)
-                        .context("invalid SQLite replay snapshot json")?;
-                    if current.conversation_seq > next.conversation_seq
-                        || (current.conversation_seq == next.conversation_seq
-                            && current.base_event_id >= next.base_event_id)
-                    {
-                        return Ok(false);
-                    }
-                }
-                if let Some(current) = inner.coordinator.get("replay", &key).await? {
-                    return inner
-                        .coordinator
-                        .replace_if_current(
-                            "replay",
-                            &key,
-                            &current,
-                            &payload,
-                            inner.replay_ttl_seconds,
-                        )
-                        .await;
-                }
-                let stored = inner
-                    .coordinator
-                    .get_or_insert("replay", &key, &payload, inner.replay_ttl_seconds)
-                    .await?;
-                Ok(stored == payload)
-            }
         }
     }
 
@@ -520,14 +420,6 @@ impl ReplayCache {
                     .set_ex(key, payload, inner.session_ttl_seconds)
                     .await
                     .context("failed to write valkey session")?;
-                Ok(())
-            }
-            ReplayCacheBackend::Sqlite(inner) => {
-                let payload = serde_json::to_string(user)?;
-                inner
-                    .coordinator
-                    .put("session", session_id, &payload, inner.session_ttl_seconds)
-                    .await?;
                 Ok(())
             }
         }
@@ -587,17 +479,6 @@ impl ReplayCache {
                     .context("failed to refresh valkey session ttl")?;
                 Ok(Some(user))
             }
-            ReplayCacheBackend::Sqlite(inner) => {
-                let Some(value) = inner.coordinator.get("session", session_id).await? else {
-                    return Ok(None);
-                };
-                let user = serde_json::from_str(&value).context("invalid SQLite session json")?;
-                inner
-                    .coordinator
-                    .put("session", session_id, &value, inner.session_ttl_seconds)
-                    .await?;
-                Ok(Some(user))
-            }
         }
     }
 
@@ -617,10 +498,6 @@ impl ReplayCache {
                     .context("failed to delete valkey session")?;
                 Ok(())
             }
-            ReplayCacheBackend::Sqlite(inner) => {
-                inner.coordinator.delete("session", session_id).await?;
-                Ok(())
-            }
         }
     }
 
@@ -631,9 +508,7 @@ impl ReplayCache {
         ttl_seconds: u64,
     ) -> Result<bool> {
         match &self.backend {
-            ReplayCacheBackend::Disabled
-            | ReplayCacheBackend::Local(_)
-            | ReplayCacheBackend::Sqlite(_) => Ok(false),
+            ReplayCacheBackend::Disabled | ReplayCacheBackend::Local(_) => Ok(false),
             ReplayCacheBackend::Redis(inner) => {
                 let key = request_lease_cache_key(request_id);
                 let mut manager = inner.manager.clone();
@@ -648,9 +523,7 @@ impl ReplayCache {
 
     pub async fn refresh_request_lease(&self, request_id: Uuid, ttl_seconds: u64) -> Result<bool> {
         match &self.backend {
-            ReplayCacheBackend::Disabled
-            | ReplayCacheBackend::Local(_)
-            | ReplayCacheBackend::Sqlite(_) => Ok(false),
+            ReplayCacheBackend::Disabled | ReplayCacheBackend::Local(_) => Ok(false),
             ReplayCacheBackend::Redis(inner) => {
                 let key = request_lease_cache_key(request_id);
                 let mut manager = inner.manager.clone();
@@ -669,9 +542,7 @@ impl ReplayCache {
 
     pub async fn delete_request_lease(&self, request_id: Uuid) -> Result<bool> {
         match &self.backend {
-            ReplayCacheBackend::Disabled
-            | ReplayCacheBackend::Local(_)
-            | ReplayCacheBackend::Sqlite(_) => Ok(false),
+            ReplayCacheBackend::Disabled | ReplayCacheBackend::Local(_) => Ok(false),
             ReplayCacheBackend::Redis(inner) => {
                 let key = request_lease_cache_key(request_id);
                 let mut manager = inner.manager.clone();
@@ -686,9 +557,7 @@ impl ReplayCache {
 
     pub async fn request_lease_exists(&self, request_id: Uuid) -> Result<Option<bool>> {
         match &self.backend {
-            ReplayCacheBackend::Disabled
-            | ReplayCacheBackend::Local(_)
-            | ReplayCacheBackend::Sqlite(_) => Ok(None),
+            ReplayCacheBackend::Disabled | ReplayCacheBackend::Local(_) => Ok(None),
             ReplayCacheBackend::Redis(inner) => {
                 let key = request_lease_cache_key(request_id);
                 let mut manager = inner.manager.clone();
@@ -713,9 +582,7 @@ impl ReplayCache {
                 );
                 Ok(())
             }
-            ReplayCacheBackend::Disabled
-            | ReplayCacheBackend::Redis(_)
-            | ReplayCacheBackend::Sqlite(_) => Err(anyhow!(
+            ReplayCacheBackend::Disabled | ReplayCacheBackend::Redis(_) => Err(anyhow!(
                 "test snapshot injection requires local replay cache backend"
             )),
         }

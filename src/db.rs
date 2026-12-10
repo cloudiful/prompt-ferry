@@ -26,14 +26,12 @@ pub(crate) mod visibility;
 mod workers;
 
 pub use config_repository::{
-    Capability, ConfigRepository, PostgresConfigRepository, SqliteConfigRepository,
-    UnifiedClientKey, UnifiedClientKeyCreated, UnifiedEndpointApiKey, UnifiedEndpointPage,
-    UnifiedModelRoute, UnifiedModelRoutePage, UnifiedModelRouteTarget, UnifiedProviderEndpoint,
-    UnifiedSetting,
+    Capability, ConfigRepository, UnifiedClientKey, UnifiedClientKeyCreated, UnifiedEndpointApiKey,
+    UnifiedEndpointPage, UnifiedModelRoute, UnifiedModelRoutePage, UnifiedModelRouteTarget,
+    UnifiedProviderEndpoint, UnifiedSetting,
 };
 pub use connection::{
-    connect, connect_read_only, connect_sqlite, connect_sqlite_with_max_connections,
-    connect_with_max_connections, migrate, migrate_standalone, revert_latest_migration,
+    connect, connect_read_only, connect_with_max_connections, migrate, revert_latest_migration,
 };
 pub use endpoints::{
     create_endpoint, create_endpoint_with_mcp, delete_endpoint, get_endpoint, list_endpoints,
@@ -88,11 +86,11 @@ pub use shared_valkey::{
     DEFAULT_SHARED_VALKEY_TTL_SECONDS, MAX_SHARED_VALKEY_TTL_SECONDS,
     MIN_SHARED_VALKEY_TTL_SECONDS, SECRET_MASK, SHARED_VALKEY_SEED_ENV, SHARED_VALKEY_SETTINGS_KEY,
     SharedValkeyConfig, SharedValkeyFailure, SharedValkeyPersisted, SharedValkeySeedDecision,
-    SharedValkeyWriteOutcome, count_workers_requiring_restart, decide_shared_valkey_seed,
-    desired_shared_valkey_revision, get_shared_valkey_persisted, load_shared_valkey_config,
-    lock_shared_valkey_setting, mask_shared_valkey_url, next_shared_valkey_revision,
-    read_shared_valkey_revision, save_shared_valkey_settings, seed_shared_valkey_from_env,
-    shared_valkey_failure, validate_shared_valkey_ttl, validate_shared_valkey_url,
+    SharedValkeyWriteOutcome, decide_shared_valkey_seed, desired_shared_valkey_revision,
+    get_shared_valkey_persisted, load_shared_valkey_config, lock_shared_valkey_setting,
+    mask_shared_valkey_url, next_shared_valkey_revision, read_shared_valkey_revision,
+    save_shared_valkey_settings, seed_shared_valkey_from_env, shared_valkey_failure,
+    validate_shared_valkey_ttl, validate_shared_valkey_url,
 };
 pub use types::*;
 pub use usage::{
@@ -131,8 +129,4 @@ pub use users::{
     list_client_keys, list_client_keys_page, list_users, list_users_page, reset_password,
     update_client_key, update_user,
 };
-pub use workers::{
-    CoordinationSnapshot, LiveWorkerCompatibility, RegisterOutcome, WORKER_HEARTBEAT_SECONDS,
-    WORKER_OFFLINE_AFTER_SECONDS, WorkerCoordinationMode, WorkerRecord, WorkerStatus,
-    count_live_workers, heartbeat_worker, list_workers, register_worker, stop_worker,
-};
+pub use workers::{WORKER_OFFLINE_AFTER_SECONDS, count_live_legacy_workers};

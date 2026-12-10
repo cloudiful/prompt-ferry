@@ -1,20 +1,15 @@
 //! Client key CRUD for the unified configuration repository.
 //!
 //! The repository handles the lifetime of the secret (cleartext at creation,
-//! persisted via the encrypted envelope) and presents a backend-neutral
-//! `UnifiedClientKey` shape so handlers do not have to choose between
-//! PostgreSQL and SQLite.
+//! persisted in PostgreSQL) and presents the `UnifiedClientKey` shape.
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{PostgresConfigRepository, SqliteConfigRepository};
-use crate::{
-    db::ClientKey as PgClientKey, keys::generate_client_key,
-    standalone_config::ClientKeyConfig as ScClientKey,
-};
+use super::ConfigRepository;
+use crate::{db::ClientKey as PgClientKey, keys::generate_client_key};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UnifiedClientKey {
@@ -76,102 +71,8 @@ pub struct UnifiedClientKeyCreated {
     pub secret: String,
 }
 
-impl UnifiedClientKey {
-    fn from_sqlite(key: ScClientKey) -> Self {
-        Self {
-            key_id: key.key_id,
-            user_id: key.user_id,
-            key_prefix: key.key_prefix,
-            label: key.label,
-            enabled: key.enabled,
-            created_at: Utc::now(),
-            secret: Some(key.secret),
-        }
-    }
-}
-
 impl super::ConfigRepository {
     pub async fn list_client_keys_page(
-        &self,
-        user_id: i64,
-        first: i64,
-        rows: i64,
-    ) -> Result<(i64, Vec<UnifiedClientKey>)> {
-        match self {
-            Self::Postgres(repo) => repo.list_client_keys_page(user_id, first, rows).await,
-            Self::Sqlite(repo) => repo.list_client_keys_page(user_id, first, rows).await,
-        }
-    }
-
-    pub async fn create_client_key(
-        &self,
-        user_id: i64,
-        label: Option<&str>,
-        enabled: bool,
-    ) -> Result<UnifiedClientKeyCreated> {
-        match self {
-            Self::Postgres(repo) => repo.create_client_key(user_id, label, enabled).await,
-            Self::Sqlite(repo) => repo.create_client_key(user_id, label, enabled).await,
-        }
-    }
-
-    pub async fn update_client_key(
-        &self,
-        user_id: i64,
-        key_id: Uuid,
-        label: Option<String>,
-        enabled: Option<bool>,
-    ) -> Result<Option<UnifiedClientKey>> {
-        match self {
-            Self::Postgres(repo) => {
-                repo.update_client_key(user_id, key_id, label, enabled)
-                    .await
-            }
-            Self::Sqlite(repo) => {
-                repo.update_client_key(user_id, key_id, label, enabled)
-                    .await
-            }
-        }
-    }
-
-    pub async fn delete_client_key(&self, user_id: i64, key_id: Uuid) -> Result<bool> {
-        match self {
-            Self::Postgres(repo) => repo.delete_client_key(user_id, key_id).await,
-            Self::Sqlite(repo) => repo.delete_client_key(user_id, key_id).await,
-        }
-    }
-
-    /// Resolve a legacy i64 client-key id to the unified UUID identifier. The
-    /// PostgreSQL backend stores keys under an i64 primary key so the i64 is
-    /// returned as the low 64 bits of the UUID; the SQLite backend looks up
-    /// the UUID by listing keys in order.
-    pub async fn resolve_client_key_uuid(
-        &self,
-        user_id: i64,
-        legacy_key_id: i64,
-    ) -> Result<Option<Uuid>> {
-        match self {
-            Self::Postgres(_) => Ok(Some(Uuid::from_u64_pair(legacy_key_id as u64, 0))),
-            Self::Sqlite(repo) => repo.resolve_client_key_uuid(user_id, legacy_key_id).await,
-        }
-    }
-
-    pub async fn resolve_client_key_identifier(
-        &self,
-        user_id: i64,
-        identifier: ClientKeyIdentifier,
-    ) -> Result<Option<Uuid>> {
-        match identifier {
-            ClientKeyIdentifier::Uuid(key_id) => Ok(Some(key_id)),
-            ClientKeyIdentifier::Legacy(legacy_key_id) => {
-                self.resolve_client_key_uuid(user_id, legacy_key_id).await
-            }
-        }
-    }
-}
-
-impl PostgresConfigRepository {
-    async fn list_client_keys_page(
         &self,
         user_id: i64,
         first: i64,
@@ -183,7 +84,7 @@ impl PostgresConfigRepository {
         Ok((total, keys.into_iter().map(Into::into).collect()))
     }
 
-    async fn create_client_key(
+    pub async fn create_client_key(
         &self,
         user_id: i64,
         label: Option<&str>,
@@ -208,7 +109,7 @@ impl PostgresConfigRepository {
         })
     }
 
-    async fn update_client_key(
+    pub async fn update_client_key(
         &self,
         user_id: i64,
         key_id: Uuid,
@@ -223,108 +124,34 @@ impl PostgresConfigRepository {
         )
     }
 
-    async fn delete_client_key(&self, user_id: i64, key_id: Uuid) -> Result<bool> {
+    pub async fn delete_client_key(&self, user_id: i64, key_id: Uuid) -> Result<bool> {
         let pg_key_id = postgres_key_id(key_id)?;
         crate::db::delete_client_key(&self.pool, user_id, pg_key_id).await
     }
-}
 
-impl SqliteConfigRepository {
-    async fn list_client_keys_page(
+    /// Resolve a legacy i64 client-key id to the unified UUID identifier. The
+    /// PostgreSQL backend stores keys under an i64 primary key so the i64 is
+    /// returned as the low 64 bits of the UUID.
+    pub async fn resolve_client_key_uuid(
         &self,
-        user_id: i64,
-        first: i64,
-        rows: i64,
-    ) -> Result<(i64, Vec<UnifiedClientKey>)> {
-        let (total, keys) = self
-            .store
-            .list_client_keys_for(&self.manager, user_id, first, rows)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok((
-            total,
-            keys.into_iter()
-                .map(UnifiedClientKey::from_sqlite)
-                .collect(),
-        ))
-    }
-
-    async fn create_client_key(
-        &self,
-        user_id: i64,
-        label: Option<&str>,
-        enabled: bool,
-    ) -> Result<UnifiedClientKeyCreated> {
-        let (secret, prefix, _hash) = generate_client_key();
-        let key_id = Uuid::new_v4();
-        let label = label.unwrap_or("Codex key").to_string();
-        let config = ScClientKey {
-            key_id,
-            user_id,
-            key_prefix: prefix.clone(),
-            label: label.clone(),
-            secret: secret.clone(),
-            enabled,
-        };
-        self.store
-            .save_client_key(&self.manager, &config)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(UnifiedClientKeyCreated {
-            key: UnifiedClientKey {
-                key_id,
-                user_id,
-                key_prefix: prefix,
-                label,
-                enabled,
-                created_at: Utc::now(),
-                secret: Some(secret.clone()),
-            },
-            secret,
-        })
-    }
-
-    async fn update_client_key(
-        &self,
-        user_id: i64,
-        key_id: Uuid,
-        label: Option<String>,
-        enabled: Option<bool>,
-    ) -> Result<Option<UnifiedClientKey>> {
-        let updated = self
-            .store
-            .update_client_key(&self.manager, user_id, key_id, label, enabled)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(updated.map(UnifiedClientKey::from_sqlite))
-    }
-
-    async fn delete_client_key(&self, user_id: i64, key_id: Uuid) -> Result<bool> {
-        self.store
-            .delete_client_key(user_id, key_id)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))
-    }
-
-    async fn resolve_client_key_uuid(
-        &self,
-        user_id: i64,
+        _user_id: i64,
         legacy_key_id: i64,
     ) -> Result<Option<Uuid>> {
-        let (total, keys) = self
-            .store
-            .list_client_keys_for(&self.manager, user_id, 0, i64::MAX)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}"))?;
-        let index = usize::try_from(legacy_key_id).ok();
-        if let Some(index) = index
-            && index < keys.len()
-        {
-            return Ok(Some(keys[index].key_id));
+        Ok(Some(Uuid::from_u64_pair(legacy_key_id as u64, 0)))
+    }
+
+    pub async fn resolve_client_key_identifier(
+        &self,
+        user_id: i64,
+        identifier: ClientKeyIdentifier,
+    ) -> Result<Option<Uuid>> {
+        match identifier {
+            ClientKeyIdentifier::Uuid(key_id) => Ok(Some(key_id)),
+            ClientKeyIdentifier::Legacy(legacy_key_id) => {
+                self.resolve_client_key_uuid(user_id, legacy_key_id).await
+            }
         }
-        if total == 1 && legacy_key_id == 0 {
-            return Ok(keys.first().map(|k| k.key_id));
-        }
-        Ok(None)
     }
 }
+
+impl ConfigRepository {}

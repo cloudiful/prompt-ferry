@@ -37,7 +37,6 @@ use uuid::Uuid;
 
 use crate::{
     db,
-    worker::runtime::standalone::StandaloneRuntimeState,
     worker_admin::AdminState,
     worker_admin_types::RequestContentLoggingResponse,
     worker_usage::{
@@ -62,14 +61,13 @@ pub(super) fn is_bridge_send_error(error: &anyhow::Error) -> bool {
 pub(super) struct RuntimeServices {
     pub(super) admin_state: Option<AdminState>,
     pub(super) mcp_state: Option<crate::mcp::McpRuntimeState>,
-    pub(super) standalone_state: Option<StandaloneRuntimeState>,
     pub(super) out_tx: BridgeSender,
     pub(super) client: Client,
     pub(super) runtime_state: WorkerRuntimeState,
     pub(super) response_limits: ResponseLimits,
     /// The node ownership bound to this link. It is injected into every log at
     /// the funnel, so a writer cannot forget it. `None` is the legacy relay and
-    /// the standalone path, which have no proven node identity.
+    /// paths without a proven node identity.
     pub(super) node_attribution: Option<db::NodeAttribution>,
     /// Test-only observer of the log submitted to the recorder (issue #1179
     /// P2 repair). It witnesses the actual settlement boundary without adding
@@ -94,7 +92,6 @@ impl RuntimeServices {
             mcp_state: admin_state
                 .as_ref()
                 .map(crate::mcp::McpRuntimeState::from_admin_state),
-            standalone_state: None,
             out_tx,
             client,
             runtime_state,
@@ -111,18 +108,6 @@ impl RuntimeServices {
 
     pub(super) fn mcp_state(&self) -> Option<&crate::mcp::McpRuntimeState> {
         self.mcp_state.as_ref()
-    }
-
-    pub(super) fn standalone_state(&self) -> Option<&StandaloneRuntimeState> {
-        self.standalone_state.as_ref()
-    }
-
-    pub(super) fn with_standalone_state(mut self, state: StandaloneRuntimeState) -> Self {
-        if let Some(mcp_state) = state.mcp_runtime() {
-            self.mcp_state = Some(mcp_state);
-        }
-        self.standalone_state = Some(state);
-        self
     }
 
     /// Bind the node ownership of the link to these services.
@@ -148,18 +133,11 @@ impl RuntimeServices {
     }
 
     /// Resolve the managed request-key identity from an authenticated key hash
-    /// with the same standalone/admin policy for the AI and MCP paths.
+    /// with the same admin policy for the AI and MCP paths.
     pub(super) async fn client_key_identity(
         &self,
         client_key_hash: Option<&str>,
     ) -> anyhow::Result<(Option<i64>, Option<String>, Option<i64>)> {
-        if let (Some(state), Some(key_hash)) = (self.standalone_state(), client_key_hash) {
-            return Ok(state
-                .client_key_identity(key_hash)
-                .await
-                .map(|identity| (None, Some(identity.label), Some(identity.user_id)))
-                .unwrap_or_default());
-        }
         if let (Some(state), Some(key_hash)) = (self.admin_state(), client_key_hash) {
             return Ok(
                 crate::db::get_client_key_identity_by_hash(&state.pool, key_hash)
@@ -179,22 +157,9 @@ impl RuntimeServices {
         if let Some(observer) = &self.submitted_logs {
             observer(&log);
         }
-        match usage_recording_mode(self.admin_state.is_some(), self.standalone_state.is_some()) {
+        match usage_recording_mode(self.admin_state.is_some()) {
             UsageRecordingMode::SharedManaged => {
                 record_managed_usage(self.admin_state(), log).await
-            }
-            UsageRecordingMode::Standalone => {
-                if let Some(state) = self.standalone_state() {
-                    // Push into the bounded in-memory cache synchronously
-                    // so concurrent reads observe the new summary, then
-                    // await the SQLite insert + prune inline so the
-                    // runtime's request-flow drain covers the durable
-                    // write before shutdown. Persistence errors warn but
-                    // do not fail the upstream request.
-                    let summary = state.record_usage(log);
-                    state.persist_usage(&summary).await;
-                }
-                None
             }
             UsageRecordingMode::Noop => None,
         }

@@ -142,16 +142,12 @@ fn infers_quota_before_generic_rate_limit_for_explicit_quota_errors() {
 }
 
 #[test]
-fn runtime_usage_routing_prefers_postgres_then_standalone_then_noop() {
+fn runtime_usage_routing_prefers_postgres_then_noop() {
     assert_eq!(
-        usage_recording_mode(true, true),
+        usage_recording_mode(true),
         UsageRecordingMode::SharedManaged
     );
-    assert_eq!(
-        usage_recording_mode(false, true),
-        UsageRecordingMode::Standalone
-    );
-    assert_eq!(usage_recording_mode(false, false), UsageRecordingMode::Noop);
+    assert_eq!(usage_recording_mode(false), UsageRecordingMode::Noop);
 }
 
 #[test]
