@@ -9,8 +9,7 @@
 //! node. Every decision arrives as a command, the actor applies it to its own
 //! state and never waits for a peer, a sink or a byte budget while it does
 //! so. The lifecycle and the route controls travel on a reserved priority
-//! path, the traffic travels on a data path that is bounded by a count and
-//! by a byte budget. A command of a link that is no longer admitted is
+//! path, the traffic travels on a data path bounded by a byte budget. A command of a link that is no longer admitted is
 //! refused when the actor executes it, so a callback that was queued before
 //! the link was replaced never acts on the state of the node.
 
@@ -21,7 +20,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use anyhow::{anyhow, bail};
+use anyhow::anyhow;
 use tokio::sync::{
     Mutex, OwnedRwLockReadGuard, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch,
 };
@@ -40,23 +39,8 @@ use super::route::{RouteError, RouteOutcome, RouteState};
 use super::transport::PeerWriter;
 use super::wire::{MAX_PEER_ROUTE_NODES, PeerEnvelope, PeerEnvelopeKind, PeerPath};
 
-/// How many encoded frames a peer link may hold before its sender is
-/// refused.
-///
-/// A slot is one encoded outbound peer envelope, not one request: a request
-/// may travel as several frames. The actor never waits for a peer, so the
-/// slots are the headroom a producer burst finds before the egress of the
-/// link drains it. The count is a bounded headroom and not a scheduling
-/// guarantee: a producer that outruns the egress of the link still finds a
-/// full queue and the link is evicted.
-pub(crate) const PEER_ENVELOPE_BUFFER: usize = 256;
-
-/// How many bytes of unaccepted envelopes a peer link may hold.
-///
-/// The budget covers the whole encoded envelope, so the overhead of the peer
-/// wrapper is accounted for as well as the bridge payload. It matches the
-/// outbound budget of the bridge, with room for the envelope of a full bridge
-/// frame.
+/// How many bytes of unaccepted envelopes a peer link may hold, including
+/// encoded buffer capacity and per-envelope queue bookkeeping.
 pub(crate) const PEER_ENVELOPE_BUDGET_BYTES: usize = 16 * 1024 * 1024 + 64 * 1024;
 
 /// How long a session waits for the outbound queue of its link before it
@@ -73,12 +57,6 @@ pub(crate) const MAX_FORWARDED_REQUESTS: usize = 1024;
 
 /// The longest request id that may travel over a peer link.
 pub(crate) const MAX_ID_BYTES: usize = 256;
-
-/// How many traffic commands the actor may hold.
-///
-/// The count bounds the traffic that waits for the actor, so a peer that
-/// floods the node cannot make it queue without a limit.
-pub(crate) const PEER_INGRESS_BUFFER: usize = 256;
 
 /// How many cooperative yields a full ingress gets before it refuses.
 ///
@@ -151,10 +129,10 @@ impl StartFence {
 /// Why the ingress of the node refused a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IngressRefusal {
-    /// The data channel of the actor holds every slot.
-    ChannelFull,
     /// The byte budget of the ingress is exhausted.
     ByteBudgetExhausted,
+    TooLarge,
+    EncodeFailed,
     /// The data channel of the actor is closed.
     ChannelClosed,
     /// The control path of the actor cannot carry the retirement.
@@ -167,7 +145,8 @@ impl IngressRefusal {
     /// The stable name of the reason, free of any content of the frame.
     fn reason(self) -> &'static str {
         match self {
-            Self::ChannelFull => "channel_full",
+            Self::TooLarge => "too_large",
+            Self::EncodeFailed => "encode_failed",
             Self::ByteBudgetExhausted => "byte_budget_exhausted",
             Self::ChannelClosed => "channel_closed",
             Self::ControlUnavailable => "control_unavailable",
@@ -192,7 +171,6 @@ enum Retirement {
 #[derive(Clone, Copy, Debug)]
 struct IngressState {
     pending: usize,
-    capacity: usize,
     available_bytes: usize,
     total_bytes: usize,
 }
@@ -232,7 +210,6 @@ fn report_ingress_refusal(context: IngressRefusalContext<'_>) {
             worker = ?context.worker,
             epoch = ?context.epoch,
             pending = context.state.pending,
-            capacity = context.state.capacity,
             available_bytes = context.state.available_bytes,
             total_bytes = context.state.total_bytes,
             outcome = context.outcome,
@@ -249,7 +226,6 @@ fn report_ingress_refusal(context: IngressRefusalContext<'_>) {
             worker = ?context.worker,
             epoch = ?context.epoch,
             pending = context.state.pending,
-            capacity = context.state.capacity,
             available_bytes = context.state.available_bytes,
             total_bytes = context.state.total_bytes,
             outcome = context.outcome,
@@ -259,13 +235,12 @@ fn report_ingress_refusal(context: IngressRefusalContext<'_>) {
 }
 
 fn ingress_counters(
-    data: &mpsc::Sender<Command>,
+    data: &IngressSender,
     budget: &Arc<Semaphore>,
     total_bytes: usize,
 ) -> IngressState {
     IngressState {
-        pending: data.max_capacity() - data.capacity(),
-        capacity: data.max_capacity(),
+        pending: data.pending(),
         available_bytes: budget.available_permits(),
         total_bytes,
     }
@@ -632,15 +607,135 @@ fn set_request_id(message: &mut BridgeMessage, id: &str) -> bool {
     true
 }
 
-/// The byte cost of a message that enters the ingress of the actor.
-///
-/// The cost covers the encoded message and the reserve of the envelope
-/// wrapper and of the rewrite of the request id.
+fn owned_allocation(capacity: usize, element_size: usize) -> usize {
+    if capacity == 0 {
+        return 0;
+    }
+    capacity.saturating_mul(element_size).saturating_add(32)
+}
+
+fn owned_message_bytes(message: &BridgeMessage) -> usize {
+    use BridgeMessage::*;
+
+    let string = |v: &String| owned_allocation(v.capacity(), 1);
+    let opt = |v: &Option<String>| v.as_ref().map_or(0, string);
+    let strings = |v: &Vec<String>| {
+        v.iter().fold(
+            owned_allocation(v.capacity(), std::mem::size_of::<String>()),
+            |sum, s| sum.saturating_add(string(s)),
+        )
+    };
+    let headers = |v: &Vec<(String, String)>| {
+        v.iter().fold(
+            owned_allocation(v.capacity(), std::mem::size_of::<(String, String)>()),
+            |sum, (key, value)| {
+                sum.saturating_add(string(key))
+                    .saturating_add(string(value))
+            },
+        )
+    };
+    let sum = |parts: &[usize]| parts.iter().copied().fold(0usize, usize::saturating_add);
+    let chunk = |id: &String, data: &Vec<u8>| {
+        string(id).saturating_add(owned_allocation(data.capacity(), 1))
+    };
+    match message {
+        RequestStart(v) => sum(&[
+            string(&v.request_id),
+            string(&v.method),
+            string(&v.path),
+            headers(&v.headers),
+            opt(&v.route_id),
+            opt(&v.client_key_hash),
+            opt(&v.request_user_agent),
+            opt(&v.http_request_content_encoding),
+        ]),
+        RequestChunk(v) => chunk(&v.request_id, &v.data),
+        RequestEnd(v) => string(&v.request_id),
+        RequestCancel(v) => sum(&[string(&v.request_id), string(&v.reason)]),
+        RealtimeSessionStart(v) => sum(&[
+            string(&v.request_id),
+            string(&v.model),
+            string(&v.path),
+            opt(&v.route_id),
+            opt(&v.client_key_hash),
+            opt(&v.request_user_agent),
+        ]),
+        RealtimeClientEvent(v) => sum(&[string(&v.request_id), string(&v.event_json)]),
+        RealtimeServerEvent(v) => sum(&[string(&v.request_id), string(&v.event_json)]),
+        RealtimeSessionClose(v) => sum(&[string(&v.request_id), opt(&v.reason)]),
+        McpRequestStart(v) => sum(&[
+            string(&v.request_id),
+            opt(&v.server_name),
+            string(&v.method),
+            string(&v.path),
+            headers(&v.headers),
+            opt(&v.client_key_hash),
+            opt(&v.http_request_content_encoding),
+        ]),
+        McpRequestChunk(v) => chunk(&v.request_id, &v.data),
+        McpRequestEnd(v) => string(&v.request_id),
+        McpRequestCancel(v) => sum(&[string(&v.request_id), string(&v.reason)]),
+        McpResponseStart(v) => sum(&[
+            string(&v.request_id),
+            opt(&v.content_type),
+            headers(&v.headers),
+        ]),
+        McpResponseChunk(v) => chunk(&v.request_id, &v.data),
+        McpResponseEnd(v) => string(&v.request_id),
+        ConfigSnapshot(v) => {
+            let keys = v.keys.iter().fold(
+                owned_allocation(
+                    v.keys.capacity(),
+                    std::mem::size_of::<crate::protocol::ClientRoute>(),
+                ),
+                |total, route| {
+                    total.saturating_add(sum(&[
+                        string(&route.key_hash),
+                        string(&route.key_prefix),
+                        string(&route.route_id),
+                    ]))
+                },
+            );
+            sum(&[
+                keys,
+                strings(&v.relay_ip_policy.allowed_cidrs),
+                strings(&v.relay_ip_policy.trusted_proxy_cidrs),
+            ])
+        }
+        ResponseStart(v) => sum(&[
+            string(&v.request_id),
+            opt(&v.content_type),
+            headers(&v.headers),
+        ]),
+        ResponseChunk(v) => chunk(&v.request_id, &v.data),
+        ResponseEnd(v) => string(&v.request_id),
+        ResponseError(v) => sum(&[string(&v.request_id), string(&v.code), string(&v.message)]),
+        Ping | Pong => 0,
+    }
+}
+
+fn ingress_charge(message: &BridgeMessage, total: usize) -> Result<u32, IngressRefusal> {
+    let reserve = PEER_FRAME_RESERVE_BYTES
+        + std::mem::size_of::<IngressItem>()
+        + std::mem::size_of::<StartFence>()
+        + owned_allocation(MAX_PEER_ROUTE_NODES, std::mem::size_of::<NodeId>());
+    let retained = owned_message_bytes(message).saturating_add(reserve);
+    if retained > total {
+        return Err(IngressRefusal::TooLarge);
+    }
+    let encoded =
+        crate::bridge_wire::encode_message(message).map_err(|_| IngressRefusal::EncodeFailed)?;
+    let size = retained.max(encoded.len().saturating_add(reserve));
+    if size > total {
+        return Err(IngressRefusal::TooLarge);
+    }
+    u32::try_from(size).map_err(|_| IngressRefusal::TooLarge)
+}
+
+#[cfg(test)]
 fn ingress_bytes(message: &BridgeMessage) -> usize {
-    crate::bridge_wire::encode_message(message)
-        .map(|bytes| bytes.len())
-        .unwrap_or_default()
-        + PEER_FRAME_RESERVE_BYTES
+    ingress_charge(message, PEER_INGRESS_BUDGET_BYTES).expect("the fixture fits the ingress")
+        as usize
 }
 
 /// One live peer link of a node.
@@ -687,6 +782,85 @@ pub(crate) struct QueuedEnvelope {
     permit: OwnedSemaphorePermit,
 }
 
+struct PendingItem(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for PendingItem {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+type OutboundItem = (QueuedEnvelope, PendingItem);
+type IngressItem = (Command, PendingItem);
+
+#[derive(Clone)]
+struct IngressSender {
+    tx: mpsc::UnboundedSender<IngressItem>,
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    publication: Arc<std::sync::Mutex<()>>,
+}
+
+impl IngressSender {
+    fn pending(&self) -> usize {
+        self.pending.load(Ordering::Relaxed)
+    }
+
+    fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    fn try_send(&self, command: Command) -> Result<(), mpsc::error::SendError<Command>> {
+        let _publication = self
+            .publication
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        self.pending.fetch_add(1, Ordering::Relaxed);
+        self.tx
+            .send((command, PendingItem(self.pending.clone())))
+            .map_err(|mpsc::error::SendError((command, _pending))| mpsc::error::SendError(command))
+    }
+}
+
+struct IngressReceiver {
+    rx: mpsc::UnboundedReceiver<IngressItem>,
+    publication: Arc<std::sync::Mutex<()>>,
+    budget: Arc<Semaphore>,
+}
+
+impl IngressReceiver {
+    async fn recv(&mut self) -> Option<Command> {
+        self.rx.recv().await.map(|(command, _pending)| command)
+    }
+}
+
+impl Drop for IngressReceiver {
+    fn drop(&mut self) {
+        let _publication = self
+            .publication
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        self.rx.close();
+        self.budget.close();
+    }
+}
+
+fn ingress_channel(budget: Arc<Semaphore>) -> (IngressSender, IngressReceiver) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let publication = Arc::new(std::sync::Mutex::new(()));
+    (
+        IngressSender {
+            tx,
+            pending: Arc::default(),
+            publication: publication.clone(),
+        },
+        IngressReceiver {
+            rx,
+            publication,
+            budget,
+        },
+    )
+}
+
 impl QueuedEnvelope {
     /// Split the bytes from their byte budget.
     pub(crate) fn into_parts(self) -> (Vec<u8>, OwnedSemaphorePermit) {
@@ -703,8 +877,6 @@ pub(crate) enum EnqueueError {
     TooLarge,
     /// The byte budget of the link is exhausted.
     BudgetExhausted,
-    /// The queue of the link is full.
-    QueueFull,
     /// The queue of the link is closed.
     ///
     /// The receiving half of the link is gone, so the frame has nowhere to
@@ -728,7 +900,6 @@ impl EnqueueError {
             Self::EncodeFailed => "encode_failed",
             Self::TooLarge => "too_large",
             Self::BudgetExhausted => "byte_budget_exhausted",
-            Self::QueueFull => "queue_full",
             Self::QueueClosed => "queue_closed",
             Self::LinkUnavailable => "link_unavailable",
         }
@@ -743,8 +914,6 @@ impl EnqueueError {
 struct QueueState {
     /// The frames that wait in the queue.
     pending_frames: usize,
-    /// The frames the queue may hold.
-    frame_capacity: usize,
     /// The bytes the queue may still accept.
     available_bytes: usize,
     /// The bytes the queue may hold.
@@ -796,12 +965,11 @@ type SharedWriterProgress = Arc<std::sync::Mutex<WriterProgress>>;
 
 /// The bounded, byte-accounted outbound queue of one peer link.
 ///
-/// The queue holds a bounded number of frames and a bounded number of bytes:
-/// a slow sink makes the producer wait for the byte budget instead of
-/// retaining frames outside the budget of the bridge.
+/// The byte budget bounds retained frames without a separate frame limit.
 #[derive(Clone)]
 pub(crate) struct EnvelopeSender {
-    tx: mpsc::Sender<QueuedEnvelope>,
+    tx: mpsc::UnboundedSender<OutboundItem>,
+    pending: Arc<std::sync::atomic::AtomicUsize>,
     budget: Arc<Semaphore>,
     capacity: usize,
     progress: SharedWriterProgress,
@@ -809,7 +977,7 @@ pub(crate) struct EnvelopeSender {
 
 /// The receiving side of a peer envelope queue.
 pub(crate) struct EnvelopeReceiver(
-    mpsc::Receiver<QueuedEnvelope>,
+    mpsc::UnboundedReceiver<OutboundItem>,
     SharedWriterProgress,
     Arc<Semaphore>,
     usize,
@@ -818,6 +986,8 @@ pub(crate) struct EnvelopeReceiver(
 impl Drop for EnvelopeReceiver {
     fn drop(&mut self) {
         let mut progress = self.1.lock().unwrap_or_else(|err| err.into_inner());
+        self.0.close();
+        self.2.close();
         let snapshot = progress.snapshot();
         if progress.state != "not_observed" {
             progress.state = "ended";
@@ -878,7 +1048,7 @@ impl EnvelopeReceiver {
 
     /// The next queued envelope, or `None` when the link ended.
     pub(crate) async fn recv(&mut self) -> Option<QueuedEnvelope> {
-        self.0.recv().await
+        self.0.recv().await.map(|(envelope, _pending)| envelope)
     }
 }
 
@@ -889,7 +1059,7 @@ pub(crate) fn envelope_channel() -> (EnvelopeSender, EnvelopeReceiver) {
 
 /// Build a bounded outbound queue with an explicit byte budget.
 pub(crate) fn envelope_channel_with_budget(budget: usize) -> (EnvelopeSender, EnvelopeReceiver) {
-    let (tx, rx) = mpsc::channel(PEER_ENVELOPE_BUFFER);
+    let (tx, rx) = mpsc::unbounded_channel();
     let byte_budget = Arc::new(Semaphore::new(budget));
     let progress = Arc::new(std::sync::Mutex::new(WriterProgress {
         identity: None,
@@ -904,6 +1074,7 @@ pub(crate) fn envelope_channel_with_budget(budget: usize) -> (EnvelopeSender, En
     (
         EnvelopeSender {
             tx,
+            pending: Arc::default(),
             budget: byte_budget.clone(),
             capacity: budget,
             progress: progress.clone(),
@@ -916,22 +1087,17 @@ impl EnvelopeSender {
     /// Queue an envelope, waiting for the byte budget of the link.
     pub(crate) async fn send(&self, envelope: PeerEnvelope) -> anyhow::Result<()> {
         let bytes = envelope.encode()?;
-        let size = bytes.len().max(1);
-        if size > self.capacity {
-            bail!("the peer envelope exceeds the outbound byte budget");
-        }
+        let size = self
+            .charge(&bytes)
+            .map_err(|_| anyhow!("the peer envelope exceeds the outbound byte budget"))?;
         let permit = self
             .budget
             .clone()
-            .acquire_many_owned(size as u32)
+            .acquire_many_owned(size)
             .await
             .map_err(|_| anyhow!("the peer link closed its byte budget"))?;
-        self.tx
-            .send(QueuedEnvelope { bytes, permit })
-            .await
-            .map_err(|_| anyhow!("the peer link closed its outbound queue"))?;
-        self.observe_queue();
-        Ok(())
+        self.publish(bytes, permit)
+            .map_err(|_| anyhow!("the peer link closed its outbound queue"))
     }
 
     /// Queue an envelope without waiting.
@@ -948,38 +1114,51 @@ impl EnvelopeSender {
             return Err(EnqueueError::QueueClosed);
         }
         let bytes = envelope.encode().map_err(|_| EnqueueError::EncodeFailed)?;
-        let size = bytes.len().max(1);
-        if size > self.capacity {
-            return Err(EnqueueError::TooLarge);
-        }
+        let size = self.charge(&bytes)?;
         let permit = self
             .budget
             .clone()
-            .try_acquire_many_owned(size as u32)
-            .map_err(|_| EnqueueError::BudgetExhausted)?;
-        match self.tx.try_send(QueuedEnvelope { bytes, permit }) {
-            Ok(()) => {
-                self.observe_queue();
-                Ok(())
-            }
-            Err(mpsc::error::TrySendError::Full(_)) => Err(EnqueueError::QueueFull),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(EnqueueError::QueueClosed),
-        }
+            .try_acquire_many_owned(size)
+            .map_err(|err| match err {
+                tokio::sync::TryAcquireError::Closed => EnqueueError::QueueClosed,
+                tokio::sync::TryAcquireError::NoPermits if self.tx.is_closed() => {
+                    EnqueueError::QueueClosed
+                }
+                tokio::sync::TryAcquireError::NoPermits => EnqueueError::BudgetExhausted,
+            })?;
+        self.publish(bytes, permit)
     }
 
-    fn observe_queue(&self) {
-        let frames = self.tx.max_capacity() - self.tx.capacity();
-        let bytes = self.capacity - self.budget.available_permits();
+    fn charge(&self, bytes: &Vec<u8>) -> Result<u32, EnqueueError> {
+        let size = bytes
+            .capacity()
+            .saturating_add(PEER_FRAME_RESERVE_BYTES)
+            .saturating_add(std::mem::size_of::<OutboundItem>());
+        if size > self.capacity {
+            return Err(EnqueueError::TooLarge);
+        }
+        u32::try_from(size).map_err(|_| EnqueueError::TooLarge)
+    }
+
+    fn publish(&self, bytes: Vec<u8>, permit: OwnedSemaphorePermit) -> Result<(), EnqueueError> {
         let mut progress = self.progress.lock().unwrap_or_else(|err| err.into_inner());
+        let frames = self.pending.fetch_add(1, Ordering::Relaxed) + 1;
+        let charged = self.capacity - self.budget.available_permits();
+        self.tx
+            .send((
+                QueuedEnvelope { bytes, permit },
+                PendingItem(self.pending.clone()),
+            ))
+            .map_err(|_| EnqueueError::QueueClosed)?;
         progress.high_frames = progress.high_frames.max(frames);
-        progress.high_bytes = progress.high_bytes.max(bytes);
+        progress.high_bytes = progress.high_bytes.max(charged);
+        Ok(())
     }
 
     /// The safe counters of the queue.
     fn queue_state(&self) -> QueueState {
         QueueState {
-            pending_frames: self.tx.max_capacity() - self.tx.capacity(),
-            frame_capacity: self.tx.max_capacity(),
+            pending_frames: self.pending.load(Ordering::Relaxed),
             available_bytes: self.budget.available_permits(),
             byte_capacity: self.capacity,
             progress: self
@@ -1028,7 +1207,6 @@ fn report_enqueue_refusal(
             frame_kind = ?frame_kind,
             reason,
             pending_frames = state.pending_frames,
-            frame_capacity = state.frame_capacity,
             available_bytes = state.available_bytes,
             byte_capacity = state.byte_capacity,
             writer_state = state.progress.writer_state,
@@ -1047,7 +1225,6 @@ fn report_enqueue_refusal(
             frame_kind = ?frame_kind,
             reason,
             pending_frames = state.pending_frames,
-            frame_capacity = state.frame_capacity,
             available_bytes = state.available_bytes,
             byte_capacity = state.byte_capacity,
             writer_state = state.progress.writer_state,
@@ -1514,13 +1691,13 @@ impl Command {
 }
 
 /// The result of one attempt to admit a command into the ingress.
-enum Attempt {
-    /// The command entered the ingress.
+enum Attempt<T> {
+    /// The admission attempt succeeded.
     Queued,
-    /// The ingress was full and the command was not admitted.
-    Full(Command),
-    /// The ingress is closed and the command was not admitted.
-    Closed(Command),
+    /// The ingress was full and the work was not admitted.
+    Full(T),
+    /// The ingress is closed and the work was not admitted.
+    Closed(T),
 }
 
 /// What may stop the admission of a command.
@@ -1543,37 +1720,36 @@ enum Stop {
 }
 
 /// How the ingress of the node admitted a command.
-enum Admission {
-    /// The command entered the ingress.
+enum Admission<T> {
+    /// Admission succeeded.
     Queued,
-    /// The ingress was full and the command was not admitted.
-    Full(Command),
-    /// The ingress is closed and the command was not admitted.
-    Closed(Command),
+    /// The ingress was full and the work was not admitted.
+    Full(T),
+    /// The ingress is closed and the work was not admitted.
+    Closed(T),
     /// The guard of the admission stopped it.
-    Stopped(Command, Stop),
+    Stopped(T, Stop),
 }
 
 /// Admit a command into the ingress of the node.
 ///
 /// The admission is bounded: one initial try and at most four further tries,
-/// each preceded by one cooperative yield. A full ingress keeps the original
-/// command and its permit, so a retry never rebuilds the message and never
-/// reserves the byte budget a second time. The yield is a best effort of the
-/// scheduler and never a promise that the consumer of the ingress runs.
+/// each preceded by one cooperative yield. A retry never rebuilds the
+/// message. The yield is a best effort of the scheduler and never a promise
+/// that the consumer of the ingress runs.
 ///
 /// The guard is checked before every attempt, so a command is never sent
 /// after its link ended or after its worker failed. The check of the failure
 /// watch reads its state without marking it as seen, so a failure that is
 /// pending is never lost, and the end of the watch is told apart from a
 /// failure notification.
-async fn admit_into_ingress<A>(
-    mut command: Command,
+async fn admit_into_ingress<T, A>(
+    mut command: T,
     mut attempt: A,
     guard: &AdmissionGuard<'_>,
-) -> Admission
+) -> Admission<T>
 where
-    A: FnMut(Command) -> Attempt,
+    A: FnMut(T) -> Attempt<T>,
 {
     for tries in 0..=PEER_INGRESS_RECOVERY_YIELDS {
         match guard {
@@ -1611,6 +1787,52 @@ where
     Admission::Full(command)
 }
 
+enum TrafficRefusal {
+    Refused(IngressRefusal),
+    Stopped(Stop),
+}
+
+async fn reserve_traffic(
+    sender: &IngressSender,
+    budget: &Arc<Semaphore>,
+    total: usize,
+    message: &BridgeMessage,
+    guard: &AdmissionGuard<'_>,
+) -> Result<OwnedSemaphorePermit, TrafficRefusal> {
+    if sender.is_closed() {
+        return Err(TrafficRefusal::Refused(IngressRefusal::ChannelClosed));
+    }
+    let size = ingress_charge(message, total).map_err(TrafficRefusal::Refused)?;
+    let mut permit = None;
+    let outcome = admit_into_ingress(
+        (),
+        |()| {
+            if sender.is_closed() {
+                return Attempt::Closed(());
+            }
+            match budget.clone().try_acquire_many_owned(size) {
+                Ok(acquired) => {
+                    permit = Some(acquired);
+                    Attempt::Queued
+                }
+                Err(tokio::sync::TryAcquireError::Closed) => Attempt::Closed(()),
+                Err(tokio::sync::TryAcquireError::NoPermits) if sender.is_closed() => {
+                    Attempt::Closed(())
+                }
+                Err(tokio::sync::TryAcquireError::NoPermits) => Attempt::Full(()),
+            }
+        },
+        guard,
+    )
+    .await;
+    match outcome {
+        Admission::Queued => Ok(permit.expect("successful ingress reservation owns its permit")),
+        Admission::Full(()) => Err(TrafficRefusal::Refused(IngressRefusal::ByteBudgetExhausted)),
+        Admission::Closed(()) => Err(TrafficRefusal::Refused(IngressRefusal::ChannelClosed)),
+        Admission::Stopped((), stop) => Err(TrafficRefusal::Stopped(stop)),
+    }
+}
+
 /// The forwarding hub of a database-less node.
 pub(crate) struct RouteHub {
     /// The relay state of this node.
@@ -1630,7 +1852,7 @@ struct ActorHandle {
     /// The sender of the lifecycle and route commands.
     control: mpsc::Sender<Command>,
     /// The sender of the traffic commands.
-    data: mpsc::Sender<Command>,
+    data: IngressSender,
     /// The byte budget of the traffic commands.
     data_budget: Arc<Semaphore>,
     /// The byte budget of the route controls.
@@ -1685,8 +1907,8 @@ impl RouteHub {
             return Ok(handle.clone());
         }
         let (control, control_rx) = mpsc::channel(PEER_CONTROL_BUFFER);
-        let (data, data_rx) = mpsc::channel(PEER_INGRESS_BUFFER);
         let data_budget = Arc::new(Semaphore::new(self.ingress_budget));
+        let (data, data_rx) = ingress_channel(data_budget.clone());
         let control_budget = Arc::new(Semaphore::new(self.control_budget));
         let task = tokio::spawn(actor_loop(
             self.state.clone(),
@@ -1968,16 +2190,23 @@ impl RouteHub {
             });
             return Err(anyhow!("the ingress of the node is closed"));
         }
-        let permit = match handle
-            .data_budget
-            .clone()
-            .try_acquire_many_owned(ingress_bytes(&message) as u32)
+        let permit = match reserve_traffic(
+            &handle.data,
+            &handle.data_budget,
+            self.ingress_budget,
+            &message,
+            &AdmissionGuard::Peer(token),
+        )
+        .await
         {
             Ok(permit) => permit,
-            Err(_) => {
+            Err(TrafficRefusal::Stopped(_)) => {
+                return Err(anyhow!("the link of the peer is no longer admitted"));
+            }
+            Err(TrafficRefusal::Refused(reason)) => {
                 report_ingress_refusal(IngressRefusalContext {
                     source: "peer",
-                    reason: IngressRefusal::ByteBudgetExhausted,
+                    reason,
                     frame,
                     peer: Some(token.peer()),
                     generation: Some(token.generation()),
@@ -1992,66 +2221,24 @@ impl RouteHub {
         let (reply, wait) = oneshot::channel();
         let command = Command::ForwardStart {
             token: token.clone(),
-            path,
+            path: path.clone(),
             message,
             permit,
             reply,
         };
-        let outcome = admit_into_ingress(
-            command,
-            |command| {
-                // The closed state of the ingress is checked before every
-                // attempt, so a closed ingress is never a pressure.
-                if handle.data.is_closed() {
-                    return Attempt::Closed(command);
-                }
-                match handle.data.try_send(command) {
-                    Ok(()) => Attempt::Queued,
-                    Err(mpsc::error::TrySendError::Full(unsent)) => Attempt::Full(unsent),
-                    Err(mpsc::error::TrySendError::Closed(unsent)) => Attempt::Closed(unsent),
-                }
-            },
-            &AdmissionGuard::Peer(token),
-        )
-        .await;
-        match outcome {
-            Admission::Queued => {}
-            Admission::Full(command) => {
-                drop(command);
-                report_ingress_refusal(IngressRefusalContext {
-                    source: "peer",
-                    reason: IngressRefusal::ChannelFull,
-                    frame,
-                    peer: Some(token.peer()),
-                    generation: Some(token.generation()),
-                    worker: None,
-                    epoch: None,
-                    state,
-                    outcome: "request_refused",
-                });
-                return Err(anyhow!("the ingress of the node is full"));
-            }
-            Admission::Closed(command) => {
-                drop(command);
-                report_ingress_refusal(IngressRefusalContext {
-                    source: "peer",
-                    reason: IngressRefusal::ChannelClosed,
-                    frame,
-                    peer: Some(token.peer()),
-                    generation: Some(token.generation()),
-                    worker: None,
-                    epoch: None,
-                    state,
-                    outcome: "request_refused",
-                });
-                return Err(anyhow!("the ingress of the node is closed"));
-            }
-            Admission::Stopped(command, _stop) => {
-                // The guard of a peer only stops on a link that ended, so the
-                // start is a stale no-op.
-                drop(command);
-                return Err(anyhow!("the link of the peer is no longer admitted"));
-            }
+        if handle.data.try_send(command).is_err() {
+            report_ingress_refusal(IngressRefusalContext {
+                source: "peer",
+                reason: IngressRefusal::ChannelClosed,
+                frame,
+                peer: Some(token.peer()),
+                generation: Some(token.generation()),
+                worker: None,
+                epoch: None,
+                state,
+                outcome: "request_refused",
+            });
+            return Err(anyhow!("the ingress of the node is closed"));
         }
         wait.await
             .unwrap_or_else(|_| Err(anyhow!("the actor of the node is gone")))
@@ -2094,15 +2281,20 @@ impl RouteHub {
             });
             return false;
         }
-        let permit = match handle
-            .data_budget
-            .clone()
-            .try_acquire_many_owned(ingress_bytes(&message) as u32)
+        let permit = match reserve_traffic(
+            &handle.data,
+            &handle.data_budget,
+            self.ingress_budget,
+            &message,
+            &AdmissionGuard::Peer(token),
+        )
+        .await
         {
             Ok(permit) => permit,
-            Err(_) => {
+            Err(TrafficRefusal::Stopped(_)) => return true,
+            Err(TrafficRefusal::Refused(reason)) => {
                 return self
-                    .refuse_peer_frame(&handle, token, message, IngressRefusal::ByteBudgetExhausted)
+                    .refuse_peer_frame(&handle, token, message, reason)
                     .await;
             }
         };
@@ -2113,47 +2305,17 @@ impl RouteHub {
             permit,
             reply,
         };
-        let outcome = admit_into_ingress(
-            command,
-            |command| {
-                // The closed state of the ingress is checked before every
-                // attempt, so a closed ingress is never a pressure.
-                if handle.data.is_closed() {
-                    return Attempt::Closed(command);
-                }
-                match handle.data.try_send(command) {
-                    Ok(()) => Attempt::Queued,
-                    Err(mpsc::error::TrySendError::Full(unsent)) => Attempt::Full(unsent),
-                    Err(mpsc::error::TrySendError::Closed(unsent)) => Attempt::Closed(unsent),
-                }
-            },
-            &AdmissionGuard::Peer(token),
-        )
-        .await;
-        match outcome {
-            Admission::Queued => {
+        match handle.data.try_send(command) {
+            Ok(()) => {
                 let _ = wait.await;
                 true
             }
-            Admission::Full(command) => {
-                let Some(message) = command.take_message() else {
-                    return false;
-                };
-                self.refuse_peer_frame(&handle, token, message, IngressRefusal::ChannelFull)
-                    .await
-            }
-            Admission::Closed(command) => {
-                let Some(message) = command.take_message() else {
+            Err(err) => {
+                let Some(message) = err.0.take_message() else {
                     return false;
                 };
                 self.refuse_peer_frame(&handle, token, message, IngressRefusal::ChannelClosed)
                     .await
-            }
-            Admission::Stopped(command, _stop) => {
-                // The guard of a peer only stops on a link that ended, so the
-                // frame is a stale no-op like the normal dispatch.
-                drop(command);
-                true
             }
         }
     }
@@ -2328,9 +2490,9 @@ async fn actor_loop(
     state: AppState,
     local: NodeId,
     mut control: mpsc::Receiver<Command>,
-    mut data: mpsc::Receiver<Command>,
+    mut data: IngressReceiver,
     control_tx: mpsc::Sender<Command>,
-    data_tx: mpsc::Sender<Command>,
+    data_tx: IngressSender,
     data_budget: Arc<Semaphore>,
     ingress_total: usize,
 ) {
@@ -2357,6 +2519,7 @@ async fn actor_loop(
             }
         }
     }
+    drop(data);
     actor.shutdown().await;
 }
 
@@ -2371,7 +2534,7 @@ struct Actor {
     control_tx: mpsc::Sender<Command>,
     /// The sender of the traffic commands, used by the producer of the
     /// virtual worker.
-    data_tx: mpsc::Sender<Command>,
+    data_tx: IngressSender,
     /// The byte budget of the traffic commands.
     data_budget: Arc<Semaphore>,
     /// The byte budget of the ingress, as a total.
@@ -3898,13 +4061,20 @@ impl Actor {
                 // state to the actor, with the byte budget of the ingress. A
                 // closed ingress is the ordinary end of the actor, so it is
                 // never a pressure of the ingress.
-                let closed = data_tx.is_closed();
-                let size = ingress_bytes(&message) as u32;
-                let permit = if closed {
-                    None
-                } else {
-                    data_budget.clone().try_acquire_many_owned(size).ok()
-                };
+                let permit = reserve_traffic(
+                    &data_tx,
+                    &data_budget,
+                    ingress_total,
+                    &message,
+                    &AdmissionGuard::Local(&failure_rx),
+                )
+                .await;
+                if let Err(TrafficRefusal::Stopped(stop)) = permit {
+                    if matches!(stop, Stop::Failed) {
+                        failed = true;
+                    }
+                    break;
+                }
                 let fence = match role {
                     // A start of the relay state is fenced, so an abort that
                     // overtakes it keeps it from creating an owner.
@@ -3935,7 +4105,7 @@ impl Actor {
                     _ => None,
                 };
                 let refused = match permit {
-                    Some(permit) => {
+                    Ok(permit) => {
                         let command = Command::ForwardLocal {
                             worker_id,
                             epoch,
@@ -3943,51 +4113,14 @@ impl Actor {
                             fence: fence.clone(),
                             permit,
                         };
-                        match admit_into_ingress(
-                            command,
-                            |command| match data_tx.try_send(command) {
-                                Ok(()) => Attempt::Queued,
-                                Err(mpsc::error::TrySendError::Full(unsent)) => {
-                                    Attempt::Full(unsent)
-                                }
-                                Err(mpsc::error::TrySendError::Closed(unsent)) => {
-                                    Attempt::Closed(unsent)
-                                }
-                            },
-                            &AdmissionGuard::Local(&failure_rx),
-                        )
-                        .await
-                        {
-                            Admission::Queued => None,
-                            Admission::Full(command) => {
-                                drop(command);
-                                Some(IngressRefusal::ChannelFull)
-                            }
-                            Admission::Closed(command) => {
-                                drop(command);
-                                Some(IngressRefusal::ChannelClosed)
-                            }
-                            Admission::Stopped(command, stop) => {
-                                // The worker of the route failed while the
-                                // command waited, so the failure handling of
-                                // the worker takes over. The end of its
-                                // failure watch is a normal invalidation, so
-                                // it never stops the link of the route.
-                                drop(command);
-                                if matches!(stop, Stop::Failed) {
-                                    failed = true;
-                                }
-                                break;
-                            }
-                        }
+                        data_tx
+                            .try_send(command)
+                            .err()
+                            .map(|_| IngressRefusal::ChannelClosed)
                     }
-                    None => {
-                        if data_tx.is_closed() {
-                            Some(IngressRefusal::ChannelClosed)
-                        } else {
-                            Some(IngressRefusal::ByteBudgetExhausted)
-                        }
-                    }
+                    Err(_) if data_tx.is_closed() => Some(IngressRefusal::ChannelClosed),
+                    Err(TrafficRefusal::Refused(reason)) => Some(reason),
+                    Err(TrafficRefusal::Stopped(_)) => unreachable!(),
                 };
                 if let Some(reason) = refused {
                     let state = ingress_counters(&data_tx, &data_budget, ingress_total);
@@ -4698,39 +4831,30 @@ mod tests {
         envelopes
     }
 
-    /// The commands that wait in the data channel of the actor.
-    ///
-    /// The actor is blocked, so the commands pile up in the data channel
-    /// until it holds every slot.
-    fn fill_data_channel(handle: &super::ActorHandle, peer: NodeId, limit: usize) -> usize {
-        let mut queued = 0usize;
-        while queued < limit {
-            let message = BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
-                request_id: format!("filler-{queued}"),
-            });
-            let Ok(permit) = handle
-                .data_budget
-                .clone()
-                .try_acquire_many_owned(super::ingress_bytes(&message) as u32)
-            else {
-                break;
-            };
-            let (reply, _wait) = oneshot::channel();
-            if handle
-                .data
-                .try_send(super::Command::HandlePeerMessage {
-                    token: super::super::admission::mint_for_test(peer, 1),
-                    message,
-                    permit,
-                    reply,
-                })
-                .is_err()
-            {
-                break;
-            }
-            queued += 1;
-        }
-        queued
+    fn fill_data_channel(handle: &super::ActorHandle, peer: NodeId, headroom: usize) {
+        let charge = handle
+            .data_budget
+            .available_permits()
+            .checked_sub(headroom)
+            .expect("the byte pressure fixture fits");
+        let permit = handle
+            .data_budget
+            .clone()
+            .try_acquire_many_owned(u32::try_from(charge).unwrap())
+            .expect("the fixture reserves the requested bytes");
+        let (reply, _wait) = oneshot::channel();
+        handle
+            .data
+            .try_send(super::Command::HandlePeerMessage {
+                token: super::super::admission::mint_for_test(peer, 1),
+                message: BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
+                    request_id: "filler".into(),
+                }),
+                permit,
+                reply,
+            })
+            .expect("the fixture waits in the ingress");
+        assert_eq!(handle.data_budget.available_permits(), headroom);
     }
 
     #[tokio::test]
@@ -6166,16 +6290,17 @@ mod tests {
         let state = crate::relay::test_state();
         // The budget of the ingress of the test is small, so the byte
         // permits of the queue are observable without a huge frame.
-        let hub = RouteHub::with_budgets(id(LOCAL), state.clone(), 1024, 1024);
+        let small = BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
+            request_id: "small".to_string(),
+        });
+        let hub =
+            RouteHub::with_budgets(id(LOCAL), state.clone(), super::ingress_bytes(&small), 1024);
         let nas = super::super::admission::mint_for_test(id(NAS), 1);
         let (nas_tx, _nas_rx) = super::envelope_channel();
         let (nas_shutdown, _nas_shutdown_rx) = tokio::sync::watch::channel(false);
         assert!(hub.register_link(&nas, nas_tx, nas_shutdown).await);
 
         // A small frame fits the budget of the ingress.
-        let small = BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
-            request_id: "small".to_string(),
-        });
         assert!(
             hub.handle_peer_message(&nas, small).await,
             "a small frame enters the ingress of the actor"
@@ -6185,7 +6310,7 @@ mod tests {
         // enters the queue of the actor.
         let handle = hub.ensure_actor().await.expect("the actor of the hub");
         let available_before = handle.data_budget.available_permits();
-        let pending_before = handle.data.capacity();
+        let pending_before = handle.data.pending();
         let huge = BridgeMessage::ResponseChunk(crate::protocol::ResponseChunk {
             request_id: "huge".to_string(),
             data: vec![7; 4096],
@@ -6199,7 +6324,7 @@ mod tests {
             "the frame over the budget never entered the ingress of the node"
         );
         assert!(
-            handle.data.capacity() >= pending_before,
+            handle.data.pending() <= pending_before,
             "the frame over the budget was never admitted, so it was never retried"
         );
     }
@@ -6221,7 +6346,7 @@ mod tests {
         let slow_sink = mac_tx.clone();
         assert!(hub.register_link(&mac, mac_tx, mac_shutdown).await);
         let filler = PeerEnvelope::bridge(BridgeMessage::Pong);
-        for _ in 0..super::PEER_ENVELOPE_BUFFER {
+        for _ in 0..filler_count(&filler) {
             slow_sink
                 .try_send(filler.clone())
                 .expect("the slow sink accepts its frames");
@@ -6314,19 +6439,13 @@ mod tests {
                 break;
             }
             queued += 1;
-            if queued > super::PEER_INGRESS_BUFFER {
+            if queued == 300 {
                 break;
             }
         }
-        assert!(queued > 0, "the data ingress of the node accepts traffic");
-        assert!(
-            queued <= super::PEER_INGRESS_BUFFER,
-            "the data ingress of the node is bounded"
-        );
-        assert!(
-            handle.data.capacity() == 0,
-            "the data ingress of the node is full"
-        );
+        assert_eq!(queued, 300, "the data ingress accepts the entire burst");
+        assert_eq!(handle.data.pending(), queued);
+        fill_data_channel(&handle, id(NAS), 0);
 
         // The cleanup of the link travels on the priority path, so it is
         // accepted while the data path is full.
@@ -6413,7 +6532,7 @@ mod tests {
         // The producer queues a burst of small frames that stays far below
         // the byte budget of the link.
         let mut expected = Vec::new();
-        for index in 0..160 {
+        for index in 0..300 {
             let request_id = format!("burst-{index}");
             let envelope =
                 PeerEnvelope::bridge(BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
@@ -6448,17 +6567,27 @@ mod tests {
         assert_eq!(ids, expected, "the egress delivers the burst in order");
     }
 
+    fn outbound_charge(envelope: &PeerEnvelope) -> usize {
+        envelope.encode().expect("the envelope encodes").capacity()
+            + super::PEER_FRAME_RESERVE_BYTES
+            + std::mem::size_of::<super::OutboundItem>()
+    }
+
+    fn filler_count(envelope: &PeerEnvelope) -> usize {
+        super::PEER_ENVELOPE_BUDGET_BYTES / outbound_charge(envelope)
+    }
+
     #[tokio::test]
     async fn the_queue_of_a_peer_link_refuses_a_frame_over_its_capacity() {
         let (tx, mut rx) = super::envelope_channel();
         let filler = PeerEnvelope::bridge(BridgeMessage::Pong);
-        for _ in 0..super::PEER_ENVELOPE_BUFFER {
+        for _ in 0..filler_count(&filler) {
             tx.try_send(filler.clone())
                 .expect("the queue accepts its frames");
         }
         assert_eq!(
             tx.try_send(filler.clone()),
-            Err(super::EnqueueError::QueueFull),
+            Err(super::EnqueueError::BudgetExhausted),
             "the queue refuses a frame over its capacity"
         );
 
@@ -6469,6 +6598,70 @@ mod tests {
             tx.try_send(filler).is_ok(),
             "a released slot accepts the next frame"
         );
+    }
+
+    #[tokio::test]
+    async fn closing_the_envelope_receiver_wakes_a_waiting_sender() {
+        let envelope = PeerEnvelope::bridge(BridgeMessage::Pong);
+        let charge = outbound_charge(&envelope);
+        let (too_small, _rx) = super::envelope_channel_with_budget(charge - 1);
+        assert_eq!(
+            too_small.try_send(envelope.clone()),
+            Err(super::EnqueueError::TooLarge)
+        );
+
+        let (tx, rx) = super::envelope_channel_with_budget(charge);
+        tx.try_send(envelope.clone()).expect("one envelope fits");
+        let mut waiting = std::pin::pin!(tx.send(envelope));
+        assert!(
+            std::future::poll_fn(|cx| {
+                use std::{future::Future, task::Poll};
+                Poll::Ready(waiting.as_mut().poll(cx).is_pending())
+            })
+            .await
+        );
+        assert_eq!(tx.queue_state().pending_frames, 1);
+        drop(rx);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), waiting)
+                .await
+                .expect("receiver closure wakes the waiter")
+                .is_err()
+        );
+        assert_eq!(tx.queue_state().pending_frames, 0);
+        assert_eq!(tx.queue_state().available_bytes, charge);
+    }
+
+    #[tokio::test]
+    async fn ingress_accounts_for_compressed_data_and_spare_capacity() {
+        let mut data = Vec::with_capacity(256 * 1024);
+        data.resize(128 * 1024, 0);
+        let mut request_id = String::with_capacity(4096);
+        request_id.push('x');
+        let capacity = data.capacity() + request_id.capacity();
+        let message =
+            BridgeMessage::RequestChunk(crate::protocol::BridgeRequestChunk { request_id, data });
+        let encoded = crate::bridge_wire::encode_message(&message).expect("message encodes");
+        assert!(encoded.len() < capacity / 2);
+        assert!(super::ingress_bytes(&message) > capacity);
+        let budget = std::sync::Arc::new(tokio::sync::Semaphore::new(capacity));
+        let (sender, _receiver) = super::ingress_channel(budget.clone());
+        let token = super::super::admission::mint_for_test(id(NAS), 1);
+        assert!(matches!(
+            super::reserve_traffic(
+                &sender,
+                &budget,
+                capacity,
+                &message,
+                &super::AdmissionGuard::Peer(&token)
+            )
+            .await,
+            Err(super::TrafficRefusal::Refused(
+                super::IngressRefusal::TooLarge
+            ))
+        ));
+        assert_eq!(sender.pending(), 0);
+        assert_eq!(budget.available_permits(), capacity);
     }
 
     #[tokio::test]
@@ -6518,7 +6711,7 @@ mod tests {
         );
         assert_ne!(
             super::EnqueueError::LinkUnavailable,
-            super::EnqueueError::QueueFull,
+            super::EnqueueError::BudgetExhausted,
             "a refused admission keeps its own reason"
         );
     }
@@ -6545,7 +6738,8 @@ mod tests {
                 .cloned()
                 .expect("the virtual worker")
         };
-        for index in 0..160 {
+        const BURST: usize = 300;
+        for index in 0..BURST {
             worker
                 .send(http_start(&format!("local-{index}")))
                 .await
@@ -6562,12 +6756,12 @@ mod tests {
         );
         assert_eq!(
             hub.owner_count().await,
-            160,
+            BURST,
             "the owners of the burst survive the held egress"
         );
 
         // The egress of the link delivers the burst in order.
-        for index in 0..160 {
+        for index in 0..BURST {
             let BridgeMessage::RequestStart(start) = next_bridge(&mut nas_rx).await else {
                 panic!("the peer receives the request of the burst");
             };
@@ -6619,7 +6813,7 @@ mod tests {
                 request_id: "x".to_string(),
             }));
         let size = probe.encode().expect("the probe encodes").len();
-        let (tx, mut rx) = super::envelope_channel_with_budget(size);
+        let (tx, mut rx) = super::envelope_channel_with_budget(outbound_charge(&probe));
         tx.send(probe.clone())
             .await
             .expect("the first envelope fits the budget");
@@ -7331,23 +7525,7 @@ mod tests {
         .await;
         wait_until(|| async { handle.control.capacity() == super::PEER_CONTROL_BUFFER }).await;
 
-        // The data channel of the actor holds every slot, and the byte budget
-        // of the ingress is untouched.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
-        assert_eq!(
-            handle.data.capacity(),
-            0,
-            "the data channel of the node is full"
-        );
-        assert!(
-            handle.data_budget.available_permits() > 0,
-            "the byte budget of the ingress is not exhausted"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
 
         // A continuation of the affected request cannot enter the ingress.
         worker
@@ -7483,15 +7661,9 @@ mod tests {
         let handle = hub.ensure_actor().await.expect("the actor of the hub");
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
 
-        // The data channel of the actor holds every slot, so the frame of the
-        // peer cannot enter the ingress.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
-        // The control channel holds every slot too, so the retirement of the
+        // The ingress byte budget is exhausted, so the peer frame cannot enter.
+        fill_data_channel(&handle, id(NAS), 0);
+        // The control channel holds every slot, so the retirement of the
         // request cannot be scheduled.
         let queued = fill_control_channel(&handle);
         assert_eq!(
@@ -7866,15 +8038,8 @@ mod tests {
         // of the relay state piles up in the data channel of the actor.
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
 
-        // The data channel of the actor holds every slot but one, so the
-        // start of the request of the local client fits and its continuation
-        // does not.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER - 1);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER - 1,
-            "the data channel of the node is nearly full"
-        );
+        // Leave enough bytes for the client start but not its continuation.
+        fill_data_channel(&handle, id(NAS), 1536);
 
         // The local client asks the node.
         let client = tokio::spawn(async move {
@@ -7890,6 +8055,11 @@ mod tests {
         // The retirement of the refused continuation waits on the priority
         // path of the actor, so the test releases the actor first.
         wait_until(|| async { handle.control.capacity() < super::PEER_CONTROL_BUFFER }).await;
+        assert_eq!(
+            handle.data.pending(),
+            2,
+            "the start was queued behind the byte fixture"
+        );
         drop(version);
         let _ = advertisement.await;
 
@@ -7938,16 +8108,11 @@ mod tests {
             .send(http_start("queued"))
             .await
             .expect("the request reaches the worker");
-        wait_until(|| async { handle.data.capacity() < super::PEER_INGRESS_BUFFER }).await;
+        wait_until(|| async { handle.data.pending() > 0 }).await;
 
-        // The data channel of the actor holds every slot, so the continuation
+        // The byte budget of the actor is exhausted, so the continuation
         // of the request cannot enter the ingress.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER - 1);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER - 1,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
         worker
             .send(BridgeMessage::RequestChunk(
                 crate::protocol::BridgeRequestChunk {
@@ -7964,7 +8129,7 @@ mod tests {
         let _ = advertisement.await;
 
         // The start never creates an owner: the abort overtook it.
-        wait_until(|| async { handle.data.capacity() == super::PEER_INGRESS_BUFFER }).await;
+        wait_until(|| async { handle.data.pending() == 0 }).await;
         assert_eq!(hub.owner_count().await, 0, "the aborted start owns nothing");
         // Nothing of the aborted start reached the executor.
         let frames = drain(&mut nas_rx).await;
@@ -8003,16 +8168,11 @@ mod tests {
             .send(http_start("duplicate"))
             .await
             .expect("the request reaches the worker");
-        wait_until(|| async { handle.data.capacity() < super::PEER_INGRESS_BUFFER - 1 }).await;
+        wait_until(|| async { handle.data.pending() >= 2 }).await;
 
-        // The data channel of the actor holds every slot, so the continuation
+        // The byte budget of the actor is exhausted, so the continuation
         // of the flow cannot enter the ingress.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER - 2);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER - 2,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
         worker
             .send(BridgeMessage::RequestChunk(
                 crate::protocol::BridgeRequestChunk {
@@ -8027,7 +8187,7 @@ mod tests {
         let _ = advertisement.await;
 
         // Neither start of the flow creates an owner.
-        wait_until(|| async { handle.data.capacity() == super::PEER_INGRESS_BUFFER }).await;
+        wait_until(|| async { handle.data.pending() == 0 }).await;
         assert_eq!(hub.owner_count().await, 0, "the aborted flow owns nothing");
         let frames = drain(&mut nas_rx).await;
         assert!(
@@ -8056,14 +8216,8 @@ mod tests {
         };
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
 
-        // The data channel of the actor holds every slot, so the traffic of
-        // the relay state cannot enter the ingress.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        // The ingress byte budget is exhausted, so local traffic cannot enter.
+        fill_data_channel(&handle, id(NAS), 0);
         let chunk = BridgeMessage::RequestChunk(crate::protocol::BridgeRequestChunk {
             request_id: "failed".to_string(),
             data: vec![7; 8],
@@ -8134,12 +8288,7 @@ mod tests {
         generation: u64,
     ) -> bool {
         let (version, advertisement) = block_the_actor(hub, state, handle, generation).await;
-        let queued = fill_data_channel(handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(handle, id(NAS), 0);
         let refused = tokio::spawn({
             let hub = hub.clone();
             async move { hub.handle_peer_message(&token, message).await }
@@ -8248,14 +8397,8 @@ mod tests {
         let handle = hub.ensure_actor().await.expect("the actor of the hub");
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
 
-        // The data channel of the actor holds every slot, so the frame of the
-        // peer cannot enter the ingress.
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        // The ingress byte budget is exhausted, so the peer frame cannot enter.
+        fill_data_channel(&handle, id(NAS), 0);
 
         // The refusal waits for the acknowledgement of the actor, so the test
         // releases the actor first.
@@ -8329,7 +8472,7 @@ mod tests {
         );
 
         // The unrelated request of the peer still finishes.
-        wait_until(|| async { handle.data.capacity() == super::PEER_INGRESS_BUFFER }).await;
+        wait_until(|| async { handle.data.pending() == 0 }).await;
         assert!(
             hub.handle_peer_message(
                 &mac,
@@ -8471,12 +8614,7 @@ mod tests {
         // The actor blocks in the snapshot of the relay state, so the
         // traffic of the data path piles up.
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
 
         // A continuation of another kind cannot enter the ingress, so the
         // pump retires it in its own scope.
@@ -8653,6 +8791,58 @@ mod tests {
         // The command that entered the ingress is the original one.
         let queued = rx.try_recv().expect("the command waits in the channel");
         assert_eq!(command_request_id(&queued), "recovered");
+
+        let message = http_start("byte-recovery");
+        let size = super::ingress_bytes(&message);
+        let budget = std::sync::Arc::new(tokio::sync::Semaphore::new(size));
+        let (sender, receiver) = super::ingress_channel(budget.clone());
+        let guard = super::AdmissionGuard::Local(&failure_rx);
+        let held = budget
+            .clone()
+            .try_acquire_many_owned(u32::try_from(size).unwrap())
+            .unwrap();
+        assert!(matches!(
+            super::reserve_traffic(&sender, &budget, size, &message, &guard).await,
+            Err(super::TrafficRefusal::Refused(
+                super::IngressRefusal::ByteBudgetExhausted
+            ))
+        ));
+        let mut waiting = std::pin::pin!(super::reserve_traffic(
+            &sender, &budget, size, &message, &guard
+        ));
+        assert!(
+            std::future::poll_fn(|cx| {
+                use std::{future::Future, task::Poll};
+                Poll::Ready(waiting.as_mut().poll(cx).is_pending())
+            })
+            .await
+        );
+        assert_eq!(sender.pending(), 0);
+        drop(held);
+        let permit = waiting
+            .await
+            .ok()
+            .expect("released bytes become available to the retry");
+        assert_eq!(budget.available_permits(), 0);
+        sender
+            .try_send(super::Command::ForwardLocal {
+                worker_id: 0,
+                epoch: 0,
+                message: message.clone(),
+                fence: None,
+                permit,
+            })
+            .expect("the retry publishes its charged command");
+        assert_eq!(sender.pending(), 1);
+        drop(receiver);
+        assert_eq!(sender.pending(), 0);
+        assert_eq!(budget.available_permits(), size);
+        assert!(matches!(
+            super::reserve_traffic(&sender, &budget, size, &message, &guard).await,
+            Err(super::TrafficRefusal::Refused(
+                super::IngressRefusal::ChannelClosed
+            ))
+        ));
     }
 
     #[tokio::test]
@@ -9014,10 +9204,11 @@ mod tests {
         // A burst of small local commands waits in the ingress of the node.
         // The burst is sent beside the test, so a full ingress never blocks
         // the test itself.
+        const BURST: usize = 300;
         let burst = tokio::spawn({
             let worker = worker.clone();
             async move {
-                for index in 0..160 {
+                for index in 0..BURST {
                     worker
                         .send(http_start(&format!("burst-{index}")))
                         .await
@@ -9025,16 +9216,25 @@ mod tests {
                 }
             }
         });
-        wait_until(|| async {
-            handle.data.capacity() <= super::PEER_INGRESS_BUFFER.saturating_sub(160)
-        })
-        .await;
-        assert_eq!(
-            super::PEER_INGRESS_BUFFER - handle.data.capacity(),
-            160,
-            "the ingress of the node holds the whole burst"
-        );
         burst.await.expect("the burst reaches the worker");
+        for message in [
+            http_start("ordered"),
+            BridgeMessage::RequestChunk(crate::protocol::BridgeRequestChunk {
+                request_id: "ordered".into(),
+                data: vec![42],
+            }),
+            BridgeMessage::RequestCancel(crate::protocol::BridgeRequestCancel {
+                request_id: "ordered".into(),
+                reason: "cancelled".into(),
+                response_started: false,
+            }),
+        ] {
+            worker
+                .send(message)
+                .await
+                .expect("the ordered flow reaches the worker");
+        }
+        wait_until(|| async { handle.data.pending() == BURST + 3 }).await;
 
         // The byte budget of the ingress is not exhausted by the burst.
         assert!(
@@ -9058,19 +9258,36 @@ mod tests {
 
         // The egress of the node delivers every command of the burst in the
         // order it waited in the ingress.
-        wait_until(|| async { hub.owner_count().await == 160 }).await;
+        wait_until(|| async { hub.owner_count().await == BURST }).await;
         let frames = drain(&mut nas_rx).await;
         let delivered: Vec<String> = frames
             .iter()
             .filter_map(|envelope| match &envelope.message {
-                Some(BridgeMessage::RequestStart(start)) => Some(start.request_id.clone()),
+                Some(BridgeMessage::RequestStart(start)) if start.request_id != "ordered" => {
+                    Some(start.request_id.clone())
+                }
                 _ => None,
             })
             .collect();
-        let expected: Vec<String> = (0..160).map(|index| format!("burst-{index}")).collect();
+        let expected: Vec<String> = (0..BURST).map(|index| format!("burst-{index}")).collect();
         assert_eq!(
             delivered, expected,
             "the egress of the node delivers the burst in order"
+        );
+        let ordered: Vec<_> = frames
+            .iter()
+            .filter_map(|envelope| match envelope.message.as_ref()? {
+                BridgeMessage::RequestStart(v) if v.request_id == "ordered" => Some("start"),
+                BridgeMessage::RequestChunk(v) if v.request_id == "ordered" => Some("chunk"),
+                BridgeMessage::RequestCancel(v) if v.request_id == "ordered" => Some("cancel"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ordered, ["start", "chunk", "cancel"]);
+        assert_eq!(
+            hub.owner_count().await,
+            BURST,
+            "the cancellation leaves the other owners live"
         );
     }
 
@@ -9080,24 +9297,18 @@ mod tests {
         let mac = super::super::admission::mint_for_test(id(MAC), 2);
         let handle = hub.ensure_actor().await.expect("the actor of the hub");
 
-        // The actor blocks in the snapshot of the relay state and the data
-        // channel holds every slot, so the start of the peer cannot enter
-        // the ingress.
+        // The actor is blocked and its ingress bytes are reserved, so the
+        // peer's start cannot enter.
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
 
         let error = hub
             .forward_start(&mac, forwarded_path(), http_start("peer-start"))
             .await
             .expect_err("the start of the peer is refused");
         assert!(
-            error.to_string().contains("full"),
-            "the start names the full ingress: {error}"
+            error.to_string().contains("exhausted"),
+            "the start names the exhausted ingress: {error}"
         );
 
         drop(version);
@@ -9202,7 +9413,7 @@ mod tests {
             let nas = nas.clone();
             async move { hub.handle_peer_message(&nas, message).await }
         });
-        wait_until(|| async { handle.data.capacity() == super::PEER_INGRESS_BUFFER - 1 }).await;
+        wait_until(|| async { handle.data.pending() == 1 }).await;
         assert_eq!(
             handle.data_budget.available_permits(),
             available - size,
@@ -9246,12 +9457,7 @@ mod tests {
             super::PEER_CONTROL_BUFFER,
             "the control path of the node is full"
         );
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
         let available = handle.data_budget.available_permits();
         let message = BridgeMessage::ResponseEnd(crate::protocol::ResponseEnd {
             request_id: "abandoned".to_string(),
@@ -9300,16 +9506,10 @@ mod tests {
                 .expect("the virtual worker of the route")
         };
 
-        // The actor blocks in the snapshot of the relay state and the data
-        // channel holds every slot, so the frame of the relay state cannot
-        // enter the ingress.
+        // The actor is blocked and its ingress bytes are reserved, so the
+        // local frame cannot enter.
         let (version, advertisement) = block_the_actor(&hub, &state, &handle, 2).await;
-        let queued = fill_data_channel(&handle, id(NAS), super::PEER_INGRESS_BUFFER);
-        assert_eq!(
-            queued,
-            super::PEER_INGRESS_BUFFER,
-            "the data channel of the node is full"
-        );
+        fill_data_channel(&handle, id(NAS), 0);
 
         // The frame of the relay state waits in the inbox of the worker.
         worker
@@ -9661,7 +9861,7 @@ mod tests {
         // The queue of the database node is full, so the body of the request
         // cannot travel upstream.
         let filler = PeerEnvelope::bridge(BridgeMessage::Pong);
-        for _ in 0..super::PEER_ENVELOPE_BUFFER {
+        for _ in 0..filler_count(&filler) {
             nas_tx
                 .try_send(filler.clone())
                 .expect("the queue accepts its frames");
