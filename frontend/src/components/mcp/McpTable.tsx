@@ -1,7 +1,30 @@
-import { useMemo, useRef } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import { KeyRound, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+  MenuTriggerButton,
+  RowContextMenuTrigger,
+  type RowContextMenuTriggerProps,
+} from '@cloudiful/ui/menu'
+import type { CellContext } from '@tanstack/react-table'
+import {
   DataTable,
+  dataTableFeatures,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import {
@@ -10,9 +33,9 @@ import {
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
 import { TablePagination } from '@/components/shared/TablePagination'
-import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { useLocale } from '@/lib/i18n'
+import { useLocale, type Translate } from '@/lib/i18n'
+import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import {
   STANDARD_PAGE_SIZE_OPTIONS,
   type TablePageChange,
@@ -26,8 +49,8 @@ type McpTableProps = {
   first: number
   items: McpServerListItemView[]
   onDelete: (server: McpServer) => void
-  onEdit: (server: McpServer) => void
-  onOAuth?: (server: McpServer) => void
+  onEdit: (server: McpServer, trigger?: HTMLButtonElement | null) => void
+  onOAuth?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onPageChange: (change: TablePageChange) => void
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (server: McpServer, surface: TestResultSurface) => void
@@ -37,6 +60,231 @@ type McpTableProps = {
   rows: number
   total: number
 }
+
+type McpMenuValue = {
+  getTrigger: (serverId: string) => HTMLButtonElement | null
+  mode: ThemeMode
+  onDelete: (server: McpServer) => void
+  onEdit: (server: McpServer, trigger?: HTMLButtonElement | null) => void
+  onOAuth?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
+  onResultOpenChange: (key: string, open: boolean) => void
+  onTest: (server: McpServer, surface: TestResultSurface) => void
+  onToggle: (server: McpServer) => void
+  openResultKey: string | null
+  pendingActions: Readonly<Record<string, string>>
+  registerTrigger: (serverId: string, node: HTMLButtonElement | null) => void
+  t: Translate
+}
+
+const McpMenuContext = createContext<McpMenuValue | null>(null)
+
+function useMcpMenu(): McpMenuValue {
+  const value = useContext(McpMenuContext)
+  if (!value) throw new Error('McpMenuContext is missing')
+  return value
+}
+
+type McpMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
+
+type McpCell = CellContext<
+  typeof dataTableFeatures,
+  McpServerListItemView,
+  unknown
+>
+
+function McpMenuItems({
+  Item,
+  item,
+}: {
+  Item: McpMenuItem
+  item: McpServerListItemView
+}) {
+  const menu = useMcpMenu()
+  const action = menu.pendingActions[mcpActionKey(item.server_id)]
+  const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
+  return (
+    <>
+      <Item
+        disabled={testing}
+        onSelect={() => menu.onTest(item.server, 'desktop')}
+      >
+        {testing ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <RefreshCw aria-hidden="true" className="size-4" />
+        )}
+        {menu.t('refreshCatalog')}
+      </Item>
+      {item.server.auth_mode === 'oauth' ? (
+        <Item
+          disabled={Boolean(action)}
+          onSelect={() =>
+            menu.onOAuth?.(item.server, menu.getTrigger(item.server_id))
+          }
+        >
+          <KeyRound aria-hidden="true" className="size-4" />
+          {menu.t('oauthManage')}
+        </Item>
+      ) : null}
+      <Item
+        disabled={Boolean(action)}
+        onSelect={() =>
+          menu.onEdit(item.server, menu.getTrigger(item.server_id))
+        }
+      >
+        <Pencil aria-hidden="true" className="size-4" />
+        {menu.t('edit')}
+      </Item>
+      <Item
+        data-variant="destructive"
+        disabled={Boolean(action)}
+        onSelect={() => menu.onDelete(item.server)}
+      >
+        {action === 'delete' ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <Trash2 aria-hidden="true" className="size-4" />
+        )}
+        {menu.t('delete')}
+      </Item>
+    </>
+  )
+}
+
+function McpRowMenu({
+  children,
+  item,
+}: {
+  children: RowContextMenuTriggerProps['children']
+  item: McpServerListItemView
+}) {
+  const menu = useMcpMenu()
+  return (
+    <ContextMenu>
+      <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
+      <ContextMenuPortal>
+        <ContextMenuContent data-theme={menu.mode}>
+          <McpMenuItems Item={ContextMenuItem} item={item} />
+        </ContextMenuContent>
+      </ContextMenuPortal>
+    </ContextMenu>
+  )
+}
+
+function McpMenuTrigger({ item }: { item: McpServerListItemView }) {
+  const menu = useMcpMenu()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    menu.registerTrigger(item.server_id, triggerRef.current)
+    return () => menu.registerTrigger(item.server_id, null)
+  }, [item.server_id, menu.registerTrigger])
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <MenuTriggerButton
+          aria-label={`${menu.t('actions')} ${item.name}`}
+          data-theme={menu.mode}
+          ref={triggerRef}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent
+          data-theme={menu.mode}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <McpMenuItems Item={DropdownMenuItem} item={item} />
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenu>
+  )
+}
+
+function McpStatusCell({ cell }: { cell: McpCell }) {
+  const menu = useMcpMenu()
+  const item = cell.row.original
+  const action = menu.pendingActions[mcpActionKey(item.server_id)]
+  const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
+  const resultKey = testResultKey('desktop', item.server_id)
+  return (
+    <div className="flex items-center gap-2 whitespace-nowrap">
+      <Switch
+        aria-label={menu.t('status')}
+        checked={item.enabled}
+        disabled={Boolean(action)}
+        onCheckedChange={() => menu.onToggle(item.server)}
+      />
+      {action === 'toggle' ? (
+        <LoaderCircle
+          aria-label={menu.t('loading')}
+          className="size-4 animate-spin text-muted-foreground"
+        />
+      ) : null}
+      <TestResultPopover
+        anchored
+        message={item.test_message}
+        onOpenChange={(open) => menu.onResultOpenChange(resultKey, open)}
+        open={menu.openResultKey === resultKey}
+        severity={
+          item.test_ok === null ? null : item.test_ok ? 'success' : 'error'
+        }
+      >
+        <span className="inline-flex size-4 items-center justify-center">
+          {testing ? (
+            <LoaderCircle
+              aria-label={menu.t('loading')}
+              className="size-4 animate-spin"
+            />
+          ) : null}
+        </span>
+      </TestResultPopover>
+    </div>
+  )
+}
+
+function McpNameCell({ cell }: { cell: McpCell }) {
+  const item = cell.row.original
+  return (
+    <div className="grid min-w-0 max-w-[36rem] gap-1">
+      <span className="block min-w-0 truncate font-semibold" title={item.name}>
+        {item.name}
+      </span>
+      <span
+        className="block min-w-0 truncate text-xs text-muted-foreground"
+        title={item.endpoint_label}
+      >
+        {item.endpoint_label}
+      </span>
+    </div>
+  )
+}
+
+function McpActionsCell({ cell }: { cell: McpCell }) {
+  return (
+    <div className="flex justify-end">
+      <McpMenuTrigger item={cell.row.original} />
+    </div>
+  )
+}
+
+const mcpColumns = (
+  t: Translate,
+): Array<DataTableColumnDef<McpServerListItemView>> => [
+  {
+    id: 'name',
+    header: t('name'),
+    cell: (cell) => <McpNameCell cell={cell} />,
+  },
+  {
+    id: 'status',
+    header: t('status'),
+    cell: (cell) => <McpStatusCell cell={cell} />,
+  },
+  {
+    id: 'actions',
+    header: () => <span className="sr-only">{t('actions')}</span>,
+    cell: (cell) => <McpActionsCell cell={cell} />,
+  },
+]
 
 export function McpTable({
   busy,
@@ -55,153 +303,53 @@ export function McpTable({
   total,
 }: McpTableProps) {
   const { t } = useLocale()
-  const callbacks = useRef({ onDelete, onEdit, onOAuth, onTest, onToggle })
-  callbacks.current = { onDelete, onEdit, onOAuth, onTest, onToggle }
-
-  function renderName(item: McpServerListItemView) {
-    return (
-      <div className="grid min-w-0 max-w-[36rem] gap-1">
-        <span
-          className="block min-w-0 truncate font-semibold"
-          title={item.name}
-        >
-          {item.name}
-        </span>
-        <span
-          className="block min-w-0 truncate text-xs text-muted-foreground"
-          title={item.endpoint_label}
-        >
-          {item.endpoint_label}
-        </span>
-      </div>
-    )
-  }
-
-  function renderStatus(item: McpServerListItemView) {
-    const action = pendingActions[mcpActionKey(item.server_id)]
-    return (
-      <div className="flex items-center gap-2 whitespace-nowrap">
-        <Switch
-          aria-label={t('status')}
-          checked={item.enabled}
-          disabled={Boolean(action)}
-          onCheckedChange={() => callbacks.current.onToggle(item.server)}
-        />
-        {action === 'toggle' ? (
-          <LoaderCircle
-            aria-label={t('loading')}
-            className="size-4 animate-spin text-muted-foreground"
-          />
-        ) : null}
-      </div>
-    )
-  }
-
-  function renderActions(item: McpServerListItemView) {
-    const action = pendingActions[mcpActionKey(item.server_id)]
-    const testing = Object.hasOwn(pendingActions, mcpTestKey(item.server_id))
-    const resultKey = testResultKey('desktop', item.server_id)
-    return (
-      <div className="flex justify-end gap-1">
-        <TestResultPopover
-          message={item.test_message}
-          onOpenChange={(open) => onResultOpenChange(resultKey, open)}
-          open={openResultKey === resultKey}
-          severity={
-            item.test_ok === null ? null : item.test_ok ? 'success' : 'error'
-          }
-        >
-          <Button
-            aria-label={t('refreshCatalog')}
-            disabled={testing}
-            onClick={() => callbacks.current.onTest(item.server, 'desktop')}
-            size="icon-sm"
-            title={t('refreshCatalog')}
-            type="button"
-            variant="ghost"
-          >
-            {testing ? (
-              <LoaderCircle className="animate-spin" />
-            ) : (
-              <RefreshCw />
-            )}
-          </Button>
-        </TestResultPopover>
-        {item.server.auth_mode === 'oauth' ? (
-          <Button
-            aria-label={t('oauthManage')}
-            disabled={Boolean(action)}
-            onClick={() => callbacks.current.onOAuth?.(item.server)}
-            size="icon-sm"
-            title={t('oauthManage')}
-            type="button"
-            variant="ghost"
-          >
-            <KeyRound />
-          </Button>
-        ) : null}
-        <Button
-          aria-label={t('edit')}
-          disabled={Boolean(action)}
-          onClick={() => callbacks.current.onEdit(item.server)}
-          size="icon-sm"
-          title={t('edit')}
-          type="button"
-          variant="ghost"
-        >
-          <Pencil />
-        </Button>
-        <Button
-          aria-label={t('delete')}
-          disabled={Boolean(action)}
-          onClick={() => callbacks.current.onDelete(item.server)}
-          size="icon-sm"
-          title={t('delete')}
-          type="button"
-          variant="ghost"
-        >
-          {action === 'delete' ? (
-            <LoaderCircle className="animate-spin" />
-          ) : (
-            <Trash2 />
-          )}
-        </Button>
-      </div>
-    )
-  }
-
-  const columns = useMemo<Array<DataTableColumnDef<McpServerListItemView>>>(
-    () => [
-      {
-        id: 'name',
-        header: t('name'),
-        cell: ({ row }) => renderName(row.original),
-      },
-      {
-        id: 'status',
-        header: t('status'),
-        cell: ({ row }) => renderStatus(row.original),
-      },
-      {
-        id: 'actions',
-        header: () => <span className="sr-only">{t('edit')}</span>,
-        cell: ({ row }) => renderActions(row.original),
-      },
-    ],
-    [openResultKey, pendingActions, t],
+  const { mode } = useThemeMode()
+  const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
+  const registerTrigger = useCallback(
+    (serverId: string, node: HTMLButtonElement | null) => {
+      if (node) triggerRefs.current.set(serverId, node)
+      else triggerRefs.current.delete(serverId)
+    },
+    [],
   )
+  const getTrigger = useCallback(
+    (serverId: string) => triggerRefs.current.get(serverId) ?? null,
+    [],
+  )
+
+  const menuValue: McpMenuValue = {
+    getTrigger,
+    mode,
+    onDelete,
+    onEdit,
+    onOAuth,
+    onResultOpenChange,
+    onTest,
+    onToggle,
+    openResultKey,
+    pendingActions,
+    registerTrigger,
+    t,
+  }
+
+  const columns = useMemo(() => mcpColumns(t), [t])
 
   return (
     <section aria-busy={busy} className="grid min-w-0 gap-3">
-      <DataTable
-        columns={columns}
-        data={items}
-        emptyLabel={t('noMcpServer')}
-        getRowId={(item) => item.server_id}
-        label={t('mcp')}
-        loading={busy}
-        rowAttributes={(item) => ({ 'data-mcp-server-row': item.server_id })}
-      />
+      <McpMenuContext.Provider value={menuValue}>
+        <DataTable
+          columns={columns}
+          data={items}
+          emptyLabel={t('noMcpServer')}
+          getRowId={(item) => item.server_id}
+          label={t('mcp')}
+          loading={busy}
+          rowAttributes={(item) => ({ 'data-mcp-server-row': item.server_id })}
+          wrapRow={(item, rowElement) => (
+            <McpRowMenu item={item}>{rowElement}</McpRowMenu>
+          )}
+        />
+      </McpMenuContext.Provider>
       <TablePagination
         first={first}
         onChange={onPageChange}

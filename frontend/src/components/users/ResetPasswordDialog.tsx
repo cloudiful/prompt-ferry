@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ComponentProps } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { LoaderCircle } from 'lucide-react'
 import type { User } from '@/generated/admin-api'
@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label'
 import { useLocale } from '@/lib/i18n'
 
 type ResetPasswordDialogProps = {
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   onSubmit: (password: string) => void
   open: boolean
@@ -23,6 +24,7 @@ type ResetPasswordDialogProps = {
 }
 
 export function ResetPasswordDialog({
+  onCloseAutoFocus,
   onOpenChange,
   onSubmit,
   open,
@@ -46,6 +48,7 @@ export function ResetPasswordDialog({
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (pending) event.preventDefault()
         }}

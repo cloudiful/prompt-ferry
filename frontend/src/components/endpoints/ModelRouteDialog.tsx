@@ -8,7 +8,7 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ComponentProps } from 'react'
 import type { NativeApi, ProviderEndpoint, User } from '@/generated/admin-api'
 import { createEmptyModelRouteForm } from '@/admin-mappers/forms/model-route'
 import type { ModelRouteForm, ModelRouteTargetForm } from '@/models'
@@ -67,6 +67,7 @@ type ModelRouteDialogProps = {
   endpoints: ProviderEndpoint[]
   endpointOptions: EndpointOption[]
   initialForm: ModelRouteForm
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   onSave: (form: ModelRouteForm) => void | Promise<void>
   open: boolean
@@ -79,6 +80,7 @@ export function ModelRouteDialog({
   endpoints,
   endpointOptions,
   initialForm,
+  onCloseAutoFocus,
   onOpenChange,
   onSave,
   open,
@@ -230,6 +232,7 @@ export function ModelRouteDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-h-[min(94vh,58rem)] overflow-y-auto sm:max-w-[min(64rem,calc(100vw_-_2rem))]"
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (savePending) event.preventDefault()
         }}

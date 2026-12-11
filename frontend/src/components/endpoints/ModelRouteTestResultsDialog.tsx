@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import type { ModelRouteTestTargetResult } from '@/generated/admin-api'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,12 +11,14 @@ import {
 import { useLocale } from '@/lib/i18n'
 
 type ModelRouteTestResultsDialogProps = {
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   open: boolean
   results: ModelRouteTestTargetResult[]
 }
 
 export function ModelRouteTestResultsDialog({
+  onCloseAutoFocus,
   onOpenChange,
   open,
   results,
@@ -24,7 +27,10 @@ export function ModelRouteTestResultsDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-h-[min(90vh,48rem)] max-w-2xl overflow-y-auto">
+      <DialogContent
+        className="max-h-[min(90vh,48rem)] max-w-2xl overflow-y-auto"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t('modelRouteTestDetails')}</DialogTitle>
         </DialogHeader>

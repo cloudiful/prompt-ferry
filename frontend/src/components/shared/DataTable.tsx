@@ -5,7 +5,7 @@ import {
   type ColumnDef,
   type RowData,
 } from '@tanstack/react-table'
-import { DataTableView } from '@cloudiful/ui/table'
+import { DataTableView, type DataTableRowWrapper } from '@cloudiful/ui/table'
 import { useLocale } from '@/lib/i18n'
 import { useThemeMode } from '@/lib/theme'
 
@@ -50,6 +50,12 @@ export type DataTableProps<TData extends RowData> = {
    * the card and the table row render the same record.
    */
   renderCard?: (row: TData) => ReactNode
+  wrapRow?: (
+    row: TData,
+    rowElement: Parameters<
+      DataTableRowWrapper<typeof dataTableFeatures, TData>
+    >[1],
+  ) => ReturnType<DataTableRowWrapper<typeof dataTableFeatures, TData>>
 }
 
 /**
@@ -75,6 +81,7 @@ export function DataTable<TData extends RowData>({
   cellAttributes,
   tableAttributes,
   renderCard,
+  wrapRow,
 }: DataTableProps<TData>) {
   const { t } = useLocale()
   const { mode } = useThemeMode()
@@ -107,6 +114,11 @@ export function DataTable<TData extends RowData>({
       table={table}
       tableProps={{ className, ...tableAttributes }}
       theme={mode}
+      wrapRow={
+        wrapRow
+          ? (row, rowElement) => wrapRow(row.original, rowElement)
+          : undefined
+      }
     />
   )
 

@@ -1,8 +1,33 @@
-import { useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { KeyRound, LoaderCircle, Save, Trash2 } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+  MenuTriggerButton,
+  RowContextMenuTrigger,
+  type RowContextMenuTriggerProps,
+} from '@cloudiful/ui/menu'
+import type { CellContext } from '@tanstack/react-table'
 import type { User, UserUpdate } from '@/generated/admin-api'
 import {
   DataTable,
+  dataTableFeatures,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import { TablePagination } from '@/components/shared/TablePagination'
@@ -10,7 +35,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import type { PendingActions } from '@/lib/async-action'
-import { useLocale } from '@/lib/i18n'
+import { useLocale, type Translate } from '@/lib/i18n'
+import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import { userActionKey } from '@/models/users'
 import {
   STANDARD_PAGE_SIZE_OPTIONS,
@@ -23,13 +49,346 @@ type UsersTableProps = {
   first: number
   loading: boolean
   onDeleteUser: (user: User) => void
-  onOpenResetPassword: (user: User) => void
+  onOpenResetPassword: (user: User, trigger?: HTMLButtonElement | null) => void
   onPage: (change: TablePageChange) => void
   onSaveUser: (userId: number, body: UserUpdate) => Promise<boolean>
   pendingActions: PendingActions
   rows: number
   total: number
   users: User[]
+}
+
+type UsersMenuValue = {
+  getTrigger: (userId: number) => HTMLButtonElement | null
+  mode: ThemeMode
+  onDeleteUser: (user: User) => void
+  onOpenResetPassword: (user: User, trigger?: HTMLButtonElement | null) => void
+  onSaveUser: (user: User) => void
+  pendingActions: PendingActions
+  registerTrigger: (userId: number, node: HTMLButtonElement | null) => void
+  t: Translate
+  updateDraft: <K extends keyof UserDraft>(
+    user: User,
+    field: K,
+    value: UserDraft[K],
+  ) => void
+  valuesFor: (user: User) => UserDraft
+}
+
+const UsersMenuContext = createContext<UsersMenuValue | null>(null)
+
+function useUsersMenu(): UsersMenuValue {
+  const value = useContext(UsersMenuContext)
+  if (!value) throw new Error('UsersMenuContext is missing')
+  return value
+}
+
+type UserMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
+
+type UserCell = CellContext<typeof dataTableFeatures, User, unknown>
+
+function UserMenuItems({
+  Item,
+  getTrigger,
+  item,
+}: {
+  Item: UserMenuItem
+  getTrigger?: () => HTMLButtonElement | null
+  item: User
+}) {
+  const menu = useUsersMenu()
+  const pending = menu.pendingActions[userActionKey(item.user_id)] ?? null
+  const resolveTrigger = getTrigger ?? (() => menu.getTrigger(item.user_id))
+  return (
+    <>
+      <Item
+        disabled={pending !== null}
+        onSelect={() => menu.onOpenResetPassword(item, resolveTrigger())}
+      >
+        {pending === 'reset' ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <KeyRound aria-hidden="true" />
+        )}
+        {menu.t('resetPassword')}
+      </Item>
+      <Item
+        data-variant="destructive"
+        disabled={pending !== null}
+        onSelect={() => menu.onDeleteUser(item)}
+      >
+        {pending === 'delete' ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <Trash2 aria-hidden="true" />
+        )}
+        {menu.t('delete')}
+      </Item>
+    </>
+  )
+}
+
+function UserRowMenu({
+  children,
+  getTrigger,
+  item,
+}: {
+  children: RowContextMenuTriggerProps['children']
+  getTrigger?: () => HTMLButtonElement | null
+  item: User
+}) {
+  const menu = useUsersMenu()
+  return (
+    <ContextMenu>
+      <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
+      <ContextMenuPortal>
+        <ContextMenuContent data-theme={menu.mode}>
+          <UserMenuItems
+            Item={ContextMenuItem}
+            getTrigger={getTrigger}
+            item={item}
+          />
+        </ContextMenuContent>
+      </ContextMenuPortal>
+    </ContextMenu>
+  )
+}
+
+function UserMenuTrigger({
+  getTrigger,
+  item,
+  register = true,
+  triggerRef: externalTriggerRef,
+}: {
+  getTrigger?: () => HTMLButtonElement | null
+  item: User
+  register?: boolean
+  triggerRef?: RefObject<HTMLButtonElement | null>
+}) {
+  const menu = useUsersMenu()
+  const localTriggerRef = useRef<HTMLButtonElement>(null)
+  const triggerRef = externalTriggerRef ?? localTriggerRef
+  useEffect(() => {
+    if (!register) return
+    menu.registerTrigger(item.user_id, triggerRef.current)
+    return () => menu.registerTrigger(item.user_id, null)
+  }, [item.user_id, menu.registerTrigger, register, triggerRef])
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <MenuTriggerButton
+          aria-label={`${menu.t('actions')} ${item.login_name}`}
+          data-theme={menu.mode}
+          ref={triggerRef}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent
+          data-theme={menu.mode}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <UserMenuItems
+            Item={DropdownMenuItem}
+            getTrigger={getTrigger ?? (() => triggerRef.current)}
+            item={item}
+          />
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenu>
+  )
+}
+
+function UserDisplayNameField({
+  item,
+  mobile = false,
+}: {
+  item: User
+  mobile?: boolean
+}) {
+  const menu = useUsersMenu()
+  const pending = menu.pendingActions[userActionKey(item.user_id)] ?? null
+  return (
+    <Input
+      aria-label={menu.t('displayName')}
+      className={mobile ? 'min-w-0' : 'min-w-32'}
+      disabled={pending !== null}
+      onChange={(event) =>
+        menu.updateDraft(item, 'display_name', event.currentTarget.value)
+      }
+      title={menu.valuesFor(item).display_name}
+      value={menu.valuesFor(item).display_name}
+    />
+  )
+}
+
+function UserAdminField({ item }: { item: User }) {
+  const menu = useUsersMenu()
+  const pending = menu.pendingActions[userActionKey(item.user_id)] ?? null
+  return (
+    <Checkbox
+      aria-label={menu.t('userAdminToggle', { name: item.login_name })}
+      checked={menu.valuesFor(item).is_admin}
+      disabled={pending !== null}
+      onCheckedChange={(checked) =>
+        menu.updateDraft(item, 'is_admin', checked === true)
+      }
+    />
+  )
+}
+
+function UserActiveField({ item }: { item: User }) {
+  const menu = useUsersMenu()
+  const pending = menu.pendingActions[userActionKey(item.user_id)] ?? null
+  return (
+    <Checkbox
+      aria-label={menu.t('userActiveToggle', { name: item.login_name })}
+      checked={menu.valuesFor(item).is_active}
+      disabled={pending !== null}
+      onCheckedChange={(checked) =>
+        menu.updateDraft(item, 'is_active', checked === true)
+      }
+    />
+  )
+}
+
+function UserSaveButton({ item, mobile }: { item: User; mobile: boolean }) {
+  const menu = useUsersMenu()
+  const pending = menu.pendingActions[userActionKey(item.user_id)] ?? null
+  return (
+    <Button
+      aria-label={menu.t('save')}
+      className={mobile ? 'min-w-0' : ''}
+      disabled={pending !== null}
+      onClick={() => menu.onSaveUser(item)}
+      size="sm"
+      type="button"
+      variant="ghost"
+    >
+      {pending === 'save' ? (
+        <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+      ) : (
+        <Save aria-hidden="true" />
+      )}
+      {mobile && <span>{menu.t('save')}</span>}
+    </Button>
+  )
+}
+
+function UserLoginCell({ cell }: { cell: UserCell }) {
+  return (
+    <div
+      className="max-w-64 whitespace-normal break-all font-semibold break-all"
+      data-user-login={cell.row.original.user_id}
+      title={cell.row.original.login_name}
+    >
+      {cell.row.original.login_name}
+    </div>
+  )
+}
+
+function UserDisplayNameCell({ cell }: { cell: UserCell }) {
+  return <UserDisplayNameField item={cell.row.original} />
+}
+
+function UserAdminCell({ cell }: { cell: UserCell }) {
+  return <UserAdminField item={cell.row.original} />
+}
+
+function UserActiveCell({ cell }: { cell: UserCell }) {
+  return <UserActiveField item={cell.row.original} />
+}
+
+function UserActionsCell({ cell }: { cell: UserCell }) {
+  const item = cell.row.original
+  return (
+    <div
+      className="flex flex-wrap items-center justify-end gap-1"
+      data-user-actions={item.user_id}
+    >
+      <UserSaveButton item={item} mobile={false} />
+      <UserMenuTrigger item={item} />
+    </div>
+  )
+}
+
+const userColumns = (t: Translate): Array<DataTableColumnDef<User>> => [
+  {
+    id: 'login_name',
+    header: t('user'),
+    cell: (cell) => <UserLoginCell cell={cell} />,
+  },
+  {
+    id: 'display_name',
+    header: t('displayName'),
+    cell: (cell) => <UserDisplayNameCell cell={cell} />,
+  },
+  {
+    id: 'is_admin',
+    header: t('adminShort'),
+    cell: (cell) => <UserAdminCell cell={cell} />,
+  },
+  {
+    id: 'is_active',
+    header: t('active'),
+    cell: (cell) => <UserActiveCell cell={cell} />,
+  },
+  {
+    id: 'actions',
+    header: () => <span className="sr-only">{t('actions')}</span>,
+    cell: (cell) => <UserActionsCell cell={cell} />,
+  },
+]
+
+function UserCard({ item }: { item: User }) {
+  const menu = useUsersMenu()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  return (
+    <UserRowMenu getTrigger={() => triggerRef.current} item={item}>
+      <article
+        className="grid min-w-0 gap-3 rounded-lg border bg-card p-3"
+        data-user-row={item.user_id}
+      >
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="grid min-w-0 gap-1">
+            <div
+              className="break-all text-sm font-semibold"
+              data-user-login={item.user_id}
+            >
+              {item.login_name}
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {menu.t('id')} {item.user_id}
+            </div>
+          </div>
+          <UserMenuTrigger
+            getTrigger={() => triggerRef.current}
+            item={item}
+            register={false}
+            triggerRef={triggerRef}
+          />
+        </div>
+        <div className="grid gap-2">
+          <UserDisplayNameField item={item} mobile />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <label className="inline-flex min-h-8 items-center gap-2 text-xs">
+              <UserAdminField item={item} />
+              {menu.t('adminShort')}
+            </label>
+            <label className="inline-flex min-h-8 items-center gap-2 text-xs">
+              <UserActiveField item={item} />
+              {menu.t('active')}
+            </label>
+          </div>
+        </div>
+        <div
+          className="flex flex-wrap items-center justify-end gap-1"
+          data-user-actions={item.user_id}
+        >
+          <UserSaveButton item={item} mobile />
+        </div>
+      </article>
+    </UserRowMenu>
+  )
 }
 
 export function UsersTable({
@@ -45,7 +404,20 @@ export function UsersTable({
   users,
 }: UsersTableProps) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
   const [drafts, setDrafts] = useState<Record<number, UserDraft>>({})
+  const triggerRefs = useRef(new Map<number, HTMLButtonElement>())
+  const registerTrigger = useCallback(
+    (userId: number, node: HTMLButtonElement | null) => {
+      if (node) triggerRefs.current.set(userId, node)
+      else triggerRefs.current.delete(userId)
+    },
+    [],
+  )
+  const getTrigger = useCallback(
+    (userId: number) => triggerRefs.current.get(userId) ?? null,
+    [],
+  )
   const callbacks = useRef({ onDeleteUser, onOpenResetPassword, onSaveUser })
   callbacks.current = { onDeleteUser, onOpenResetPassword, onSaveUser }
 
@@ -77,10 +449,6 @@ export function UsersTable({
     }))
   }
 
-  function rowPending(user: User): string | null {
-    return pendingActions[userActionKey(user.user_id)] ?? null
-  }
-
   async function save(user: User): Promise<void> {
     const values = valuesFor(user)
     const saved = await callbacks.current.onSaveUser(user.user_id, {
@@ -97,184 +465,20 @@ export function UsersTable({
     }
   }
 
-  function renderDisplayName(user: User, mobile = false) {
-    const pending = rowPending(user)
-    return (
-      <Input
-        aria-label={t('displayName')}
-        className={mobile ? 'min-w-0' : 'min-w-32'}
-        disabled={pending !== null}
-        onChange={(event) =>
-          updateDraft(user, 'display_name', event.currentTarget.value)
-        }
-        title={valuesFor(user).display_name}
-        value={valuesFor(user).display_name}
-      />
-    )
+  const menuValue: UsersMenuValue = {
+    getTrigger,
+    mode,
+    onDeleteUser,
+    onOpenResetPassword,
+    onSaveUser: (user: User) => void save(user),
+    pendingActions,
+    registerTrigger,
+    t,
+    updateDraft,
+    valuesFor,
   }
 
-  function renderAdminCheckbox(user: User) {
-    const pending = rowPending(user)
-    return (
-      <Checkbox
-        aria-label={t('userAdminToggle', { name: user.login_name })}
-        checked={valuesFor(user).is_admin}
-        disabled={pending !== null}
-        onCheckedChange={(checked) =>
-          updateDraft(user, 'is_admin', checked === true)
-        }
-      />
-    )
-  }
-
-  function renderActiveCheckbox(user: User) {
-    const pending = rowPending(user)
-    return (
-      <Checkbox
-        aria-label={t('userActiveToggle', { name: user.login_name })}
-        checked={valuesFor(user).is_active}
-        disabled={pending !== null}
-        onCheckedChange={(checked) =>
-          updateDraft(user, 'is_active', checked === true)
-        }
-      />
-    )
-  }
-
-  function renderActions(user: User, mobile = false) {
-    const pending = rowPending(user)
-    const buttonClass = mobile ? 'min-w-0' : ''
-    return (
-      <div
-        className="flex flex-wrap items-center justify-end gap-1"
-        data-user-actions={user.user_id}
-      >
-        <Button
-          aria-label={t('resetPassword')}
-          className={buttonClass}
-          disabled={pending !== null}
-          onClick={() => callbacks.current.onOpenResetPassword(user)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {pending === 'reset' ? (
-            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <KeyRound aria-hidden="true" />
-          )}
-          {mobile && <span>{t('resetPassword')}</span>}
-        </Button>
-        <Button
-          aria-label={t('save')}
-          className={buttonClass}
-          disabled={pending !== null}
-          onClick={() => void save(user)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {pending === 'save' ? (
-            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <Save aria-hidden="true" />
-          )}
-          {mobile && <span>{t('save')}</span>}
-        </Button>
-        <Button
-          aria-label={t('delete')}
-          className={`text-destructive ${buttonClass}`}
-          disabled={pending !== null}
-          onClick={() => callbacks.current.onDeleteUser(user)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {pending === 'delete' ? (
-            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-          ) : (
-            <Trash2 aria-hidden="true" />
-          )}
-          {mobile && <span>{t('delete')}</span>}
-        </Button>
-      </div>
-    )
-  }
-
-  const columns = useMemo<Array<DataTableColumnDef<User>>>(
-    () => [
-      {
-        id: 'login_name',
-        header: t('user'),
-        cell: ({ row }) => (
-          <div
-            className="max-w-64 whitespace-normal break-all font-semibold break-all"
-            data-user-login={row.original.user_id}
-            title={row.original.login_name}
-          >
-            {row.original.login_name}
-          </div>
-        ),
-      },
-      {
-        id: 'display_name',
-        header: t('displayName'),
-        cell: ({ row }) => renderDisplayName(row.original),
-      },
-      {
-        id: 'is_admin',
-        header: t('adminShort'),
-        cell: ({ row }) => renderAdminCheckbox(row.original),
-      },
-      {
-        id: 'is_active',
-        header: t('active'),
-        cell: ({ row }) => renderActiveCheckbox(row.original),
-      },
-      {
-        id: 'actions',
-        header: () => <span className="sr-only">{t('save')}</span>,
-        cell: ({ row }) => renderActions(row.original),
-      },
-    ],
-    // The draft state and the pending actions drive the cell content.
-    [drafts, pendingActions, t],
-  )
-
-  function renderCard(user: User) {
-    return (
-      <article
-        className="grid min-w-0 gap-3 rounded-lg border bg-card p-3"
-        data-user-row={user.user_id}
-      >
-        <div className="grid min-w-0 gap-1">
-          <div
-            className="break-all text-sm font-semibold"
-            data-user-login={user.user_id}
-          >
-            {user.login_name}
-          </div>
-          <div className="text-xs text-muted-foreground">
-            {t('id')} {user.user_id}
-          </div>
-        </div>
-        <div className="grid gap-2">
-          {renderDisplayName(user, true)}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <label className="inline-flex min-h-8 items-center gap-2 text-xs">
-              {renderAdminCheckbox(user)}
-              {t('adminShort')}
-            </label>
-            <label className="inline-flex min-h-8 items-center gap-2 text-xs">
-              {renderActiveCheckbox(user)}
-              {t('active')}
-            </label>
-          </div>
-        </div>
-        {renderActions(user, true)}
-      </article>
-    )
-  }
+  const columns = useMemo(() => userColumns(t), [t])
 
   return (
     <section className="grid min-w-0 max-w-full gap-3">
@@ -288,14 +492,19 @@ export function UsersTable({
           {t('noUser')}
         </div>
       ) : (
-        <DataTable
-          columns={columns}
-          data={users}
-          getRowId={(user) => String(user.user_id)}
-          label={t('user')}
-          renderCard={renderCard}
-          rowAttributes={(user) => ({ 'data-user-row': user.user_id })}
-        />
+        <UsersMenuContext.Provider value={menuValue}>
+          <DataTable
+            columns={columns}
+            data={users}
+            getRowId={(user) => String(user.user_id)}
+            label={t('user')}
+            renderCard={(user) => <UserCard item={user} />}
+            rowAttributes={(user) => ({ 'data-user-row': user.user_id })}
+            wrapRow={(user, rowElement) => (
+              <UserRowMenu item={user}>{rowElement}</UserRowMenu>
+            )}
+          />
+        </UsersMenuContext.Provider>
       )}
       <TablePagination
         first={first}
