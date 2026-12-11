@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -50,6 +50,7 @@ import {
 export type TokenPlanUsageDialogProps = {
   endpointId: string
   endpointName: string
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onError: (cause: unknown) => void
   onOpenChange: (open: boolean) => void
   open: boolean
@@ -136,6 +137,7 @@ function keyedValue(label: string, value: string) {
 export function TokenPlanUsageDialog({
   endpointId,
   endpointName,
+  onCloseAutoFocus,
   onError,
   onOpenChange,
   open,
@@ -177,7 +179,10 @@ export function TokenPlanUsageDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(calc(100vw_-_2rem),72rem)] sm:p-6">
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(calc(100vw_-_2rem),72rem)] sm:p-6"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader className="min-w-0 shrink-0 pr-8">
           <DialogTitle className="break-words">
             {t('tokenPlanUsage')} / {endpointName}

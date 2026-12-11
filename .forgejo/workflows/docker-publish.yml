@@ -20,7 +20,7 @@ jobs:
       builds: >-
         [{"platform":"linux/amd64","runner":"aio"}]
       dockerfile_mode: builtin
-      frontend_install_args: '["--minimum-release-age=604800"]'
+      frontend_install_args: '["--minimum-release-age=259200"]'
       build_command: >-
         CARGO_TERM_COLOR=always
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256

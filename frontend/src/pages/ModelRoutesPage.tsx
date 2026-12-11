@@ -89,6 +89,8 @@ export function ModelRoutesPage() {
   const dialogOpenRef = useRef(false)
   const dialogRuleIdRef = useRef<string | null>(null)
   const dialogGenerationRef = useRef(0)
+  const editReturnTargetRef = useRef<HTMLButtonElement | null>(null)
+  const detailsReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
 
   firstRef.current = first
@@ -241,21 +243,30 @@ export function ModelRoutesPage() {
     setOpenTestResultKey((current) => (current === key ? null : current))
   }
 
-  function showModelRouteDetails(ruleId: string): void {
+  function showModelRouteDetails(
+    ruleId: string,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    detailsReturnTargetRef.current = trigger ?? null
     setOpenTestResultKey(null)
     setDetailsRuleId(ruleId)
   }
 
   function openCreateDialog(): void {
+    editReturnTargetRef.current = null
     dialogGenerationRef.current += 1
     dialogRuleIdRef.current = null
     dialogOpenRef.current = true
     setDialogForm(createEmptyModelRouteForm())
   }
 
-  function openEditDialog(ruleId: string): void {
+  function openEditDialog(
+    ruleId: string,
+    trigger?: HTMLButtonElement | null,
+  ): void {
     const route = routes.find((item) => item.rule_id === ruleId)
     if (!route) return
+    editReturnTargetRef.current = trigger ?? null
     dialogGenerationRef.current += 1
     dialogRuleIdRef.current = ruleId
     dialogOpenRef.current = true
@@ -575,6 +586,14 @@ export function ModelRoutesPage() {
           }))}
           initialForm={dialogForm}
           key={dialogGenerationRef.current}
+          onCloseAutoFocus={(event) => {
+            const target = editReturnTargetRef.current
+            editReturnTargetRef.current = null
+            if (target?.isConnected) {
+              event.preventDefault()
+              target.focus({ preventScroll: true })
+            }
+          }}
           onOpenChange={changeDialogOpen}
           onSave={(form) => void submitModelRoute(form)}
           open={dialogOpenRef.current}
@@ -587,6 +606,14 @@ export function ModelRoutesPage() {
       ) : null}
       {readOnly ? null : (
         <ModelRouteTestResultsDialog
+          onCloseAutoFocus={(event) => {
+            const target = detailsReturnTargetRef.current
+            detailsReturnTargetRef.current = null
+            if (target?.isConnected) {
+              event.preventDefault()
+              target.focus({ preventScroll: true })
+            }
+          }}
           onOpenChange={(open) => {
             if (!open) setDetailsRuleId(null)
           }}

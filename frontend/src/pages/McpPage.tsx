@@ -111,6 +111,7 @@ export function McpPage() {
   const dialogOpenRef = useRef(false)
   const dialogServerIdRef = useRef<string | null>(null)
   const dialogGenerationRef = useRef(0)
+  const editReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
   const oauthPopupsRef = useRef(new Map<string, OwnedOAuthPopup>())
   const mountedRef = useRef(true)
@@ -253,6 +254,7 @@ export function McpPage() {
   }
 
   function openCreateDialog(): void {
+    editReturnTargetRef.current = null
     dialogGenerationRef.current += 1
     dialogServerIdRef.current = null
     dialogOpenRef.current = true
@@ -268,7 +270,11 @@ export function McpPage() {
     setDialogOpen(true)
   }
 
-  function openEditDialog(server: McpServer): void {
+  function openEditDialog(
+    server: McpServer,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    editReturnTargetRef.current = trigger ?? null
     dialogGenerationRef.current += 1
     dialogServerIdRef.current = server.server_id
     dialogOpenRef.current = true
@@ -690,6 +696,14 @@ export function McpPage() {
           initialForm={dialogInitialForm}
           isAdmin={isAdmin}
           key={dialogGenerationRef.current}
+          onCloseAutoFocus={(event) => {
+            const target = editReturnTargetRef.current
+            editReturnTargetRef.current = null
+            if (target?.isConnected) {
+              event.preventDefault()
+              target.focus({ preventScroll: true })
+            }
+          }}
           onOAuthConnect={connectOAuth}
           onOAuthDisconnect={disconnectOAuth}
           oauthPending={asyncAction.isPending(

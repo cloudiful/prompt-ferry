@@ -1,4 +1,18 @@
+import { useRef } from 'react'
 import { Gauge, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+  MenuTriggerButton,
+  RowContextMenuTrigger,
+} from '@cloudiful/ui/menu'
 import { Badge } from '@/components/ui/badge'
 import { QuotaBadges } from '@/components/endpoints/QuotaBadges'
 import { ProviderIcon } from '@/components/providers/ProviderIcon'
@@ -10,6 +24,7 @@ import {
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
 import { useLocale } from '@/lib/i18n'
+import { useThemeMode } from '@/lib/theme'
 import { isQuotaEligible } from '@/models/endpoints/quota'
 import {
   endpointActionKey,
@@ -20,16 +35,21 @@ import {
 type EndpointMobileCardProps = {
   item: EndpointListItemView
   onDelete: (endpointId: string) => void
-  onEdit: (endpointId: string) => void
+  onEdit: (endpointId: string, trigger?: HTMLButtonElement | null) => void
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (endpointId: string, surface: TestResultSurface) => void
-  onTokenPlanUsage: (endpointId: string) => void
+  onTokenPlanUsage: (
+    endpointId: string,
+    trigger?: HTMLButtonElement | null,
+  ) => void
   onToggle: (endpointId: string, enabled: boolean) => void
   openResultKey: string | null
   pendingActions: Readonly<Record<string, string>>
   // The read-only view shows the same record without the management controls.
   readOnly?: boolean
 }
+
+type EndpointCardMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 
 export function EndpointMobileCard({
   item,
@@ -44,6 +64,8 @@ export function EndpointMobileCard({
   readOnly = false,
 }: EndpointMobileCardProps) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const rowKey = endpointActionKey(item.endpoint_id)
   const probeKey = networkTestKey('endpoint', item.endpoint_id)
   const rowPending = Object.hasOwn(pendingActions, rowKey)
@@ -51,7 +73,54 @@ export function EndpointMobileCard({
   const probePending = Object.hasOwn(pendingActions, probeKey)
   const resultKey = testResultKey('mobile', item.endpoint_id)
 
-  return (
+  function renderMenuItems(Item: EndpointCardMenuItem) {
+    return (
+      <>
+        <Item
+          disabled={probePending}
+          onSelect={() => onTest(item.endpoint_id, 'mobile')}
+        >
+          {probePending ? (
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+          ) : (
+            <RefreshCw aria-hidden="true" className="size-4" />
+          )}
+          {t('test')}
+        </Item>
+        {isQuotaEligible(item) ? (
+          <Item
+            onSelect={() =>
+              onTokenPlanUsage(item.endpoint_id, triggerRef.current)
+            }
+          >
+            <Gauge aria-hidden="true" className="size-4" />
+            {t('tokenPlanUsage')}
+          </Item>
+        ) : null}
+        <Item
+          disabled={rowPending}
+          onSelect={() => onEdit(item.endpoint_id, triggerRef.current)}
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+          {t('edit')}
+        </Item>
+        <Item
+          data-variant="destructive"
+          disabled={rowPending}
+          onSelect={() => onDelete(item.endpoint_id)}
+        >
+          {rowOrigin === 'delete' ? (
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+          ) : (
+            <Trash2 aria-hidden="true" className="size-4" />
+          )}
+          {t('delete')}
+        </Item>
+      </>
+    )
+  }
+
+  const card = (
     <article
       className="grid min-w-0 gap-3 rounded-xl border bg-card p-3"
       data-endpoint-card={item.endpoint_id}
@@ -67,6 +136,25 @@ export function EndpointMobileCard({
             {item.name}
           </div>
         </div>
+        {readOnly ? null : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <MenuTriggerButton
+                aria-label={`${t('actions')} ${item.name}`}
+                data-theme={mode}
+                ref={triggerRef}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuContent
+                data-theme={mode}
+                onContextMenu={(event) => event.stopPropagation()}
+              >
+                {renderMenuItems(DropdownMenuItem)}
+              </DropdownMenuContent>
+            </DropdownMenuPortal>
+          </DropdownMenu>
+        )}
       </div>
       <div className="grid min-w-0 gap-2 text-sm">
         {item.owner_label ? (
@@ -97,7 +185,9 @@ export function EndpointMobileCard({
                 aria-label={t('endpointEnabledToggle', { name: item.name })}
                 checked={item.enabled}
                 disabled={rowPending}
-                onCheckedChange={(enabled) => onToggle(item.endpoint_id, enabled)}
+                onCheckedChange={(enabled) =>
+                  onToggle(item.endpoint_id, enabled)
+                }
               />
               {rowOrigin === 'toggle' ? (
                 <LoaderCircle
@@ -105,6 +195,22 @@ export function EndpointMobileCard({
                   className="size-4 animate-spin"
                 />
               ) : null}
+              <TestResultPopover
+                anchored
+                message={item.test_message}
+                onOpenChange={(open) => onResultOpenChange(resultKey, open)}
+                open={openResultKey === resultKey}
+                severity={item.test_severity}
+              >
+                <span className="inline-flex size-4 items-center justify-center">
+                  {probePending ? (
+                    <LoaderCircle
+                      aria-label={t('loading')}
+                      className="size-4 animate-spin"
+                    />
+                  ) : null}
+                </span>
+              </TestResultPopover>
             </>
           )}
         </div>
@@ -125,8 +231,8 @@ export function EndpointMobileCard({
           </div>
         ) : null}
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        {isQuotaEligible(item) ? (
+      {readOnly && isQuotaEligible(item) ? (
+        <div className="grid grid-cols-2 gap-2">
           <Button
             aria-label={t('tokenPlanUsage')}
             onClick={() => onTokenPlanUsage(item.endpoint_id)}
@@ -136,55 +242,21 @@ export function EndpointMobileCard({
             <Gauge aria-hidden="true" />
             {t('tokenPlanUsage')}
           </Button>
-        ) : null}
-        {readOnly ? null : (
-          <>
-            <TestResultPopover
-              message={item.test_message}
-              onOpenChange={(open) => onResultOpenChange(resultKey, open)}
-              open={openResultKey === resultKey}
-              severity={item.test_severity}
-            >
-              <Button
-                disabled={probePending}
-                onClick={() => onTest(item.endpoint_id, 'mobile')}
-                type="button"
-                variant="outline"
-              >
-                {probePending ? (
-                  <LoaderCircle className="animate-spin" />
-                ) : (
-                  <RefreshCw className="animate-spin" />
-                )}
-                {t('test')}
-              </Button>
-            </TestResultPopover>
-            <Button
-              disabled={rowPending}
-              onClick={() => onEdit(item.endpoint_id)}
-              type="button"
-              variant="outline"
-            >
-              <Pencil aria-hidden="true" />
-              {t('edit')}
-            </Button>
-            <Button
-              className="col-span-2"
-              disabled={rowPending}
-              onClick={() => onDelete(item.endpoint_id)}
-              type="button"
-              variant="outline"
-            >
-              {rowOrigin === 'delete' ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <Trash2 aria-hidden="true" />
-              )}
-              {t('delete')}
-            </Button>
-          </>
-        )}
-      </div>
+        </div>
+      ) : null}
     </article>
+  )
+
+  if (readOnly) return card
+
+  return (
+    <ContextMenu>
+      <RowContextMenuTrigger>{card}</RowContextMenuTrigger>
+      <ContextMenuPortal>
+        <ContextMenuContent data-theme={mode}>
+          {renderMenuItems(ContextMenuItem)}
+        </ContextMenuContent>
+      </ContextMenuPortal>
+    </ContextMenu>
   )
 }

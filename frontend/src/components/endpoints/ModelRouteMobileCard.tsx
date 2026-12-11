@@ -1,13 +1,27 @@
+import { useRef } from 'react'
 import { LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+  MenuTriggerButton,
+  RowContextMenuTrigger,
+} from '@cloudiful/ui/menu'
 import { Badge } from '@/components/ui/badge'
 import {
   TestResultPopover,
   testResultKey,
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
-import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useLocale } from '@/lib/i18n'
+import { useThemeMode } from '@/lib/theme'
 import {
   modelRouteActionKey,
   type ModelRouteListItemView,
@@ -21,10 +35,10 @@ import { ModelRouteTargetsSummary } from './ModelRouteTargetsSummary'
 type ModelRouteMobileCardProps = {
   item: ModelRouteListItemView
   onDelete: (ruleId: string) => void
-  onEdit: (ruleId: string) => void
+  onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
   onResultOpenChange: (key: string, open: boolean) => void
-  onShowDetails: (ruleId: string) => void
+  onShowDetails: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onToggle: (ruleId: string, enabled: boolean) => void
   onToggleTarget: (ruleId: string, targetId: string, enabled: boolean) => void
   openResultKey: string | null
@@ -32,6 +46,8 @@ type ModelRouteMobileCardProps = {
   // The read-only view shows the same route without the management controls.
   readOnly?: boolean
 }
+
+type ModelRouteCardMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 
 export function ModelRouteMobileCard({
   item,
@@ -47,29 +63,99 @@ export function ModelRouteMobileCard({
   readOnly = false,
 }: ModelRouteMobileCardProps) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const writeKey = modelRouteActionKey(item.rule_id)
   const pending = pendingActions[writeKey]
   const counts = modelRouteTestCounts(item.test_results)
   const resultKey = testResultKey('mobile', item.rule_id)
 
-  return (
+  function renderMenuItems(Item: ModelRouteCardMenuItem) {
+    return (
+      <>
+        <Item
+          disabled={item.testing}
+          onSelect={() => onProbe(item.rule_id, 'mobile')}
+        >
+          {item.testing ? (
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+          ) : (
+            <RefreshCw aria-hidden="true" className="size-4" />
+          )}
+          {t('test')}
+        </Item>
+        {counts.total ? (
+          <Item
+            onSelect={() => onShowDetails(item.rule_id, triggerRef.current)}
+          >
+            {`${t('modelRouteTestDetails')} ${counts.passed}/${counts.total}`}
+          </Item>
+        ) : null}
+        <Item
+          disabled={Boolean(pending)}
+          onSelect={() => onEdit(item.rule_id, triggerRef.current)}
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+          {t('edit')}
+        </Item>
+        <Item
+          data-variant="destructive"
+          disabled={Boolean(pending)}
+          onSelect={() => onDelete(item.rule_id)}
+        >
+          {pending === 'delete' ? (
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+          ) : (
+            <Trash2 aria-hidden="true" className="size-4" />
+          )}
+          {t('delete')}
+        </Item>
+      </>
+    )
+  }
+
+  const card = (
     <article
       className="grid min-w-0 gap-3 rounded-xl border bg-card p-3"
       data-model-route-card={item.rule_id}
     >
-      <div className="grid min-w-0 gap-1">
-        <div
-          className="min-w-0 break-words font-semibold"
-          aria-label={item.model_pattern}
-          title={item.model_pattern}
-        >
-          {item.model_pattern}
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <div
+            className="min-w-0 break-words font-semibold"
+            aria-label={item.model_pattern}
+            title={item.model_pattern}
+          >
+            {item.model_pattern}
+          </div>
+          {readOnly ? (
+            <span
+              className="text-xs text-muted-foreground"
+              data-model-route-scope
+            >
+              {item.scope_label}
+            </span>
+          ) : null}
         </div>
-        {readOnly ? (
-          <span className="text-xs text-muted-foreground" data-model-route-scope>
-            {item.scope_label}
-          </span>
-        ) : null}
+        {readOnly ? null : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <MenuTriggerButton
+                aria-label={`${t('actions')} ${item.model_pattern}`}
+                data-theme={mode}
+                ref={triggerRef}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuContent
+                data-theme={mode}
+                onContextMenu={(event) => event.stopPropagation()}
+              >
+                {renderMenuItems(DropdownMenuItem)}
+              </DropdownMenuContent>
+            </DropdownMenuPortal>
+          </DropdownMenu>
+        )}
       </div>
       <div className="grid min-w-0 gap-1">
         <span className="text-xs font-medium text-muted-foreground">
@@ -106,61 +192,45 @@ export function ModelRouteMobileCard({
             {pending === 'toggle' ? (
               <LoaderCircle
                 aria-label={t('loading')}
-                className="size-4 animate-spin"
+                className="size-4 animate-spin text-muted-foreground"
               />
             ) : null}
+            <TestResultPopover
+              anchored
+              detailLabel={
+                counts.total ? `${counts.passed}/${counts.total}` : undefined
+              }
+              message={item.test_message}
+              onOpenChange={(open) => onResultOpenChange(resultKey, open)}
+              onSelect={() => onShowDetails(item.rule_id)}
+              open={openResultKey === resultKey}
+              severity={item.test_severity}
+            >
+              <span className="inline-flex size-4 items-center justify-center">
+                {item.testing ? (
+                  <LoaderCircle
+                    aria-label={t('loading')}
+                    className="size-4 animate-spin"
+                  />
+                ) : null}
+              </span>
+            </TestResultPopover>
           </>
         )}
       </div>
-      {readOnly ? null : (
-        <div className="grid grid-cols-3 gap-2">
-          <TestResultPopover
-            detailLabel={
-              counts.total ? `${counts.passed}/${counts.total}` : undefined
-            }
-            message={item.test_message}
-            onOpenChange={(open) => onResultOpenChange(resultKey, open)}
-            onSelect={() => onShowDetails(item.rule_id)}
-            open={openResultKey === resultKey}
-            severity={item.test_severity}
-          >
-            <Button
-              disabled={item.testing}
-              onClick={() => onProbe(item.rule_id, 'mobile')}
-              type="button"
-              variant="outline"
-            >
-              {item.testing ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <RefreshCw />
-              )}{' '}
-              {t('test')}
-            </Button>
-          </TestResultPopover>
-          <Button
-            disabled={Boolean(pending)}
-            onClick={() => onEdit(item.rule_id)}
-            type="button"
-            variant="outline"
-          >
-            <Pencil /> {t('edit')}
-          </Button>
-          <Button
-            disabled={Boolean(pending)}
-            onClick={() => onDelete(item.rule_id)}
-            type="button"
-            variant="outline"
-          >
-            {pending === 'delete' ? (
-              <LoaderCircle className="animate-spin" />
-            ) : (
-              <Trash2 />
-            )}{' '}
-            {t('delete')}
-          </Button>
-        </div>
-      )}
     </article>
+  )
+
+  if (readOnly) return card
+
+  return (
+    <ContextMenu>
+      <RowContextMenuTrigger>{card}</RowContextMenuTrigger>
+      <ContextMenuPortal>
+        <ContextMenuContent data-theme={mode}>
+          {renderMenuItems(ContextMenuItem)}
+        </ContextMenuContent>
+      </ContextMenuPortal>
+    </ContextMenu>
   )
 }

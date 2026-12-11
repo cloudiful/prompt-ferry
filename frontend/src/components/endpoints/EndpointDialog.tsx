@@ -1,7 +1,7 @@
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
 import { ArrowLeft, LoaderCircle, Save, Settings2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { EndpointApiKeysEditor } from '@/components/endpoints/EndpointApiKeysEditor'
 import { EndpointProviderFields } from '@/components/endpoints/EndpointProviderFields'
 import { EndpointOAuthSection } from '@/components/endpoints/EndpointOAuthSection'
@@ -40,6 +40,7 @@ type EndpointDialogProps = {
   dialogGeneration: number
   endpointId: string | null
   initialForm: EndpointForm
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   onSubmit: (form: EndpointForm) => void | Promise<void>
   open: boolean
@@ -52,6 +53,7 @@ export function EndpointDialog({
   dialogGeneration,
   endpointId,
   initialForm,
+  onCloseAutoFocus,
   onOpenChange,
   onSubmit,
   open,
@@ -204,6 +206,7 @@ export function EndpointDialog({
     >
       <DialogContent
         className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[min(calc(100vw_-_2rem),64rem)]"
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (pending) event.preventDefault()
         }}

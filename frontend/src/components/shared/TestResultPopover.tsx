@@ -3,6 +3,7 @@ import { AlertTriangle, Check, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
@@ -22,6 +23,7 @@ export function testResultKey(
 }
 
 type TestResultPopoverProps = {
+  anchored?: boolean
   children: ReactNode
   detailLabel?: string
   message: string
@@ -37,6 +39,7 @@ type TestResultPopoverProps = {
  * results of that same test.
  */
 export function TestResultPopover({
+  anchored = false,
   children,
   detailLabel,
   message,
@@ -68,7 +71,11 @@ export function TestResultPopover({
 
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {anchored ? (
+        <PopoverAnchor asChild>{children}</PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+      )}
       <PopoverContent
         align="end"
         className="max-h-[50vh] max-w-[min(22rem,calc(100vw-2rem))] overflow-auto break-words whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]"

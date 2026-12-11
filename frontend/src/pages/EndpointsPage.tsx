@@ -101,6 +101,8 @@ export function EndpointsPage() {
   const dialogOpenRef = useRef(false)
   const dialogEndpointIdRef = useRef<string | null>(null)
   const dialogGenerationRef = useRef(0)
+  const editReturnTargetRef = useRef<HTMLButtonElement | null>(null)
+  const tokenPlanReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
 
   firstRef.current = first
@@ -268,9 +270,15 @@ export function EndpointsPage() {
     setOpenTestResultKey((current) => (current === key ? null : current))
   }
 
-  function openTokenPlanUsage(endpointId: string): void {
+  function openTokenPlanUsage(
+    endpointId: string,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    tokenPlanReturnTargetRef.current = trigger ?? null
     if (readOnly) {
-      const row = catalogEndpoints.find((item) => item.endpoint_id === endpointId)
+      const row = catalogEndpoints.find(
+        (item) => item.endpoint_id === endpointId,
+      )
       if (!row || !isQuotaEligible(row)) return
       setTokenPlanDialogTarget({
         endpointId,
@@ -310,6 +318,7 @@ export function EndpointsPage() {
   }
 
   function openCreateDialog(): void {
+    editReturnTargetRef.current = null
     dialogGenerationRef.current += 1
     dialogEndpointIdRef.current = null
     dialogOpenRef.current = true
@@ -318,9 +327,13 @@ export function EndpointsPage() {
     setDialogOpen(true)
   }
 
-  function openEditDialog(endpointId: string): void {
+  function openEditDialog(
+    endpointId: string,
+    trigger?: HTMLButtonElement | null,
+  ): void {
     const endpoint = endpoints.find((item) => item.endpoint_id === endpointId)
     if (!endpoint) return
+    editReturnTargetRef.current = trigger ?? null
     dialogGenerationRef.current += 1
     dialogEndpointIdRef.current = endpointId
     dialogOpenRef.current = true
@@ -579,7 +592,9 @@ export function EndpointsPage() {
       <EndpointsTable
         first={page?.first ?? first}
         items={items}
-        loading={isAdmin ? endpointPageQuery.isPending : catalogPageQuery.isPending}
+        loading={
+          isAdmin ? endpointPageQuery.isPending : catalogPageQuery.isPending
+        }
         onDelete={(endpointId) => void deleteEndpoint(endpointId)}
         onEdit={openEditDialog}
         onPage={changePage}
@@ -603,6 +618,14 @@ export function EndpointsPage() {
           endpointId={dialogEndpointId}
           initialForm={dialogInitialForm}
           key={dialogGenerationRef.current}
+          onCloseAutoFocus={(event) => {
+            const target = editReturnTargetRef.current
+            editReturnTargetRef.current = null
+            if (target?.isConnected) {
+              event.preventDefault()
+              target.focus({ preventScroll: true })
+            }
+          }}
           onOpenChange={changeDialogOpen}
           onSubmit={(form) => submitEndpoint(form)}
           open={dialogOpen}
@@ -624,6 +647,14 @@ export function EndpointsPage() {
           <TokenPlanUsageDialog
             endpointId={tokenPlanDialogTarget.endpointId}
             endpointName={tokenPlanDialogTarget.endpointName}
+            onCloseAutoFocus={(event) => {
+              const target = tokenPlanReturnTargetRef.current
+              tokenPlanReturnTargetRef.current = null
+              if (target?.isConnected) {
+                event.preventDefault()
+                target.focus({ preventScroll: true })
+              }
+            }}
             onError={reportApiError}
             onOpenChange={changeTokenPlanDialogOpen}
             open

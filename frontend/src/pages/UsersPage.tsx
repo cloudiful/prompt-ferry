@@ -43,6 +43,7 @@ export function UsersPage() {
   const createGenerationRef = useRef(0)
   const resetUserRef = useRef<User | null>(null)
   const resetGenerationRef = useRef(0)
+  const resetReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
 
   firstRef.current = first
@@ -126,6 +127,7 @@ export function UsersPage() {
   }
 
   function openCreateDialog(): void {
+    resetReturnTargetRef.current = null
     createGenerationRef.current += 1
     createOpenRef.current = true
     setCreateOpen(true)
@@ -243,7 +245,11 @@ export function UsersPage() {
     }
   }
 
-  function openResetPasswordDialog(user: User): void {
+  function openResetPasswordDialog(
+    user: User,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    resetReturnTargetRef.current = trigger ?? null
     resetGenerationRef.current += 1
     resetUserRef.current = user
     setResetUser(user)
@@ -349,6 +355,14 @@ export function UsersPage() {
         pending={createPending}
       />
       <ResetPasswordDialog
+        onCloseAutoFocus={(event) => {
+          const target = resetReturnTargetRef.current
+          resetReturnTargetRef.current = null
+          if (target?.isConnected) {
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }
+        }}
         onOpenChange={changeResetDialog}
         onSubmit={(password) => void submitResetPassword(password)}
         open={resetUser !== null}

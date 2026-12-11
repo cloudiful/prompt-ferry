@@ -1,5 +1,27 @@
-import { useMemo } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import { LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+  MenuTriggerButton,
+  RowContextMenuTrigger,
+  type RowContextMenuTriggerProps,
+} from '@cloudiful/ui/menu'
+import type { CellContext } from '@tanstack/react-table'
 import { Badge } from '@/components/ui/badge'
 import {
   TestResultPopover,
@@ -9,11 +31,12 @@ import {
 import { TablePagination } from '@/components/shared/TablePagination'
 import {
   DataTable,
+  dataTableFeatures,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { useLocale } from '@/lib/i18n'
+import { useLocale, type Translate } from '@/lib/i18n'
+import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import {
   modelRouteActionKey,
   type ModelRouteListItemView,
@@ -34,11 +57,11 @@ type ModelRoutesTableProps = {
   items: ModelRouteListItemView[]
   loading: boolean
   onDelete: (ruleId: string) => void
-  onEdit: (ruleId: string) => void
+  onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onPageChange: (change: TablePageChange) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
   onResultOpenChange: (key: string, open: boolean) => void
-  onShowDetails: (ruleId: string) => void
+  onShowDetails: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onToggle: (ruleId: string, enabled: boolean) => void
   onToggleTarget: (ruleId: string, targetId: string, enabled: boolean) => void
   openResultKey: string | null
@@ -47,6 +70,281 @@ type ModelRoutesTableProps = {
   readOnly?: boolean
   rows: number
   total: number
+}
+
+type ModelRoutesMenuValue = {
+  getTrigger: (ruleId: string) => HTMLButtonElement | null
+  mode: ThemeMode
+  onDelete: (ruleId: string) => void
+  onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
+  onProbe: (ruleId: string, surface: TestResultSurface) => void
+  onResultOpenChange: (key: string, open: boolean) => void
+  onShowDetails: (ruleId: string, trigger?: HTMLButtonElement | null) => void
+  onToggle: (ruleId: string, enabled: boolean) => void
+  onToggleTarget: (ruleId: string, targetId: string, enabled: boolean) => void
+  openResultKey: string | null
+  pendingActions: Readonly<Record<string, string>>
+  readOnly: boolean
+  registerTrigger: (ruleId: string, node: HTMLButtonElement | null) => void
+  t: Translate
+}
+
+const ModelRoutesMenuContext = createContext<ModelRoutesMenuValue | null>(null)
+
+function useModelRoutesMenu(): ModelRoutesMenuValue {
+  const value = useContext(ModelRoutesMenuContext)
+  if (!value) throw new Error('ModelRoutesMenuContext is missing')
+  return value
+}
+
+type ModelRouteMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
+
+type ModelRouteCell = CellContext<
+  typeof dataTableFeatures,
+  ModelRouteListItemView,
+  unknown
+>
+
+function ModelRouteMenuItems({
+  Item,
+  item,
+}: {
+  Item: ModelRouteMenuItem
+  item: ModelRouteListItemView
+}) {
+  const menu = useModelRoutesMenu()
+  const pending = menu.pendingActions[modelRouteActionKey(item.rule_id)]
+  const counts = modelRouteTestCounts(item.test_results)
+  return (
+    <>
+      <Item
+        disabled={item.testing}
+        onSelect={() => menu.onProbe(item.rule_id, 'desktop')}
+      >
+        {item.testing ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <RefreshCw aria-hidden="true" className="size-4" />
+        )}
+        {menu.t('test')}
+      </Item>
+      {counts.total ? (
+        <Item
+          onSelect={() =>
+            menu.onShowDetails(item.rule_id, menu.getTrigger(item.rule_id))
+          }
+        >
+          {`${menu.t('modelRouteTestDetails')} ${counts.passed}/${counts.total}`}
+        </Item>
+      ) : null}
+      <Item
+        disabled={Boolean(pending)}
+        onSelect={() =>
+          menu.onEdit(item.rule_id, menu.getTrigger(item.rule_id))
+        }
+      >
+        <Pencil aria-hidden="true" className="size-4" />
+        {menu.t('edit')}
+      </Item>
+      <Item
+        data-variant="destructive"
+        disabled={Boolean(pending)}
+        onSelect={() => menu.onDelete(item.rule_id)}
+      >
+        {pending === 'delete' ? (
+          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+        ) : (
+          <Trash2 aria-hidden="true" className="size-4" />
+        )}
+        {menu.t('delete')}
+      </Item>
+    </>
+  )
+}
+
+function ModelRouteRowMenu({
+  children,
+  item,
+}: {
+  children: RowContextMenuTriggerProps['children']
+  item: ModelRouteListItemView
+}) {
+  const menu = useModelRoutesMenu()
+  return (
+    <ContextMenu>
+      <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
+      <ContextMenuPortal>
+        <ContextMenuContent data-theme={menu.mode}>
+          <ModelRouteMenuItems Item={ContextMenuItem} item={item} />
+        </ContextMenuContent>
+      </ContextMenuPortal>
+    </ContextMenu>
+  )
+}
+
+function ModelRouteMenuTrigger({ item }: { item: ModelRouteListItemView }) {
+  const menu = useModelRoutesMenu()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    menu.registerTrigger(item.rule_id, triggerRef.current)
+    return () => menu.registerTrigger(item.rule_id, null)
+  }, [item.rule_id, menu.registerTrigger])
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <MenuTriggerButton
+          aria-label={`${menu.t('actions')} ${item.model_pattern}`}
+          data-theme={menu.mode}
+          ref={triggerRef}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuContent
+          data-theme={menu.mode}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <ModelRouteMenuItems Item={DropdownMenuItem} item={item} />
+        </DropdownMenuContent>
+      </DropdownMenuPortal>
+    </DropdownMenu>
+  )
+}
+
+function ModelRouteStatusCell({ cell }: { cell: ModelRouteCell }) {
+  const menu = useModelRoutesMenu()
+  const item = cell.row.original
+  if (menu.readOnly) {
+    return (
+      <Badge data-model-route-status={item.enabled ? 'on' : 'off'}>
+        {item.enabled ? menu.t('active') : menu.t('disabled')}
+      </Badge>
+    )
+  }
+  const pending = menu.pendingActions[modelRouteActionKey(item.rule_id)]
+  const counts = modelRouteTestCounts(item.test_results)
+  const resultKey = testResultKey('desktop', item.rule_id)
+  return (
+    <div className="flex items-center gap-2 whitespace-nowrap">
+      <Switch
+        aria-label={`${menu.t('status')} ${item.model_pattern}`}
+        checked={item.enabled}
+        disabled={Boolean(pending)}
+        onCheckedChange={(enabled) => menu.onToggle(item.rule_id, enabled)}
+      />
+      {pending === 'toggle' ? (
+        <LoaderCircle
+          aria-label={menu.t('loading')}
+          className="size-4 animate-spin text-muted-foreground"
+        />
+      ) : null}
+      <TestResultPopover
+        anchored
+        detailLabel={
+          counts.total ? `${counts.passed}/${counts.total}` : undefined
+        }
+        message={item.test_message}
+        onOpenChange={(open) => menu.onResultOpenChange(resultKey, open)}
+        onSelect={() => menu.onShowDetails(item.rule_id)}
+        open={menu.openResultKey === resultKey}
+        severity={item.test_severity}
+      >
+        <span className="inline-flex size-4 items-center justify-center">
+          {item.testing ? (
+            <LoaderCircle
+              aria-label={menu.t('loading')}
+              className="size-4 animate-spin"
+            />
+          ) : null}
+        </span>
+      </TestResultPopover>
+    </div>
+  )
+}
+
+function ModelRouteActionsCell({ cell }: { cell: ModelRouteCell }) {
+  return (
+    <div className="flex justify-end">
+      <ModelRouteMenuTrigger item={cell.row.original} />
+    </div>
+  )
+}
+
+function ModelRoutePatternCell({ cell }: { cell: ModelRouteCell }) {
+  const menu = useModelRoutesMenu()
+  const item = cell.row.original
+  return (
+    <div className="grid min-w-0 gap-1">
+      <span
+        aria-label={item.model_pattern}
+        className="block max-w-[22rem] truncate font-medium"
+        title={item.model_pattern}
+      >
+        {item.model_pattern}
+      </span>
+      {menu.readOnly ? (
+        <span className="text-xs text-muted-foreground" data-model-route-scope>
+          {item.scope_label}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function ModelRouteEndpointCell({ cell }: { cell: ModelRouteCell }) {
+  const menu = useModelRoutesMenu()
+  const item = cell.row.original
+  const pending = menu.pendingActions[modelRouteActionKey(item.rule_id)]
+  return (
+    <div className="grid min-w-0 max-w-[28rem] gap-1">
+      <ModelRouteTargetsSummary
+        onToggleTarget={(targetId, enabled) =>
+          menu.onToggleTarget(item.rule_id, targetId, enabled)
+        }
+        pending={Boolean(pending)}
+        pendingTargetId={modelRouteTargetToggleOriginTarget(pending)}
+        readOnly={menu.readOnly}
+        targets={item.targets}
+      />
+      {item.owner_label ? (
+        <span className="text-xs text-muted-foreground">
+          {item.owner_label}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+const modelRouteColumns = (
+  t: Translate,
+  readOnly: boolean,
+): Array<DataTableColumnDef<ModelRouteListItemView>> => {
+  const result: Array<DataTableColumnDef<ModelRouteListItemView>> = [
+    {
+      id: 'model_pattern',
+      header: t('modelPattern'),
+      cell: (cell) => <ModelRoutePatternCell cell={cell} />,
+    },
+    {
+      id: 'endpoint',
+      header: t('endpoint'),
+      cell: (cell) => <ModelRouteEndpointCell cell={cell} />,
+    },
+    {
+      id: 'status',
+      header: t('status'),
+      cell: (cell) => <ModelRouteStatusCell cell={cell} />,
+    },
+  ]
+
+  if (readOnly) return result
+
+  result.push({
+    id: 'actions',
+    header: () => <span className="sr-only">{t('actions')}</span>,
+    cell: (cell) => <ModelRouteActionsCell cell={cell} />,
+  })
+
+  return result
 }
 
 export function ModelRoutesTable({
@@ -68,162 +366,23 @@ export function ModelRoutesTable({
   total,
 }: ModelRoutesTableProps) {
   const { t } = useLocale()
+  const { mode } = useThemeMode()
+  const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
+  const registerTrigger = useCallback(
+    (ruleId: string, node: HTMLButtonElement | null) => {
+      if (node) triggerRefs.current.set(ruleId, node)
+      else triggerRefs.current.delete(ruleId)
+    },
+    [],
+  )
+  const getTrigger = useCallback(
+    (ruleId: string) => triggerRefs.current.get(ruleId) ?? null,
+    [],
+  )
 
-  const columns = useMemo<
-    Array<DataTableColumnDef<ModelRouteListItemView>>
-  >(() => {
-    const result: Array<DataTableColumnDef<ModelRouteListItemView>> = [
-      {
-        id: 'model_pattern',
-        header: t('modelPattern'),
-        cell: ({ row }) => (
-          <div className="grid min-w-0 gap-1">
-            <span
-              aria-label={row.original.model_pattern}
-              className="block max-w-[22rem] truncate font-medium"
-              title={row.original.model_pattern}
-            >
-              {row.original.model_pattern}
-            </span>
-            {readOnly ? (
-              <span
-                className="text-xs text-muted-foreground"
-                data-model-route-scope
-              >
-                {row.original.scope_label}
-              </span>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        id: 'endpoint',
-        header: t('endpoint'),
-        cell: ({ row }) => {
-          const item = row.original
-          const pending = pendingActions[modelRouteActionKey(item.rule_id)]
-          return (
-            <div className="grid min-w-0 max-w-[28rem] gap-1">
-              <ModelRouteTargetsSummary
-                onToggleTarget={(targetId, enabled) =>
-                  onToggleTarget(item.rule_id, targetId, enabled)
-                }
-                pending={Boolean(pending)}
-                pendingTargetId={modelRouteTargetToggleOriginTarget(pending)}
-                readOnly={readOnly}
-                targets={item.targets}
-              />
-              {item.owner_label ? (
-                <span className="text-xs text-muted-foreground">
-                  {item.owner_label}
-                </span>
-              ) : null}
-            </div>
-          )
-        },
-      },
-      {
-        id: 'status',
-        header: t('status'),
-        cell: ({ row }) => {
-          const item = row.original
-          if (readOnly) {
-            return (
-              <Badge data-model-route-status={item.enabled ? 'on' : 'off'}>
-                {item.enabled ? t('active') : t('disabled')}
-              </Badge>
-            )
-          }
-          const pending = pendingActions[modelRouteActionKey(item.rule_id)]
-          return (
-            <div className="flex items-center gap-2 whitespace-nowrap">
-              <Switch
-                aria-label={`${t('status')} ${item.model_pattern}`}
-                checked={item.enabled}
-                disabled={Boolean(pending)}
-                onCheckedChange={(enabled) => onToggle(item.rule_id, enabled)}
-              />
-              {pending === 'toggle' ? (
-                <LoaderCircle
-                  aria-label={t('loading')}
-                  className="size-4 animate-spin text-muted-foreground"
-                />
-              ) : null}
-            </div>
-          )
-        },
-      },
-    ]
-
-    if (readOnly) return result
-
-    result.push({
-      id: 'actions',
-      header: () => <span className="sr-only">{t('edit')}</span>,
-      cell: ({ row }) => {
-        const item = row.original
-        const pending = pendingActions[modelRouteActionKey(item.rule_id)]
-        const counts = modelRouteTestCounts(item.test_results)
-        const resultKey = testResultKey('desktop', item.rule_id)
-        return (
-          <div className="flex justify-end gap-1">
-            <TestResultPopover
-              detailLabel={
-                counts.total ? `${counts.passed}/${counts.total}` : undefined
-              }
-              message={item.test_message}
-              onOpenChange={(open) => onResultOpenChange(resultKey, open)}
-              onSelect={() => onShowDetails(item.rule_id)}
-              open={openResultKey === resultKey}
-              severity={item.test_severity}
-            >
-              <Button
-                aria-label={`${t('test')} ${item.model_pattern}`}
-                disabled={item.testing}
-                onClick={() => onProbe(item.rule_id, 'desktop')}
-                size="icon-sm"
-                title={t('test')}
-                type="button"
-                variant="ghost"
-              >
-                {item.testing ? (
-                  <LoaderCircle className="animate-spin" />
-                ) : (
-                  <RefreshCw />
-                )}
-              </Button>
-            </TestResultPopover>
-            <Button
-              aria-label={`${t('edit')} ${item.model_pattern}`}
-              disabled={Boolean(pending)}
-              onClick={() => onEdit(item.rule_id)}
-              size="icon-sm"
-              type="button"
-              variant="ghost"
-            >
-              <Pencil />
-            </Button>
-            <Button
-              aria-label={`${t('delete')} ${item.model_pattern}`}
-              disabled={Boolean(pending)}
-              onClick={() => onDelete(item.rule_id)}
-              size="icon-sm"
-              type="button"
-              variant="ghost"
-            >
-              {pending === 'delete' ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <Trash2 />
-              )}
-            </Button>
-          </div>
-        )
-      },
-    })
-
-    return result
-  }, [
+  const menuValue: ModelRoutesMenuValue = {
+    getTrigger,
+    mode,
     onDelete,
     onEdit,
     onProbe,
@@ -234,37 +393,51 @@ export function ModelRoutesTable({
     openResultKey,
     pendingActions,
     readOnly,
+    registerTrigger,
     t,
-  ])
+  }
+
+  const columns = useMemo(() => modelRouteColumns(t, readOnly), [readOnly, t])
 
   return (
     <section className="grid min-w-0 gap-3">
-      <DataTable
-        columns={columns}
-        data={items}
-        emptyLabel={t('noModelRoutes')}
-        getRowId={(item) => item.rule_id}
-        label={t('modelPattern')}
-        loading={loading}
-        renderCard={(item) => (
-          <ModelRouteMobileCard
-            item={item}
-            onDelete={onDelete}
-            onEdit={onEdit}
-            onProbe={onProbe}
-            onResultOpenChange={onResultOpenChange}
-            onShowDetails={onShowDetails}
-            onToggle={onToggle}
-            onToggleTarget={onToggleTarget}
-            openResultKey={openResultKey}
-            pendingActions={pendingActions}
-            readOnly={readOnly}
-          />
-        )}
-        rowAttributes={(item) => ({
-          'data-model-route-row': item.rule_id,
-        })}
-      />
+      <ModelRoutesMenuContext.Provider value={menuValue}>
+        <DataTable
+          columns={columns}
+          data={items}
+          emptyLabel={t('noModelRoutes')}
+          getRowId={(item) => item.rule_id}
+          label={t('modelPattern')}
+          loading={loading}
+          renderCard={(item) => (
+            <ModelRouteMobileCard
+              item={item}
+              onDelete={onDelete}
+              onEdit={onEdit}
+              onProbe={onProbe}
+              onResultOpenChange={onResultOpenChange}
+              onShowDetails={onShowDetails}
+              onToggle={onToggle}
+              onToggleTarget={onToggleTarget}
+              openResultKey={openResultKey}
+              pendingActions={pendingActions}
+              readOnly={readOnly}
+            />
+          )}
+          rowAttributes={(item) => ({
+            'data-model-route-row': item.rule_id,
+          })}
+          wrapRow={
+            readOnly
+              ? undefined
+              : (item, rowElement) => (
+                  <ModelRouteRowMenu item={item}>
+                    {rowElement}
+                  </ModelRouteRowMenu>
+                )
+          }
+        />
+      </ModelRoutesMenuContext.Provider>
       <TablePagination
         first={first}
         onChange={onPageChange}

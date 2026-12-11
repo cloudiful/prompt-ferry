@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
 import { ArrowLeft, Globe, Info, LoaderCircle } from 'lucide-react'
@@ -47,6 +54,7 @@ type McpDialogProps = {
   onOAuthDisconnect: (server: McpServer) => void
   oauthPending: boolean
   oauthServer: McpServer | null
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
   onRefreshCatalog: () => void
   onSave: (form: McpForm) => void
@@ -72,6 +80,7 @@ export function McpDialog({
   onOpenChange,
   onRefreshCatalog,
   onSave,
+  onCloseAutoFocus,
   open,
   providers,
   savePending,
@@ -207,6 +216,7 @@ export function McpDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className="max-h-[min(94vh,58rem)] overflow-y-auto sm:max-w-[min(calc(100vw_-_2rem),56rem)]"
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (savePending) event.preventDefault()
         }}
