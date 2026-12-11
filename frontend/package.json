@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json"
   },
   "dependencies": {
-    "@cloudiful/ui": "git+https://github.com/cloudiful/ui.git#main",
+    "@cloudiful/ui": "git+https://forgejo.cloud1ful.com/finance/cloudiful-ui.git#main",
     "@daypicker/react": "^10",
     "@js-temporal/polyfill": "^0.5.1",
     "@tailwindcss/vite": "4.3.3",
