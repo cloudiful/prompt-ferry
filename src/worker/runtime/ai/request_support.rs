@@ -139,6 +139,9 @@ pub(super) async fn prepare_upstream_request_for_route(
     request: &BufferedBridgeRequest,
     conversation_id: Option<uuid::Uuid>,
 ) -> Result<PreparedRouteRequest, CompatError> {
+    if crate::audio_transcriptions::is_path(&request.path) {
+        return prepare_transcription_request(admin_state, route, request, conversation_id).await;
+    }
     // Issue #1032: the embeddings protocol has its own preparation path. It
     // is never redacted (a redacted input changes the embedding and there is
     // no vector to restore), so a policy that would replace any input text
@@ -312,6 +315,74 @@ fn effective_request_body(route: &db::RouteConfig, request_body: &[u8]) -> Vec<u
         }
         _ => body,
     }
+}
+
+async fn prepare_transcription_request(
+    admin_state: Option<&AdminState>,
+    route: &db::RouteConfig,
+    request: &BufferedBridgeRequest,
+    conversation_id: Option<uuid::Uuid>,
+) -> Result<PreparedRouteRequest, CompatError> {
+    let parsed = crate::audio_transcriptions::parse(&request.headers, &request.body)?;
+    let redaction_enabled =
+        redact::redaction_enabled_for_user(request.user_id.filter(|id| *id > 0));
+    if redaction_enabled {
+        let prior_session = load_prior_session(admin_state, conversation_id).await?;
+        let external_id = conversation_id.as_ref().map(uuid::Uuid::to_string);
+        let would_redact = crate::redact_upstream::would_redact_fragments(
+            request.user_id.filter(|id| *id > 0),
+            external_id.as_deref(),
+            prior_session.as_ref(),
+            parsed.text_fragments.iter().copied(),
+        )
+        .map_err(|err| {
+            CompatError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "transcription_input_redaction_check_failed",
+                format!("failed to evaluate the upstream redaction policy: {err}"),
+            )
+        })?;
+        if would_redact {
+            return Err(CompatError::new(
+                StatusCode::BAD_REQUEST,
+                "transcription_input_redaction_conflict",
+                "the request text matches an upstream redaction rule, which would change the transcription input; the request was refused",
+            ));
+        }
+    }
+    let prepared = match route.upstream_model.as_deref() {
+        Some(model) => {
+            let rewritten =
+                crate::audio_transcriptions::rewrite_model_value(&request.body, &parsed, model)?;
+            prepare_upstream_request_for_provider(
+                &request.path,
+                &rewritten,
+                route.native_api,
+                Some(route.provider),
+                route.dev_system_normalize,
+                None,
+                route.compact_mode,
+            )?
+        }
+        None => prepare_upstream_request_for_provider(
+            &request.path,
+            &request.body,
+            route.native_api,
+            Some(route.provider),
+            route.dev_system_normalize,
+            None,
+            route.compact_mode,
+        )?,
+    };
+    Ok(PreparedRouteRequest {
+        prepared,
+        redaction: RouteRedactionState {
+            enabled: false,
+            session: None,
+            redacted_request_json: None,
+            reset: false,
+        },
+    })
 }
 
 /// Issue #1032: prepare an embeddings request.

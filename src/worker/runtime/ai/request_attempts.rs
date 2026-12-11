@@ -124,6 +124,7 @@ pub(super) async fn forward_route_request_with_probe(
         raw_content_logging_enabled,
     } = input;
     let mut route = route.clone();
+    let transcription = crate::audio_transcriptions::is_path(&request.path);
     let mut feedback_factory = AttemptFeedbackFactory::new(
         services.admin_state().map(|state| &state.token_plan_quota),
         &route,
@@ -159,9 +160,13 @@ pub(super) async fn forward_route_request_with_probe(
     // Codex backend with the subscription credential. Resolution refreshes an
     // expired token up front (best effort) and reports a revoked login as a
     // clear client error instead of silently falling back to the platform key.
-    let mut chatgpt_auth = match resolve_chatgpt_auth(services, &route).await {
-        Ok(auth) => auth,
-        Err(err) => return Ok(ForwardOutcome::CompatError(err)),
+    let mut chatgpt_auth = if transcription && !route.has_oauth_token {
+        None
+    } else {
+        match resolve_chatgpt_auth(services, &route).await {
+            Ok(auth) => auth,
+            Err(err) => return Ok(ForwardOutcome::CompatError(err)),
+        }
     };
     let chatgpt_url = if chatgpt_auth.is_some() {
         match chatgpt_backend::chatgpt_codex_url(&prepared.path) {
@@ -247,8 +252,9 @@ pub(super) async fn forward_route_request_with_probe(
     // Issue #566: the per-target switch gates both paths the same way, so a
     // target that never opted in keeps the pre-#556 single attempt.
     let thinking_downgrade_bypassed = thinking_downgrade::thinking_downgrade_bypassed();
-    let thinking_downgrade_enabled =
-        !thinking_downgrade_bypassed && thinking_downgrade::thinking_downgrade_enabled_for(&route);
+    let thinking_downgrade_enabled = !transcription
+        && !thinking_downgrade_bypassed
+        && thinking_downgrade::thinking_downgrade_enabled_for(&route);
     // The downgraded copy is only materialized when a downgrade is actually
     // going to be sent: the pre-flight decision here, or a fingerprint
     // rejection later.
@@ -344,7 +350,7 @@ pub(super) async fn forward_route_request_with_probe(
                     error: anyhow!(err).context("upstream request failed"),
                     retryable,
                 };
-                if failure.retryable && attempt_number < MAX_UPSTREAM_ATTEMPTS {
+                if !transcription && failure.retryable && attempt_number < MAX_UPSTREAM_ATTEMPTS {
                     if retry_after_backoff(request_ctx, &route, attempt, &failure, &cancellation)
                         .await
                     {
@@ -429,7 +435,7 @@ pub(super) async fn forward_route_request_with_probe(
                     response_adapter: prepared.response_adapter,
                     attempt_feedback: route_ctx.attempt_feedback.clone(),
                     services,
-                    quota_failover_enabled: !route.api_keys.is_empty(),
+                    quota_failover_enabled: !transcription && !route.api_keys.is_empty(),
                 };
                 let outcome =
                     Box::pin(handle_attempt_response(response, response_ctx.cloned())).await?;
@@ -536,7 +542,10 @@ pub(super) async fn forward_route_request_with_probe(
                         return Ok(ForwardOutcome::Handled);
                     }
                     AttemptOutcome::Failure(failure) => {
-                        if failure.retryable && attempt_number < MAX_UPSTREAM_ATTEMPTS {
+                        if !transcription
+                            && failure.retryable
+                            && attempt_number < MAX_UPSTREAM_ATTEMPTS
+                        {
                             if retry_after_backoff(
                                 request_ctx,
                                 &route,

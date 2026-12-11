@@ -1,5 +1,6 @@
 pub mod anthropic_compat;
 pub mod app;
+pub mod audio_transcriptions;
 pub mod auth;
 pub mod authz;
 pub mod bridge;

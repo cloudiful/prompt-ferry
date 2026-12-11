@@ -142,6 +142,7 @@ pub(super) async fn forward_upstream_response(
     let response_adapter = context.response_adapter;
     let services = context.services;
     let route = &route_ctx.route;
+    let transcription = crate::audio_transcriptions::is_path(&request.path);
     let status = response.status();
     let upstream_content_type = response
         .headers()
@@ -159,6 +160,21 @@ pub(super) async fn forward_upstream_response(
     let header_is_sse = upstream_content_type
         .as_deref()
         .is_some_and(|value| value.contains("text/event-stream"));
+    let media_type_is_sse = is_event_stream_media_type(upstream_content_type.as_deref());
+    if transcription && media_type_is_sse {
+        return Box::pin(respond_with_client_error(
+            services,
+            request,
+            request_ctx,
+            route_ctx,
+            crate::openai_compat::CompatError::new(
+                http::StatusCode::BAD_GATEWAY,
+                "transcription_stream_unsupported",
+                "the transcription upstream returned an unsupported event stream",
+            ),
+        ))
+        .await;
+    }
 
     if !status.is_success() {
         let body = read_response_sample(response, ERROR_BODY_SAMPLE_BYTES).await;
@@ -220,7 +236,9 @@ pub(super) async fn forward_upstream_response(
     // prefix before choosing the forwarder and replay every peeked byte ahead
     // of the untouched remainder, so no byte is lost and nothing is buffered
     // beyond the bound.
-    let resolved_kind = if header_is_sse {
+    let resolved_kind = if transcription {
+        response_kind::ResponseKind::Json
+    } else if header_is_sse {
         response_kind::ResponseKind::EventStream
     } else {
         let sniffed = response_kind::sniff_response(response).await?;
@@ -235,7 +253,8 @@ pub(super) async fn forward_upstream_response(
     } else {
         upstream_content_type.clone()
     };
-    let mut assistant_capture = (route.native_api == crate::config::NativeApi::Chat)
+    let mut assistant_capture = (route.native_api == crate::config::NativeApi::Chat
+        && !transcription)
         .then(|| AssistantArtifactCapture::new(is_sse, request_ctx.user_id));
     let mut responses_capture =
         should_capture_responses_artifact(&request.path, response_adapter, route.native_api).then(
@@ -565,6 +584,12 @@ pub(super) fn logged_response_raw_body(
         .then(|| format_response_raw_body(body))
         .flatten()
         .filter(|text| !text.trim().is_empty())
+}
+
+fn is_event_stream_media_type(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/event-stream"))
 }
 
 #[cfg(test)]

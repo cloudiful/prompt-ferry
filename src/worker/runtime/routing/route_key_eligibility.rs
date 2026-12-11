@@ -151,12 +151,14 @@ pub(super) fn materialize(
         };
         match quota_probe::claim(cache, route.route_id, selection.key_id) {
             ProbeClaim::NotRequired => {
-                reserve(
-                    cache,
-                    route.route_id,
-                    selection.key_id,
-                    estimate_input_tokens(&request.body),
-                );
+                if !crate::audio_transcriptions::is_path(&request.path) {
+                    reserve(
+                        cache,
+                        route.route_id,
+                        selection.key_id,
+                        estimate_input_tokens(&request.body),
+                    );
+                }
                 return Ok(EndpointApiKeySelectionResult {
                     selection,
                     invalid_conversation_override: invalid,
@@ -164,12 +166,14 @@ pub(super) fn materialize(
                 });
             }
             ProbeClaim::Reserved(permit) => {
-                reserve(
-                    cache,
-                    route.route_id,
-                    selection.key_id,
-                    estimate_input_tokens(&request.body),
-                );
+                if !crate::audio_transcriptions::is_path(&request.path) {
+                    reserve(
+                        cache,
+                        route.route_id,
+                        selection.key_id,
+                        estimate_input_tokens(&request.body),
+                    );
+                }
                 return Ok(EndpointApiKeySelectionResult {
                     selection,
                     invalid_conversation_override: invalid,

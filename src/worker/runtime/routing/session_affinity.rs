@@ -122,6 +122,7 @@ pub(super) async fn select<'a>(
     refresh_candidate_quota(services, candidate).await;
     let model = request_model(request);
     let estimated = estimate_input_tokens(&request.body);
+    let skip_token_reservation = crate::audio_transcriptions::is_path(&request.path);
 
     for _ in 0..2 {
         if let Some(current_binding) = binding.clone() {
@@ -151,12 +152,14 @@ pub(super) async fn select<'a>(
             match binding_selection {
                 BindingSelection::Selected(selection) => {
                     heal_stale_binding(&store, &cache_key, &current_binding, &selection).await;
-                    reserve(
-                        Some(quota_cache),
-                        selection.target.endpoint_id,
-                        selection.key_selection.key_id,
-                        estimated,
-                    );
+                    if !skip_token_reservation {
+                        reserve(
+                            Some(quota_cache),
+                            selection.target.endpoint_id,
+                            selection.key_selection.key_id,
+                            estimated,
+                        );
+                    }
                     return Ok(selection);
                 }
                 BindingSelection::QuotaExhausted => {
@@ -182,12 +185,14 @@ pub(super) async fn select<'a>(
                                 &replacement,
                                 request_prompt_log,
                             );
-                            reserve(
-                                Some(quota_cache),
-                                selection.target.endpoint_id,
-                                selection.key_selection.key_id,
-                                estimated,
-                            );
+                            if !skip_token_reservation {
+                                reserve(
+                                    Some(quota_cache),
+                                    selection.target.endpoint_id,
+                                    selection.key_selection.key_id,
+                                    estimated,
+                                );
+                            }
                             return Ok(selection);
                         }
                         Ok(false) => {
@@ -273,12 +278,14 @@ pub(super) async fn select<'a>(
             }
         };
         if created == candidate_binding {
-            reserve(
-                Some(quota_cache),
-                selection.target.endpoint_id,
-                selection.key_selection.key_id,
-                estimated,
-            );
+            if !skip_token_reservation {
+                reserve(
+                    Some(quota_cache),
+                    selection.target.endpoint_id,
+                    selection.key_selection.key_id,
+                    estimated,
+                );
+            }
             return Ok(selection);
         }
         // A concurrent worker bound the session first; the loaded binding is

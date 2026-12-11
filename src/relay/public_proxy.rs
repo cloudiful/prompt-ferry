@@ -33,6 +33,7 @@ use self::{
     ai::{
         create_realtime_client_secret_handler, proxy_anthropic_messages, proxy_chat, proxy_compact,
         proxy_conversations, proxy_embeddings, proxy_models, proxy_realtime, proxy_responses,
+        proxy_transcriptions,
     },
     mcp::{proxy_mcp_root, proxy_mcp_server},
 };
@@ -114,6 +115,12 @@ pub(super) fn public_api_routes() -> Router<AppState> {
             "/v1/embeddings",
             post(proxy_embeddings).layer(DefaultBodyLimit::max(
                 bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES,
+            )),
+        )
+        .route(
+            "/v1/audio/transcriptions",
+            post(proxy_transcriptions).layer(DefaultBodyLimit::max(
+                crate::audio_transcriptions::BODY_LIMIT_BYTES,
             )),
         )
         .route(

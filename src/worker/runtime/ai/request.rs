@@ -40,6 +40,26 @@ pub(in crate::worker::runtime) async fn process_request(
         request_ctx.request_id,
         request_ctx.created_at,
     );
+    if crate::audio_transcriptions::is_path(&request.path) {
+        match crate::audio_transcriptions::parse(&request.headers, &request.body) {
+            Ok(parsed) => request_ctx.request_model = Some(parsed.model.to_string()),
+            Err(err) => {
+                return Box::pin(respond_with_local_error(
+                    services,
+                    &request,
+                    &request_ctx,
+                    FailurePayload {
+                        status: err.status,
+                        error_code: err.code.to_string(),
+                        error_message: err.message,
+                        upstream_error_body: None,
+                        response_body: None,
+                    },
+                ))
+                .await;
+            }
+        }
+    }
     Box::pin(services.record_usage_event(request_ctx.ai_usage_log(&request, None))).await;
     if request.path == "/v1/responses" {
         mark_function_call_outputs_received(
@@ -224,13 +244,14 @@ pub(super) fn resolve_auto_protocol(
     route.native_api = match request_path {
         "/v1/chat/completions" => NativeApi::Chat,
         "/v1/embeddings" => NativeApi::Embeddings,
+        "/v1/audio/transcriptions" => NativeApi::Chat,
         "/v1/responses" | "/v1/responses/compact" => NativeApi::Responses,
         "/v1/messages" => NativeApi::AnthropicMessages,
         _ => {
             return Err(CompatError::new(
                 StatusCode::BAD_REQUEST,
                 "unsupported_auto_protocol",
-                "automatic endpoints support only /v1/chat/completions, /v1/embeddings, /v1/responses, /v1/responses/compact, and /v1/messages",
+                "automatic endpoints support only /v1/chat/completions, /v1/embeddings, /v1/audio/transcriptions, /v1/responses, /v1/responses/compact, and /v1/messages",
             ));
         }
     };

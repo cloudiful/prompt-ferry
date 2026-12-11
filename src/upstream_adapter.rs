@@ -443,6 +443,20 @@ fn prepare_upstream_request_inner(
             "unsupported_upstream",
             "POST /v1/embeddings requires an embeddings-native endpoint target",
         )),
+        ("/v1/audio/transcriptions", NativeApi::Chat | NativeApi::Auto) => {
+            Ok(PreparedUpstreamRequest {
+                path: request_path.to_string(),
+                body: PreparedRequestBody::BufferedBytes(request_body.to_vec()),
+                response_adapter: ResponseAdapter::Passthrough,
+                upstream_redacted_request_json: None,
+                upstream_restore_session: None,
+            })
+        }
+        ("/v1/audio/transcriptions", _) => Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_upstream",
+            "POST /v1/audio/transcriptions requires a chat-native or automatic endpoint target",
+        )),
         _ => Ok(PreparedUpstreamRequest {
             path: request_path.to_string(),
             body: PreparedRequestBody::BufferedBytes(request_body.to_vec()),
