@@ -120,7 +120,7 @@ pub(super) fn public_api_routes() -> Router<AppState> {
         .route(
             "/v1/audio/transcriptions",
             post(proxy_transcriptions).layer(DefaultBodyLimit::max(
-                crate::audio_transcriptions::BODY_LIMIT_BYTES,
+                bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES,
             )),
         )
         .route(

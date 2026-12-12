@@ -727,7 +727,7 @@ pub(crate) async fn stream_request_body(
     body: Body,
 ) -> Result<(), ApiError> {
     let body_limit = crate::audio_transcriptions::is_path(&start.path)
-        .then_some(crate::audio_transcriptions::BODY_LIMIT_BYTES);
+        .then_some(crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES);
     let mut stream = body.into_data_stream();
     let request_id = start.request_id.clone();
     let mut started = false;

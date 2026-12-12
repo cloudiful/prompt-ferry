@@ -3,8 +3,6 @@ use reqwest::StatusCode;
 use crate::openai_compat::CompatError;
 
 pub const PATH: &str = "/v1/audio/transcriptions";
-pub const FILE_LIMIT_BYTES: usize = 25 * 1024 * 1024;
-pub const BODY_LIMIT_BYTES: usize = 26 * 1024 * 1024;
 
 const HEADER_BLOCK_LIMIT_BYTES: usize = 32 * 1024;
 const METADATA_LIMIT_BYTES: usize = 1024 * 1024;
@@ -12,14 +10,6 @@ const BOUNDARY_LIMIT_BYTES: usize = 70;
 
 pub fn is_path(path: &str) -> bool {
     path == PATH
-}
-
-pub fn worker_body_limit(path: &str) -> usize {
-    if is_path(path) {
-        BODY_LIMIT_BYTES
-    } else {
-        crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES
-    }
 }
 
 pub struct ParsedTranscription<'a> {
@@ -185,7 +175,7 @@ pub fn parse<'a>(
     body: &'a [u8],
 ) -> Result<ParsedTranscription<'a>, CompatError> {
     let boundary = boundary_from_headers(headers)?;
-    if body.len() > BODY_LIMIT_BYTES {
+    if body.len() > crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES {
         return Err(too_large("multipart body exceeds the transcription limit"));
     }
     let first_delimiter = format!("--{boundary}");
@@ -240,9 +230,6 @@ pub fn parse<'a>(
                 }
                 if value.is_empty() {
                     return Err(invalid("the `file` part must not be empty"));
-                }
-                if value.len() > FILE_LIMIT_BYTES {
-                    return Err(too_large("the `file` part exceeds the transcription limit"));
                 }
             }
             Some("model") => {
@@ -361,7 +348,7 @@ pub fn rewrite_model_value(
         .checked_sub(removed)
         .and_then(|len| len.checked_add(model.len()))
         .ok_or_else(|| too_large("the rewritten transcription body exceeds the limit"))?;
-    if new_body_len > BODY_LIMIT_BYTES {
+    if new_body_len > crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES {
         return Err(too_large(
             "the rewritten transcription body exceeds the limit",
         ));
