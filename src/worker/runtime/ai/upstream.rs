@@ -34,9 +34,18 @@ pub(super) fn build_upstream_request(
         path,
         body,
     } = target;
+    let content_type = if crate::audio_transcriptions::is_path(path) {
+        request_headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.as_str())
+            .unwrap_or("multipart/form-data")
+    } else {
+        "application/json"
+    };
     let request_builder = client
         .request(method.clone(), url)
-        .header(header::CONTENT_TYPE, "application/json");
+        .header(header::CONTENT_TYPE, content_type);
     let request_builder = match route.native_api {
         crate::config::NativeApi::AnthropicMessages => with_anthropic_headers(
             request_builder.header("x-api-key", &route.api_key),
@@ -112,6 +121,9 @@ fn transformed_body(
     raw: &[u8],
     codex_backend: bool,
 ) -> Vec<u8> {
+    if crate::audio_transcriptions::is_path(path) {
+        return raw.to_vec();
+    }
     let body = apply_service_tier_override(route, raw);
     let body = apply_minimax_reasoning_split(route, body.as_ref());
     let body = apply_minimax_reasoning_echo_restore(route, body.as_ref());

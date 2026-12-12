@@ -912,14 +912,19 @@ pub(super) async fn forward_streaming_response(
     )
     .await;
     let artifact_capture_expected = assistant_capture.is_some() || responses_capture.is_some();
-    persist_assistant_artifact(PersistAssistantArtifactParams {
-        admin_state: services.admin_state(),
-        usage_event_id,
-        artifact: resolve_assistant_artifact(
+    let artifact = if crate::audio_transcriptions::is_path(&request.path) {
+        None
+    } else {
+        resolve_assistant_artifact(
             captured_artifact,
             Some(&capture.response_text),
             response_prompt.as_deref(),
-        ),
+        )
+    };
+    persist_assistant_artifact(PersistAssistantArtifactParams {
+        admin_state: services.admin_state(),
+        usage_event_id,
+        artifact,
         artifact_capture_expected,
         conversation_id: request_ctx.request_prompt_log.conversation_id,
         created_at: request_ctx.created_at,

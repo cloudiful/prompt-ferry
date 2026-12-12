@@ -183,6 +183,9 @@ fn reserve_selected_key(
     request: &BufferedBridgeRequest,
     selected: &CandidateSelection<'_>,
 ) {
+    if crate::audio_transcriptions::is_path(&request.path) {
+        return;
+    }
     reserve(
         quota_cache,
         selected.target.endpoint_id,

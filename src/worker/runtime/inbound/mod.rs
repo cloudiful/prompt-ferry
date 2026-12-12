@@ -106,7 +106,7 @@ pub(crate) async fn handle_relay_bridge_message(
                         &request.request_id,
                         chunk_rx,
                         end_rx,
-                        crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES,
+                        crate::audio_transcriptions::worker_body_limit(&request.path),
                         &cancellation,
                     )
                     .await;

@@ -1,7 +1,7 @@
 use crate::{
     protocol::{
-        BridgeMessage, BridgeRequestChunk, BridgeRequestEnd, BridgeRequestStart,
-        RealtimeClientEventMessage, RealtimeSessionClose, RealtimeSessionStart,
+        BridgeMessage, BridgeRequestCancel, BridgeRequestChunk, BridgeRequestEnd,
+        BridgeRequestStart, RealtimeClientEventMessage, RealtimeSessionClose, RealtimeSessionStart,
     },
     realtime::{
         RealtimeSessionClaims, create_relay_client_secret, parse_client_event,
@@ -205,6 +205,25 @@ pub(super) async fn proxy_embeddings(
         compression,
         Method::POST,
         "/v1/embeddings",
+        body,
+    )
+    .await
+}
+
+pub(super) async fn proxy_transcriptions(
+    State(state): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
+    Extension(compression): Extension<HttpRequestCompressionContext>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    proxy_request(
+        state,
+        peer_addr.0.ip(),
+        headers,
+        compression,
+        Method::POST,
+        crate::audio_transcriptions::PATH,
         body,
     )
     .await
@@ -707,6 +726,8 @@ pub(crate) async fn stream_request_body(
     compression: HttpRequestCompressionContext,
     body: Body,
 ) -> Result<(), ApiError> {
+    let body_limit = crate::audio_transcriptions::is_path(&start.path)
+        .then_some(crate::audio_transcriptions::BODY_LIMIT_BYTES);
     let mut stream = body.into_data_stream();
     let request_id = start.request_id.clone();
     let mut started = false;
@@ -736,6 +757,22 @@ pub(crate) async fn stream_request_body(
         }
         decompressed_bytes =
             decompressed_bytes.saturating_add(i64::try_from(chunk.len()).unwrap_or(i64::MAX));
+        if body_limit
+            .is_some_and(|limit| decompressed_bytes > i64::try_from(limit).unwrap_or(i64::MAX))
+        {
+            if started {
+                let _ = worker.try_send(BridgeMessage::RequestCancel(BridgeRequestCancel {
+                    request_id: request_id.clone(),
+                    reason: "request_too_large".to_string(),
+                    response_started: false,
+                }));
+            }
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request_too_large",
+                "request body exceeds the transcription limit",
+            ));
+        }
         if worker
             .send(BridgeMessage::RequestChunk(BridgeRequestChunk {
                 request_id: request_id.clone(),
