@@ -16,7 +16,6 @@ import {
   createUsageStateOptions,
 } from '@/models/usage'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import type { UsageCategory, UsageFilters, UsageScope } from '@/lib/usage-model'
 
 /** The internal "no filter" value; it never reaches the store filters. */
@@ -104,7 +103,6 @@ export function RequestRecordsToolbar({
   scope,
 }: RequestRecordsToolbarProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const [search, setSearch] = useState(filters.search ?? '')
   const committed = useRef(filters.search ?? '')
 
@@ -260,7 +258,6 @@ export function RequestRecordsToolbar({
         onExpandedChange,
       }}
       label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
-      theme={mode}
     >
       <div className="relative min-w-64 flex-1">
         <Search

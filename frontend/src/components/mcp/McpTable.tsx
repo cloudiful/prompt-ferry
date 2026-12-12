@@ -35,7 +35,6 @@ import {
 import { TablePagination } from '@/components/shared/TablePagination'
 import { Switch } from '@/components/ui/switch'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import {
   STANDARD_PAGE_SIZE_OPTIONS,
   type TablePageChange,
@@ -63,7 +62,6 @@ type McpTableProps = {
 
 type McpMenuValue = {
   getTrigger: (serverId: string) => HTMLButtonElement | null
-  mode: ThemeMode
   onDelete: (server: McpServer) => void
   onEdit: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onOAuth?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
@@ -163,7 +161,7 @@ function McpRowMenu({
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={menu.mode}>
+        <ContextMenuContent data-theme="dark">
           <McpMenuItems Item={ContextMenuItem} item={item} />
         </ContextMenuContent>
       </ContextMenuPortal>
@@ -183,13 +181,13 @@ function McpMenuTrigger({ item }: { item: McpServerListItemView }) {
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${menu.t('actions')} ${item.name}`}
-          data-theme={menu.mode}
+          data-theme="dark"
           ref={triggerRef}
         />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent
-          data-theme={menu.mode}
+          data-theme="dark"
           onContextMenu={(event) => event.stopPropagation()}
         >
           <McpMenuItems Item={DropdownMenuItem} item={item} />
@@ -303,7 +301,6 @@ export function McpTable({
   total,
 }: McpTableProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
   const registerTrigger = useCallback(
     (serverId: string, node: HTMLButtonElement | null) => {
@@ -319,7 +316,6 @@ export function McpTable({
 
   const menuValue: McpMenuValue = {
     getTrigger,
-    mode,
     onDelete,
     onEdit,
     onOAuth,

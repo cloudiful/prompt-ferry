@@ -1,4 +1,4 @@
-import { Clock, Languages, Palette } from 'lucide-react'
+import { Clock, Languages } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -17,7 +17,6 @@ import {
 } from '@/format/timezone-core'
 import { useDisplayTimeZone, setDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 
 /**
  * The three local preferences: language, theme and display time zone.
@@ -29,13 +28,8 @@ import { useThemeMode, type ThemeMode } from '@/lib/theme'
  */
 export function SettingsGeneralTab() {
   const { locale, setLocale, t } = useLocale()
-  const { mode, setMode } = useThemeMode()
   const timeZone = useDisplayTimeZone()
 
-  const themeOptions: Array<{ label: string; value: ThemeMode }> = [
-    { label: t('darkMode'), value: 'dark' },
-    { label: t('lightMode'), value: 'light' },
-  ]
   const zoneOptions = displayTimeZoneOptions(
     t('displayTimeZoneAuto', { zone: browserTimeZone() }),
   )
@@ -62,35 +56,6 @@ export function SettingsGeneralTab() {
             </SelectTrigger>
             <SelectContent>
               {localeOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </SettingsCard>
-
-      <SettingsCard icon={Palette} title={t('theme')}>
-        <div className="grid min-w-0 gap-1">
-          <Label className="sr-only" htmlFor="settings-theme-mode">
-            {t('theme')}
-          </Label>
-          <Select
-            onValueChange={(value) => setMode(value as ThemeMode)}
-            value={mode}
-          >
-            <SelectTrigger
-              aria-label={t('theme')}
-              className="w-full min-w-0"
-              id="settings-theme-mode"
-              name="settings-theme-mode"
-              size="sm"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {themeOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
                 </SelectItem>

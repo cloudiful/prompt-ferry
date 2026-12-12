@@ -15,7 +15,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { LocaleToggle, ThemeToggle } from '@/components/auth/DisplayControls'
+import { LocaleToggle } from '@/components/auth/DisplayControls'
 import {
   setupStatusOptions,
   setupStatusQueryKey,
@@ -370,7 +370,6 @@ export function SetupPage() {
               </CardContent>
               <CardFooter className="justify-center gap-2">
                 <LocaleToggle />
-                <ThemeToggle />
               </CardFooter>
             </Card>
           </main>
@@ -416,7 +415,6 @@ function SetupStatusCard({
         </CardContent>
         <CardFooter className="justify-center gap-2">
           <LocaleToggle />
-          <ThemeToggle />
         </CardFooter>
       </Card>
     </main>

@@ -21,7 +21,6 @@ import {
 } from '@/components/shared/TestResultPopover'
 import { Switch } from '@/components/ui/switch'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import {
   modelRouteActionKey,
   type ModelRouteListItemView,
@@ -63,7 +62,6 @@ export function ModelRouteMobileCard({
   readOnly = false,
 }: ModelRouteMobileCardProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const writeKey = modelRouteActionKey(item.rule_id)
   const pending = pendingActions[writeKey]
@@ -142,13 +140,13 @@ export function ModelRouteMobileCard({
             <DropdownMenuTrigger asChild>
               <MenuTriggerButton
                 aria-label={`${t('actions')} ${item.model_pattern}`}
-                data-theme={mode}
+                data-theme="dark"
                 ref={triggerRef}
               />
             </DropdownMenuTrigger>
             <DropdownMenuPortal>
               <DropdownMenuContent
-                data-theme={mode}
+                data-theme="dark"
                 onContextMenu={(event) => event.stopPropagation()}
               >
                 {renderMenuItems(DropdownMenuItem)}
@@ -227,7 +225,7 @@ export function ModelRouteMobileCard({
     <ContextMenu>
       <RowContextMenuTrigger>{card}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={mode}>
+        <ContextMenuContent data-theme="dark">
           {renderMenuItems(ContextMenuItem)}
         </ContextMenuContent>
       </ContextMenuPortal>

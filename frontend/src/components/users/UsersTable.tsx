@@ -36,7 +36,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import type { PendingActions } from '@/lib/async-action'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import { userActionKey } from '@/models/users'
 import {
   STANDARD_PAGE_SIZE_OPTIONS,
@@ -60,7 +59,6 @@ type UsersTableProps = {
 
 type UsersMenuValue = {
   getTrigger: (userId: number) => HTMLButtonElement | null
-  mode: ThemeMode
   onDeleteUser: (user: User) => void
   onOpenResetPassword: (user: User, trigger?: HTMLButtonElement | null) => void
   onSaveUser: (user: User) => void
@@ -142,7 +140,7 @@ function UserRowMenu({
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={menu.mode}>
+        <ContextMenuContent data-theme="dark">
           <UserMenuItems
             Item={ContextMenuItem}
             getTrigger={getTrigger}
@@ -178,13 +176,13 @@ function UserMenuTrigger({
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${menu.t('actions')} ${item.login_name}`}
-          data-theme={menu.mode}
+          data-theme="dark"
           ref={triggerRef}
         />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent
-          data-theme={menu.mode}
+          data-theme="dark"
           onContextMenu={(event) => event.stopPropagation()}
         >
           <UserMenuItems
@@ -404,7 +402,6 @@ export function UsersTable({
   users,
 }: UsersTableProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const [drafts, setDrafts] = useState<Record<number, UserDraft>>({})
   const triggerRefs = useRef(new Map<number, HTMLButtonElement>())
   const registerTrigger = useCallback(
@@ -467,7 +464,6 @@ export function UsersTable({
 
   const menuValue: UsersMenuValue = {
     getTrigger,
-    mode,
     onDeleteUser,
     onOpenResetPassword,
     onSaveUser: (user: User) => void save(user),

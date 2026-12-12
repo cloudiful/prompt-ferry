@@ -40,7 +40,6 @@ import {
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import type { TablePageChange } from '@/models/pagination'
 import { STANDARD_PAGE_SIZE_OPTIONS } from '@/models/pagination'
 import { isQuotaEligible } from '@/models/endpoints/quota'
@@ -74,7 +73,6 @@ type EndpointsTableProps = {
 
 type EndpointsMenuValue = {
   getTrigger: (endpointId: string) => HTMLButtonElement | null
-  mode: ThemeMode
   onDelete: (endpointId: string) => void
   onEdit: (endpointId: string, trigger?: HTMLButtonElement | null) => void
   onResultOpenChange: (key: string, open: boolean) => void
@@ -183,7 +181,7 @@ function EndpointRowMenu({
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={menu.mode}>
+        <ContextMenuContent data-theme="dark">
           <EndpointMenuItems Item={ContextMenuItem} item={item} />
         </ContextMenuContent>
       </ContextMenuPortal>
@@ -203,13 +201,13 @@ function EndpointMenuTrigger({ item }: { item: EndpointListItemView }) {
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${menu.t('actions')} ${item.name}`}
-          data-theme={menu.mode}
+          data-theme="dark"
           ref={triggerRef}
         />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent
-          data-theme={menu.mode}
+          data-theme="dark"
           onContextMenu={(event) => event.stopPropagation()}
         >
           <EndpointMenuItems Item={DropdownMenuItem} item={item} />
@@ -384,7 +382,6 @@ export function EndpointsTable({
   total,
 }: EndpointsTableProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const showQuotaColumn = items.some(isQuotaEligible)
   const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
   const registerTrigger = useCallback(
@@ -401,7 +398,6 @@ export function EndpointsTable({
 
   const menuValue: EndpointsMenuValue = {
     getTrigger,
-    mode,
     onDelete,
     onEdit,
     onResultOpenChange,

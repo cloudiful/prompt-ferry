@@ -5,7 +5,6 @@ import type { QuotaKeyObservationTrendResponse } from '@/generated/admin-api'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import type { EChartsOption } from 'echarts'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import { formatDateOnly, formatDateTime } from '@/format/datetime-core'
 import {
   createQuotaTrendPanelOption,
@@ -14,7 +13,7 @@ import {
   quotaTrendLegendEntries,
   type QuotaTrendRange,
 } from '@/quota-observation-charts-core'
-import { chartThemeFor } from '@/theme/chart-tokens'
+import { DARK_CHART_THEME } from '@/theme/chart-tokens'
 
 const UsageChart = lazy(() =>
   import('@/components/shared/UsageChart').then((module) => ({
@@ -45,7 +44,6 @@ export function KeyQuotaObservationChart({
 }: KeyQuotaObservationChartProps) {
   const { locale, t } = useLocale()
   const timeZone = useDisplayTimeZone()
-  const { mode } = useThemeMode()
   const [hiddenByGroup, setHiddenByGroup] = useState<Record<string, string[]>>(
     {},
   )
@@ -80,14 +78,14 @@ export function KeyQuotaObservationChart({
         formatDateOnly(value, locale, undefined, timeZone.effective),
       from: trend?.from,
       to: trend?.to,
-      theme: chartThemeFor(mode),
+      theme: DARK_CHART_THEME,
       labels: {
         percentSuffix: '%',
         unavailable: t('quotaTrendUnavailable'),
         kinds,
       },
     }
-  }, [locale, mode, range, t, timeZone.effective, trend?.from, trend?.to])
+  }, [locale, range, t, timeZone.effective, trend?.from, trend?.to])
 
   const groups = useMemo(
     () => groupQuotaTrendSeries(trend?.series ?? []),

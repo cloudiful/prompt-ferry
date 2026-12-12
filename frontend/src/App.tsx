@@ -23,7 +23,6 @@ import {
 } from '@/lib/router'
 import { LocaleProvider } from '@/lib/i18n'
 import { NotifierProvider } from '@/lib/notifier'
-import { ThemeProvider } from '@/lib/theme'
 import { QueryClientProvider } from '@tanstack/react-query'
 
 function AppRouteElement({ route }: { route: AppRoute }) {
@@ -90,52 +89,50 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <LocaleProvider>
-        <ThemeProvider>
-          <NotifierProvider>
-            <BrowserRouter>
-              <Routes>
-                <Route element={<LoginPage />} path="/login" />
-                <Route element={<SetupPage />} path="/setup" />
-                <Route element={<SessionAuthGate />}>
-                  <Route element={<AppShell />}>
+        <NotifierProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<LoginPage />} path="/login" />
+              <Route element={<SetupPage />} path="/setup" />
+              <Route element={<SessionAuthGate />}>
+                <Route element={<AppShell />}>
+                  <Route
+                    element={<Navigate replace to="/api-keys" />}
+                    path="/"
+                  />
+                  <Route
+                    element={<Navigate replace to="/endpoints/upstreams" />}
+                    path="/endpoints"
+                  />
+                  <Route
+                    element={<Navigate replace to="/redaction/rules" />}
+                    path="/redaction"
+                  />
+                  <Route
+                    element={<Navigate replace to="/request-records/ai" />}
+                    path="/request-records"
+                  />
+                  <Route
+                    element={<Navigate replace to="/settings/general" />}
+                    path="/settings"
+                  />
+                  {appRoutes.map((route) => (
                     <Route
-                      element={<Navigate replace to="/api-keys" />}
-                      path="/"
+                      element={<AppRouteElement route={route} />}
+                      key={route.id}
+                      path={route.path}
                     />
-                    <Route
-                      element={<Navigate replace to="/endpoints/upstreams" />}
-                      path="/endpoints"
-                    />
-                    <Route
-                      element={<Navigate replace to="/redaction/rules" />}
-                      path="/redaction"
-                    />
-                    <Route
-                      element={<Navigate replace to="/request-records/ai" />}
-                      path="/request-records"
-                    />
-                    <Route
-                      element={<Navigate replace to="/settings/general" />}
-                      path="/settings"
-                    />
-                    {appRoutes.map((route) => (
-                      <Route
-                        element={<AppRouteElement route={route} />}
-                        key={route.id}
-                        path={route.path}
-                      />
-                    ))}
-                    <Route
-                      element={<Navigate replace to="/api-keys" />}
-                      path="*"
-                    />
-                  </Route>
+                  ))}
+                  <Route
+                    element={<Navigate replace to="/api-keys" />}
+                    path="*"
+                  />
                 </Route>
-                <Route element={<Navigate replace to="/api-keys" />} path="*" />
-              </Routes>
-            </BrowserRouter>
-          </NotifierProvider>
-        </ThemeProvider>
+              </Route>
+              <Route element={<Navigate replace to="/api-keys" />} path="*" />
+            </Routes>
+          </BrowserRouter>
+        </NotifierProvider>
       </LocaleProvider>
     </QueryClientProvider>
   )

@@ -33,7 +33,6 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import type { PendingActions } from '@/lib/async-action'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import { clientKeyActionKey } from '@/models/api-keys'
 import type { ApiKeyItemView, ApiKeysWorkspaceView } from '@/models/api-keys'
 import {
@@ -59,7 +58,6 @@ type ApiKeysTableProps = {
 type ApiKeysMenuValue = {
   commitLabel: (item: ApiKeyItemView) => Promise<void>
   draftLabel: (item: ApiKeyItemView) => string
-  mode: ThemeMode
   onCopyKeySecret: (keyId: string) => void
   onDeleteKey: (keyId: string) => void
   onToggleKey: (keyId: string) => void
@@ -116,7 +114,7 @@ function ApiKeyRowMenu({
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={menu.mode}>
+        <ContextMenuContent data-theme="dark">
           <ApiKeyMenuItems Item={ContextMenuItem} item={item} />
         </ContextMenuContent>
       </ContextMenuPortal>
@@ -131,12 +129,12 @@ function ApiKeyMenuTrigger({ item }: { item: ApiKeyItemView }) {
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${menu.t('actions')} ${item.label}`}
-          data-theme={menu.mode}
+          data-theme="dark"
         />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent
-          data-theme={menu.mode}
+          data-theme="dark"
           onContextMenu={(event) => event.stopPropagation()}
         >
           <ApiKeyMenuItems Item={DropdownMenuItem} item={item} />
@@ -319,7 +317,6 @@ export function ApiKeysTable({
   workspace,
 }: ApiKeysTableProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const callbacks = useRef({
     onCopyKeySecret,
@@ -367,7 +364,6 @@ export function ApiKeysTable({
   const menuValue: ApiKeysMenuValue = {
     commitLabel,
     draftLabel,
-    mode,
     onCopyKeySecret,
     onDeleteKey,
     onToggleKey,

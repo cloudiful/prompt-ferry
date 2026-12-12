@@ -10,7 +10,6 @@ import { useLocale } from '@/lib/i18n'
 import { usePageTitle } from '@/lib/router'
 import { SESSION_AUTH_KEY, useSessionStore } from '@/lib/session'
 import { useNotifier } from '@/lib/notifier'
-import { useThemeMode } from '@/lib/theme'
 
 function WorkerLogoutButton({
   disabled,
@@ -44,7 +43,6 @@ function WorkerLogoutButton({
 
 export function AppShell() {
   const { t, locale } = useLocale()
-  const { mode } = useThemeMode()
   const location = useLocation()
   const navigate = useNavigate()
   const { isPending, pendingOrigin } = useAsyncAction()
@@ -115,7 +113,7 @@ export function AppShell() {
             {t(titleKey)}
           </h1>
           <div
-            className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2"
+            className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 empty:hidden"
             ref={setHeaderActions}
           />
         </>
@@ -129,7 +127,6 @@ export function AppShell() {
           {children}
         </Link>
       )}
-      theme={mode}
     >
       <HeaderActionsContext.Provider value={headerActions}>
         <Outlet />

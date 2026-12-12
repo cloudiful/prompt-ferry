@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { TablePagination as SharedTablePagination } from '@cloudiful/ui/table'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import { readStorage, writeStorage } from '@/storage'
 import {
   normalizePageSize,
@@ -48,7 +47,6 @@ export function TablePagination({
   onChange,
 }: TablePaginationProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const currentPage = Math.floor(first / rows) + 1
 
   const labels = {
@@ -73,7 +71,6 @@ export function TablePagination({
       pageIndex={Math.floor(first / rows)}
       pageSize={rows}
       pageSizeOptions={pageSizeOptions}
-      theme={mode}
     />
   )
 }
