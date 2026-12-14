@@ -36,7 +36,6 @@ import {
 } from '@/components/shared/DataTable'
 import { Switch } from '@/components/ui/switch'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import {
   modelRouteActionKey,
   type ModelRouteListItemView,
@@ -74,7 +73,6 @@ type ModelRoutesTableProps = {
 
 type ModelRoutesMenuValue = {
   getTrigger: (ruleId: string) => HTMLButtonElement | null
-  mode: ThemeMode
   onDelete: (ruleId: string) => void
   onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
@@ -174,7 +172,7 @@ function ModelRouteRowMenu({
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={menu.mode}>
+        <ContextMenuContent data-theme="dark">
           <ModelRouteMenuItems Item={ContextMenuItem} item={item} />
         </ContextMenuContent>
       </ContextMenuPortal>
@@ -194,13 +192,13 @@ function ModelRouteMenuTrigger({ item }: { item: ModelRouteListItemView }) {
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${menu.t('actions')} ${item.model_pattern}`}
-          data-theme={menu.mode}
+          data-theme="dark"
           ref={triggerRef}
         />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent
-          data-theme={menu.mode}
+          data-theme="dark"
           onContextMenu={(event) => event.stopPropagation()}
         >
           <ModelRouteMenuItems Item={DropdownMenuItem} item={item} />
@@ -366,7 +364,6 @@ export function ModelRoutesTable({
   total,
 }: ModelRoutesTableProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
   const registerTrigger = useCallback(
     (ruleId: string, node: HTMLButtonElement | null) => {
@@ -382,7 +379,6 @@ export function ModelRoutesTable({
 
   const menuValue: ModelRoutesMenuValue = {
     getTrigger,
-    mode,
     onDelete,
     onEdit,
     onProbe,

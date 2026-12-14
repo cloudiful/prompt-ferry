@@ -17,7 +17,6 @@ import { Button } from '@/components/ui/button'
 import { RequestRecordsStateChips } from '@/components/usage/RequestRecordsStateChips'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import {
   formatUsageDate,
   formatUsageInstant,
@@ -137,7 +136,6 @@ export function RequestRecordsTable({
   total,
 }: RequestRecordsTableProps) {
   const { locale, t } = useLocale()
-  const { mode } = useThemeMode()
   const timeZone = useDisplayTimeZone()
   const views = useMemo(() => records.map(createUsageRecordView), [records])
   const state = { field: sortField, order: sortOrder }
@@ -369,7 +367,6 @@ export function RequestRecordsTable({
           tableProps={{
             className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
           }}
-          theme={mode}
         />
       )}
       <TablePagination
@@ -382,7 +379,6 @@ export function RequestRecordsTable({
         pageIndex={Math.floor(first / rows)}
         pageSize={rows}
         pageSizeOptions={USAGE_PAGE_SIZE_OPTIONS}
-        theme={mode}
       />
     </div>
   )

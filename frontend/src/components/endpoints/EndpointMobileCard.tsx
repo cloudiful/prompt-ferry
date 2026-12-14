@@ -24,7 +24,6 @@ import {
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 import { isQuotaEligible } from '@/models/endpoints/quota'
 import {
   endpointActionKey,
@@ -64,7 +63,6 @@ export function EndpointMobileCard({
   readOnly = false,
 }: EndpointMobileCardProps) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const rowKey = endpointActionKey(item.endpoint_id)
   const probeKey = networkTestKey('endpoint', item.endpoint_id)
@@ -141,13 +139,13 @@ export function EndpointMobileCard({
             <DropdownMenuTrigger asChild>
               <MenuTriggerButton
                 aria-label={`${t('actions')} ${item.name}`}
-                data-theme={mode}
+                data-theme="dark"
                 ref={triggerRef}
               />
             </DropdownMenuTrigger>
             <DropdownMenuPortal>
               <DropdownMenuContent
-                data-theme={mode}
+                data-theme="dark"
                 onContextMenu={(event) => event.stopPropagation()}
               >
                 {renderMenuItems(DropdownMenuItem)}
@@ -253,7 +251,7 @@ export function EndpointMobileCard({
     <ContextMenu>
       <RowContextMenuTrigger>{card}</RowContextMenuTrigger>
       <ContextMenuPortal>
-        <ContextMenuContent data-theme={mode}>
+        <ContextMenuContent data-theme="dark">
           {renderMenuItems(ContextMenuItem)}
         </ContextMenuContent>
       </ContextMenuPortal>

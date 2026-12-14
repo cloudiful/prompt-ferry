@@ -20,8 +20,7 @@ import {
 import { BreakdownDetailPopover } from '@/components/usage/BreakdownDetailPopover'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
-import { chartThemeFor } from '@/theme/chart-tokens'
-import { useThemeMode } from '@/lib/theme'
+import { DARK_CHART_THEME } from '@/theme/chart-tokens'
 import {
   formatUsageCount,
   formatUsageInstant,
@@ -103,7 +102,6 @@ export function RequestRecordsOverviewPanel({
 }: RequestRecordsOverviewPanelProps) {
   const { locale, t } = useLocale()
   const timeZone = useDisplayTimeZone()
-  const { mode } = useThemeMode()
   const summary = overview?.summary ?? null
   const hasTraffic = (summary?.request_count ?? 0) > 0
   const rows = overview?.breakdown ?? []
@@ -209,7 +207,7 @@ export function RequestRecordsOverviewPanel({
       requests: t('requests'),
       success: t('overviewSuccess'),
     },
-    theme: chartThemeFor(mode),
+    theme: DARK_CHART_THEME,
     trend: overview?.trend ?? [],
     formatTime: formatBucket,
     formatCompact: (value?: number | null) =>

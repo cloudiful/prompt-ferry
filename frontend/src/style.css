@@ -1,6 +1,9 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
+  --font-sans: var(--cfui-font-sans);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -26,69 +29,50 @@
 }
 
 :root {
-  color-scheme: light;
-  --radius: 0.625rem;
-  --background: #f5f7f8;
-  --foreground: #18221c;
-  --card: #ffffff;
-  --card-foreground: #18221c;
-  --popover: #ffffff;
-  --popover-foreground: #18221c;
-  --primary: #0284c7;
-  --primary-foreground: #ffffff;
-  --secondary: #e7ece9;
-  --secondary-foreground: #27362d;
-  --muted: #e9eeeb;
-  --muted-foreground: #5d6b62;
-  --accent: #e3ece7;
-  --accent-foreground: #20352a;
-  --destructive: #c83232;
-  --border: #d5ded8;
-  --input: #d5ded8;
-  --ring: #0284c7;
-}
-
-.dark {
   color-scheme: dark;
-  --background: #040604;
-  --foreground: #e7f0e9;
-  --card: #0b100c;
-  --card-foreground: #e7f0e9;
-  --popover: #0b100c;
-  --popover-foreground: #e7f0e9;
-  --primary: #38bdf8;
-  --primary-foreground: #07131a;
-  --secondary: #1b261f;
-  --secondary-foreground: #dce8df;
-  --muted: #17201a;
-  --muted-foreground: #9aa99f;
-  --accent: #1b2b21;
-  --accent-foreground: #dce8df;
+  --font-sans: var(--cfui-font-sans);
+  --radius: var(--cfui-radius);
+  --background: var(--cfui-bg);
+  --foreground: var(--cfui-ink);
+  --card: var(--cfui-side);
+  --card-foreground: var(--cfui-ink);
+  --popover: var(--cfui-side);
+  --popover-foreground: var(--cfui-ink);
+  --primary: var(--cfui-accent);
+  --primary-foreground: var(--cfui-accent-ink);
+  --secondary: var(--cfui-line);
+  --secondary-foreground: var(--cfui-ink);
+  --muted: var(--cfui-line);
+  --muted-foreground: var(--cfui-muted);
+  --accent: var(--cfui-active);
+  --accent-foreground: var(--cfui-ink);
   --destructive: #7f1d1d;
-  --border: #26352a;
-  --input: #26352a;
-  --ring: #38bdf8;
+  --border: var(--cfui-line);
+  --input: var(--cfui-line);
+  --ring: var(--cfui-accent);
 }
 
-:root .cfui-shell.pf-shell,
-:root .cfui-drawer[data-theme] {
-  --cfui-bg: var(--background);
-  --cfui-side: var(--card);
-  --cfui-ink: var(--foreground);
-  --cfui-muted: var(--muted-foreground);
-  --cfui-line: var(--border);
-  --cfui-active: var(--accent);
-  --cfui-accent: var(--primary);
+.text-destructive,
+.text-destructive > [data-slot='alert-description'] {
+  color: var(--color-red-300);
 }
 
-.pf-shell .cfui-header {
-  height: auto;
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
+@media (max-width: 1023px) {
+  .pf-shell .cfui-header {
+    height: auto;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding-block: 8px;
+  }
 
-.pf-shell .cfui-header-slot {
-  flex-wrap: wrap;
+  .pf-shell .cfui-header-slot {
+    display: contents;
+  }
+
+  .pf-shell .cfui-header-slot h1 {
+    flex-basis: max-content;
+  }
 }
 
 .pf-shell[data-collapsed='true'] .cfui-sidebar .pf-user {
@@ -121,7 +105,7 @@
     min-width: 20rem;
     background: var(--background);
     color: var(--foreground);
-    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-sans);
   }
 
   button,

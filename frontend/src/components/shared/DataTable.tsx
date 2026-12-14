@@ -7,7 +7,6 @@ import {
 } from '@tanstack/react-table'
 import { DataTableView, type DataTableRowWrapper } from '@cloudiful/ui/table'
 import { useLocale } from '@/lib/i18n'
-import { useThemeMode } from '@/lib/theme'
 
 export const dataTableFeatures = tableFeatures({})
 
@@ -84,7 +83,6 @@ export function DataTable<TData extends RowData>({
   wrapRow,
 }: DataTableProps<TData>) {
   const { t } = useLocale()
-  const { mode } = useThemeMode()
   const table = useTable({
     features: dataTableFeatures,
     columns,
@@ -113,7 +111,6 @@ export function DataTable<TData extends RowData>({
       })}
       table={table}
       tableProps={{ className, ...tableAttributes }}
-      theme={mode}
       wrapRow={
         wrapRow
           ? (row, rowElement) => wrapRow(row.original, rowElement)

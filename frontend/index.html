@@ -3,26 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#040604" />
+    <meta name="color-scheme" content="dark" />
+    <style>
+      html {
+        color-scheme: dark;
+        background: Canvas;
+      }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>prompt-ferry</title>
-    <script id="theme-first-paint">
-      // Apply the persisted theme before the module entry paints. The React
-      // theme provider uses the same storage key and document state.
-      ;(() => {
-        let mode = 'dark'
-        try {
-          if (localStorage.getItem('prompt-ferry:theme-mode') === 'light') {
-            mode = 'light'
-          }
-        } catch {
-          mode = 'dark'
-        }
-        const root = document.documentElement
-        root.classList.toggle('dark', mode === 'dark')
-        root.style.colorScheme = mode
-      })()
-    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -15,7 +15,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { LocaleToggle, ThemeToggle } from '@/components/auth/DisplayControls'
+import { LocaleToggle } from '@/components/auth/DisplayControls'
 import { setupStatusOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { formatApiError } from '@/api'
 import { LOGIN_NAME_STORAGE_KEY, readStorage, writeStorage } from '@/storage'
@@ -252,7 +252,6 @@ export function LoginPage() {
         </CardContent>
         <CardFooter className="justify-center gap-2">
           <LocaleToggle />
-          <ThemeToggle />
         </CardFooter>
       </Card>
     </main>
@@ -290,7 +289,6 @@ function StatusCard({ title, description, detail, onRetry }: StatusCardProps) {
         </CardContent>
         <CardFooter className="justify-center gap-2">
           <LocaleToggle />
-          <ThemeToggle />
         </CardFooter>
       </Card>
     </main>
