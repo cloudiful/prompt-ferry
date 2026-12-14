@@ -328,6 +328,12 @@ pub fn upstream_url_for_route_parts(
     native_api: crate::config::NativeApi,
     path: &str,
 ) -> String {
+    let path = match (provider, path) {
+        (crate::db::EndpointProvider::Minimax, crate::audio_transcriptions::PATH) => {
+            "/v1/speech_to_text"
+        }
+        _ => path,
+    };
     if let Some(base) =
         crate::upstream_presets::derive_route_base(provider.into(), base_url, native_api.into())
     {
