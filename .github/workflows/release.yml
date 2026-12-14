@@ -86,7 +86,10 @@ jobs:
         working-directory: frontend
         shell: bash
         run: |
-          bun install --no-save
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=url.https://github.com/cloudiful/ui.git.insteadOf \
+          GIT_CONFIG_VALUE_0=https://forgejo.cloud1ful.com/finance/cloudiful-ui.git \
+            bun install --no-save
           bun run build
           test -f dist/index.html
 
