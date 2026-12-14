@@ -49,7 +49,10 @@ pub(crate) async fn peer_challenge(context: Arc<PeerLinkContext>) -> Response {
     match challenge {
         Ok(challenge) => axum::Json(challenge).into_response(),
         Err(err) => {
-            warn!(error = %err, "failed to issue the peer challenge");
+            warn!(
+                category = super::dial::peer_error_category(&err),
+                "failed to issue the peer challenge"
+            );
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to issue the peer challenge",
@@ -112,7 +115,10 @@ pub(crate) async fn peer_upgrade(
             ) {
                 Ok(verified) => verified,
                 Err(err) => {
-                    warn!(error = %err, "the peer proof was refused");
+                    warn!(
+                        category = super::dial::peer_error_category(&err),
+                        "the peer proof was refused"
+                    );
                     drop(permit);
                     return (StatusCode::UNAUTHORIZED, "the peer proof was refused")
                         .into_response();
@@ -136,7 +142,10 @@ pub(crate) async fn peer_upgrade(
         match auth::seal_confirmation(&context.identity.manager, &remote_hello, &verified.ticket) {
             Ok(confirmation) => confirmation,
             Err(err) => {
-                warn!(error = %err, "failed to seal the confirmation of the peer");
+                warn!(
+                    category = super::dial::peer_error_category(&err),
+                    "failed to seal the confirmation of the peer"
+                );
                 drop(permit);
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -156,13 +165,18 @@ pub(crate) async fn peer_upgrade(
     }
     let remote = NodeId::from_uuid(remote_hello.node_id);
     let remote_role = NodeRole::from_has_database(remote_hello.has_database);
-    if let Err(err) = check_pairing(
+    if check_pairing(
         context.identity.role,
         context.identity.node_id,
         remote_role,
         remote,
-    ) {
-        warn!(error = %err, "the peer cannot be linked to this node");
+    )
+    .is_err()
+    {
+        warn!(
+            category = "pairing_refused",
+            "the peer cannot be linked to this node"
+        );
         drop(permit);
         return (
             StatusCode::FORBIDDEN,
@@ -201,7 +215,9 @@ pub(crate) async fn peer_upgrade(
             let (done_tx, done_rx) = tokio::sync::oneshot::channel();
             let session_context = context.clone();
             let session = tokio::spawn(async move {
-                if let Err(err) = run_link(
+                tracing::info!(node_id = %remote.as_uuid(), direction = "inbound", "the peer link is established");
+                let started = std::time::Instant::now();
+                let result = run_link(
                     &session_context,
                     reader,
                     writer,
@@ -209,9 +225,18 @@ pub(crate) async fn peer_upgrade(
                     false,
                     Some(permit),
                 )
-                .await
-                {
-                    warn!(error = %err, "the peer link ended with an error");
+                .await;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                match result {
+                    Err(err) => warn!(
+                        node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
+                        outcome = "error", category = super::dial::peer_error_category(&err),
+                        "the peer link ended"
+                    ),
+                    Ok(()) => tracing::info!(
+                        node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
+                        outcome = "clean", "the peer link ended"
+                    ),
                 }
                 let _ = done_tx.send(());
             });

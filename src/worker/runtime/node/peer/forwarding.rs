@@ -52,6 +52,17 @@ pub(crate) const PEER_ENVELOPE_BUDGET_BYTES: usize = 16 * 1024 * 1024 + 64 * 102
 /// queue is disconnected instead of being waited for.
 pub(crate) const PEER_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub(super) async fn peer_write(
+    write: impl Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    tokio::time::timeout(Duration::from_secs(60), write)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::warn!("peer write stalled for 60 seconds; closing link");
+            Err(anyhow::anyhow!("peer write stalled"))
+        })
+}
+
 /// How many requests a node forwards at the same time.
 pub(crate) const MAX_FORWARDED_REQUESTS: usize = 1024;
 
@@ -1259,7 +1270,7 @@ pub(crate) async fn write_envelopes_to_peer<W: PeerWriter + Send + 'static>(
             progress.state = "writing";
             progress.in_flight = Some(started);
         }
-        let send = writer.send_binary(bytes);
+        let send = peer_write(writer.send_binary(bytes));
         tokio::pin!(send);
         let mut deadline = started + Duration::from_secs(5);
         let result = loop {

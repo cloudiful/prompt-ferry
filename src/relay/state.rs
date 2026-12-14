@@ -196,6 +196,7 @@ impl RelayState {
 
 pub(crate) struct RelayState {
     pub(crate) workers: Mutex<HashMap<usize, WorkerSender>>,
+    pub(crate) last_worker_loss: Mutex<Option<tokio::time::Instant>>,
     pub(crate) worker_loads: Mutex<HashMap<usize, usize>>,
     pub(crate) pending: Mutex<HashMap<String, PendingRequest>>,
     pub(crate) pending_mcp: Mutex<HashMap<String, PendingMcpRequest>>,
@@ -247,6 +248,7 @@ pub(crate) fn test_state() -> AppState {
         config: RelayConfig::default(),
         inner: Arc::new(RelayState {
             workers: Mutex::new(HashMap::new()),
+            last_worker_loss: Mutex::new(None),
             worker_loads: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             pending_mcp: Mutex::new(HashMap::new()),
