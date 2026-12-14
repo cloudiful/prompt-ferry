@@ -92,7 +92,7 @@ pub(crate) async fn cleanup_worker(state: &AppState, worker_id: usize) {
     // this order cannot deadlock.
     let previous = {
         let mut workers = state.inner.workers.lock().await;
-        workers.remove(&worker_id);
+        let removed = workers.remove(&worker_id).is_some();
         let last_worker_gone = workers.is_empty();
         let mut previous = None;
         if last_worker_gone {
@@ -102,8 +102,13 @@ pub(crate) async fn cleanup_worker(state: &AppState, worker_id: usize) {
             // lock is held across the reset, so the reset cannot interleave
             // with a snapshot that is applied at the same time.
             let mut applied_version = state.inner.config_version.lock().await;
-            let route_count = state.inner.routes.lock().await.len();
-            state.inner.routes.lock().await.clear();
+            let mut routes = state.inner.routes.lock().await;
+            let route_count = routes.len();
+            if removed && route_count > 0 {
+                *state.inner.last_worker_loss.lock().await = Some(tokio::time::Instant::now());
+            }
+            routes.clear();
+            drop(routes);
             previous = Some((*applied_version, route_count));
             *state.inner.relay_ip_policy.lock().await = ip_acl::CompiledRelayIpPolicy::default();
             *applied_version = None;

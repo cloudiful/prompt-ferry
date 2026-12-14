@@ -39,7 +39,48 @@ use crate::worker::runtime::node::identity::NodeId;
 ///
 /// The interval is shorter than the timeout of the link, so a link that
 /// stays healthy never reaches the timeout.
-pub(crate) const PEER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+pub(crate) const PEER_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
+
+struct Heartbeat {
+    interval: tokio::time::Interval,
+    last: std::time::SystemTime,
+}
+
+impl Heartbeat {
+    fn new(timeout: Duration) -> Self {
+        let mut interval = tokio::time::interval(heartbeat_interval(timeout));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Self {
+            interval,
+            last: std::time::SystemTime::now(),
+        }
+    }
+
+    async fn tick(&mut self) {
+        self.interval.tick().await;
+        let now = std::time::SystemTime::now();
+        let gap = now.duration_since(self.last).unwrap_or_default();
+        self.last = now;
+        if gap >= Duration::from_secs(30) {
+            warn!(
+                gap_secs = gap.as_secs(),
+                "peer heartbeat pause; probing link"
+            );
+        }
+    }
+}
+
+struct TimedWriter<W>(W);
+
+impl<W: PeerWriter + Send> PeerWriter for TimedWriter<W> {
+    async fn send_binary(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        super::forwarding::peer_write(self.0.send_binary(bytes)).await
+    }
+
+    async fn flush(&mut self) -> anyhow::Result<()> {
+        super::forwarding::peer_write(self.0.flush()).await
+    }
+}
 
 fn heartbeat_interval(timeout: Duration) -> Duration {
     (timeout / 3)
@@ -152,6 +193,9 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
     // that no snapshot task outlives its link.
     snapshot_task.abort();
     let _ = snapshot_task.await;
+    if result.is_err() {
+        warn!(writer_finished, "peer session ended abnormally");
+    }
     if !writer_finished {
         writer_task.abort();
         let _ = writer_task.await;
@@ -234,7 +278,7 @@ async fn run_db_frame_loop<R: PeerReader>(
     peer_node_id: NodeId,
     route_tx: &EnvelopeSender,
 ) -> anyhow::Result<()> {
-    let mut heartbeat = tokio::time::interval(heartbeat_interval(timeout));
+    let mut heartbeat = Heartbeat::new(timeout);
     let mut deadline = tokio::time::Instant::now() + timeout;
     // The database node is the end of every path, so it only checks the
     // position of itself in the path of a request.
@@ -246,16 +290,17 @@ async fn run_db_frame_loop<R: PeerReader>(
                 warn!("the peer heartbeat timed out; the link is closed");
                 break;
             }
-            received = reader.recv() => match received? {
-                Some(frame) => frame,
-                None => break,
-            },
             _ = heartbeat.tick() => {
                 if !matches!(tokio::time::timeout_at(deadline, out_tx.send(BridgeMessage::Ping)).await, Ok(Ok(()))) {
+                    warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
                 continue;
             }
+            received = reader.recv() => match received? {
+                Some(frame) => frame,
+                None => break,
+            },
         };
         deadline = tokio::time::Instant::now() + timeout;
         let PeerFrame::Binary(bytes) = frame else {
@@ -371,7 +416,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
             result.unwrap_or_else(|err| Err(anyhow!("peer writer task failed: {err}")))
         },
         result = async {
-    let mut heartbeat = tokio::time::interval(heartbeat_interval(heartbeat_timeout));
+    let mut heartbeat = Heartbeat::new(heartbeat_timeout);
     let mut deadline = tokio::time::Instant::now() + heartbeat_timeout;
     loop {
         let frame = tokio::select! {
@@ -379,12 +424,6 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
             _ = tokio::time::sleep_until(deadline) => {
                 warn!("the peer heartbeat timed out; the link is closed");
                 break;
-            }
-            received = reader.recv() => {
-                match received? {
-                    Some(frame) => frame,
-                    None => break,
-                }
             }
             _ = heartbeat.tick() => {
                 if !matches!(
@@ -394,10 +433,15 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                     ).await,
                     Ok(Ok(()))
                 ) {
+                    warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
                 continue;
             }
+            received = reader.recv() => match received? {
+                Some(frame) => frame,
+                None => break,
+            },
         };
         deadline = tokio::time::Instant::now() + heartbeat_timeout;
         let PeerFrame::Binary(bytes) = frame else {
@@ -469,6 +513,9 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
     Ok(())
         } => result,
     };
+    if result.is_err() {
+        warn!(writer_finished, "peer session ended abnormally");
+    }
     if !writer_finished {
         writer_task.abort();
         let _ = writer_task.await;
@@ -491,10 +538,14 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
 /// queue, and a flush is acknowledged only after the queued frames reached
 /// the sink and the sink was flushed.
 async fn write_link_to_peer<W: PeerWriter + Send + 'static>(
-    mut writer: OwnedPeerWriter<W>,
+    writer: OwnedPeerWriter<W>,
     mut receiver: LinkReceiver,
     mut routes: EnvelopeReceiver,
 ) -> anyhow::Result<()> {
+    let mut writer = OwnedPeerWriter {
+        writer: TimedWriter(writer.writer),
+        ownership: writer.ownership,
+    };
     loop {
         let outbound = tokio::select! {
             biased;

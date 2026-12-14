@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use futures::StreamExt;
 use rand::RngExt;
 use rustls::pki_types::ServerName;
@@ -114,6 +114,58 @@ fn reconnect_delay(attempt: u32) -> Duration {
     capped.saturating_add(Duration::from_millis(jitter))
 }
 
+fn next_retry(attempt: u32, active: Duration) -> (u32, Duration) {
+    if active >= Duration::from_secs(60) {
+        (
+            0,
+            Duration::from_millis(rand::rng().random_range(100..=300)),
+        )
+    } else {
+        (attempt.saturating_add(1), reconnect_delay(attempt))
+    }
+}
+
+#[derive(Debug)]
+struct SessionEnd {
+    remote: NodeId,
+    active: Duration,
+    result: anyhow::Result<()>,
+}
+
+pub(super) fn peer_error_category(error: &anyhow::Error) -> &'static str {
+    use tokio_tungstenite::tungstenite::{Error, error::ProtocolError};
+
+    let mut category = "other";
+    for cause in error.chain() {
+        if cause.is::<tokio::time::error::Elapsed>() {
+            return "handshake_timeout";
+        }
+        if let Some(err) = cause.downcast_ref::<reqwest::Error>() {
+            if err.is_timeout() {
+                return "handshake_timeout";
+            }
+            category = "challenge_http";
+        }
+        if cause.is::<std::io::Error>() {
+            return "io";
+        }
+        if cause.is::<axum::Error>() {
+            category = "websocket";
+        }
+        if let Some(err) = cause.downcast_ref::<Error>() {
+            return match err {
+                Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => {
+                    "websocket_reset_without_close"
+                }
+                Error::Io(_) => "io",
+                Error::Protocol(_) => "websocket_protocol",
+                _ => "websocket",
+            };
+        }
+    }
+    category
+}
+
 /// Dial a peer and keep the link up.
 ///
 /// The dialer stops when the shutdown signal fires. Every failed attempt is
@@ -125,6 +177,7 @@ pub(crate) async fn run_peer_dialer(
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut attempt: u32 = 0;
+    let mut recovering_since = std::time::Instant::now();
     loop {
         if *shutdown.borrow() {
             return;
@@ -137,6 +190,7 @@ pub(crate) async fn run_peer_dialer(
                 &context,
                 establish_peer_secure(&context, &target, tls.as_ref()),
                 DIAL_ATTEMPT_TIMEOUT,
+                Some((&target, recovering_since)),
                 &mut shutdown,
             ))
             .await
@@ -145,24 +199,47 @@ pub(crate) async fn run_peer_dialer(
                 &context,
                 establish_peer_plain(&context, &target),
                 DIAL_ATTEMPT_TIMEOUT,
+                Some((&target, recovering_since)),
                 &mut shutdown,
             ))
             .await
         };
+        let stopping = *shutdown.borrow() || shutdown.has_changed().is_err();
+        let active = outcome.as_ref().map_or(Duration::ZERO, |end| end.active);
+        let (next, delay) = next_retry(attempt, active);
+        let retry_ms = (!stopping).then_some(delay.as_millis() as u64);
+        let retry_attempt = (!stopping).then_some(next);
         match outcome {
-            Ok(()) => {
-                // The link ended cleanly: the next attempt starts over.
-                attempt = 0;
+            Ok(end) => {
+                recovering_since = std::time::Instant::now();
+                let duration_ms = active.as_millis() as u64;
+                match end.result {
+                    Err(err) => warn!(
+                        node_id = %end.remote.as_uuid(), direction = "outbound",
+                        host = %target.host, port = target.port, duration_ms,
+                        outcome = "error", category = peer_error_category(&err),
+                        retry_attempt, retry_ms, "the peer link ended"
+                    ),
+                    Ok(()) => info!(
+                        node_id = %end.remote.as_uuid(), direction = "outbound",
+                        host = %target.host, port = target.port, duration_ms,
+                        outcome = "clean", retry_attempt, retry_ms, "the peer link ended"
+                    ),
+                }
             }
-            Err(err) => {
-                warn!(error = %err, url = %target.url, "the peer link failed");
+            Err(err) if !stopping => {
+                warn!(
+                    direction = "outbound", host = %target.host, port = target.port,
+                    category = peer_error_category(&err), retry_attempt, retry_ms,
+                    "peer establishment failed"
+                );
             }
+            Err(_) => return,
         }
-        if *shutdown.borrow() {
+        if stopping {
             return;
         }
-        let delay = reconnect_delay(attempt);
-        attempt = attempt.saturating_add(1);
+        attempt = next;
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
             _ = shutdown.changed() => return,
@@ -199,8 +276,9 @@ async fn establish_and_run_peer<R, W, F>(
     context: &Arc<PeerLinkContext>,
     establishment: F,
     deadline: Duration,
+    recovery: Option<(&PeerTarget, std::time::Instant)>,
     shutdown: &mut watch::Receiver<bool>,
-) -> anyhow::Result<()>
+) -> anyhow::Result<SessionEnd>
 where
     F: std::future::Future<Output = anyhow::Result<EstablishedPeer<R, W>>>,
     R: PeerReader + Send,
@@ -222,8 +300,16 @@ where
         remote_role,
         remote,
     )?;
-    info!(node_id = %remote.as_uuid(), "the peer link is established");
-    run_link(
+    if let Some((target, since)) = recovery {
+        info!(
+            node_id = %remote.as_uuid(), direction = "outbound",
+            host = %target.host, port = target.port,
+            establishment_elapsed_ms = since.elapsed().as_millis() as u64,
+            "the peer link is established"
+        );
+    }
+    let started = std::time::Instant::now();
+    let result = run_link(
         context,
         established.reader,
         established.writer,
@@ -231,7 +317,12 @@ where
         true,
         None,
     )
-    .await
+    .await;
+    Ok(SessionEnd {
+        remote,
+        active: started.elapsed(),
+        result,
+    })
 }
 
 /// Run one dial attempt under the deadline of the attempt and the shutdown
@@ -256,7 +347,7 @@ where
     tokio::select! {
         biased;
         result = tokio::time::timeout(deadline, attempt) => {
-            result.map_err(|_| anyhow!("the peer dial attempt did not finish in time"))?
+            result.context("the peer dial attempt did not finish in time")?
         }
         _ = shutdown.changed() => Err(anyhow!("the node stopped its peer links")),
     }
@@ -340,7 +431,7 @@ async fn establish_peer_plain(
     let request = upgrade_request(target, &prepared.sealed_ticket, &prepared.proof)?;
     let stream = TcpStream::connect((target.host.as_str(), target.port))
         .await
-        .map_err(|err| anyhow!("the peer connection failed: {err}"))?;
+        .context("the peer connection failed")?;
     upgrade_and_verify(
         context,
         request,
@@ -372,13 +463,13 @@ async fn establish_peer_secure(
     let request = upgrade_request(target, &prepared.sealed_ticket, &prepared.proof)?;
     let stream = TcpStream::connect((target.host.as_str(), target.port))
         .await
-        .map_err(|err| anyhow!("the peer connection failed: {err}"))?;
+        .context("the peer connection failed")?;
     let server_name = ServerName::try_from(target.host.clone())
         .map_err(|_| anyhow!("the peer host is not a valid TLS server name"))?;
     let stream = TlsConnector::from(tls.clone())
         .connect(server_name, stream)
         .await
-        .map_err(|err| anyhow!("the peer TLS handshake failed: {err}"))?;
+        .context("the peer TLS handshake failed")?;
     upgrade_and_verify(
         context,
         request,
@@ -408,7 +499,7 @@ where
     let (socket, response) =
         tokio_tungstenite::client_async_with_config(request, stream, Some(config))
             .await
-            .map_err(|err| anyhow!("the peer websocket handshake failed: {err}"))?;
+            .context("the peer websocket handshake failed")?;
     // The socket is dropped when the confirmation is missing or wrong, so an
     // unverified peer never carries a business frame.
     verify_upgrade_confirmation(
@@ -453,7 +544,7 @@ async fn fetch_challenge(
         .get(&url)
         .send()
         .await
-        .map_err(|err| anyhow!("the peer challenge request failed: {err}"))?;
+        .context("the peer challenge request failed")?;
     if !challenge_status_ok(response.status()) {
         anyhow::bail!(
             "the peer refused the challenge request with status {}",
@@ -469,7 +560,7 @@ async fn fetch_challenge(
     let mut body = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|err| anyhow!("failed to read the peer challenge: {err}"))?;
+        let chunk = chunk.context("failed to read the peer challenge")?;
         if body.len() + chunk.len() > auth::MAX_AUTH_BYTES {
             anyhow::bail!("the peer challenge is larger than the accepted size");
         }
@@ -775,6 +866,7 @@ mod tests {
                     &context,
                     established(local, hello(2, true)),
                     Duration::from_millis(50),
+                    None,
                     &mut shutdown,
                 )
                 .await
@@ -830,6 +922,7 @@ mod tests {
                 anyhow::Result<EstablishedPeer<MemoryPeerReader, MemoryPeerWriter>>,
             >(),
             Duration::from_millis(50),
+            None,
             &mut shutdown,
         )
         .await;
@@ -855,6 +948,7 @@ mod tests {
                         anyhow::Result<EstablishedPeer<MemoryPeerReader, MemoryPeerWriter>>,
                     >(),
                     Duration::from_secs(30),
+                    None,
                     &mut shutdown,
                 )
                 .await
@@ -892,6 +986,7 @@ mod tests {
             &context,
             establishment,
             Duration::from_secs(5),
+            None,
             &mut shutdown,
         )
         .await;

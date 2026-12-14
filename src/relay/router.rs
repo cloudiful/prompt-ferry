@@ -61,7 +61,61 @@ pub(crate) async fn node_edge_apps(config: RelayConfig) -> anyhow::Result<(Route
         authorizer: Some(authorizer),
         managed_only_auth: true,
     };
-    Ok((public_router(state.clone()), state))
+    let app = public_router(state.clone()).layer(axum::middleware::from_fn_with_state(
+        (
+            state.inner.clone(),
+            Arc::new(tokio::sync::Semaphore::new(32)),
+        ),
+        edge_recovery,
+    ));
+    Ok((app, state))
+}
+
+async fn edge_recovery(
+    axum::extract::State((state, slots)): axum::extract::State<(
+        Arc<RelayState>,
+        Arc<tokio::sync::Semaphore>,
+    )>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if request.method() == axum::http::Method::POST
+        && !request.headers().contains_key(axum::http::header::UPGRADE)
+        && matches!(
+            request.uri().path(),
+            "/v1/messages"
+                | "/v1/chat/completions"
+                | "/v1/responses"
+                | "/v1/responses/compact"
+                | "/v1/embeddings"
+                | "/v1/audio/transcriptions"
+                | "/v1/conversations"
+        )
+    {
+        wait_for_edge_recovery(&state, &slots).await;
+    }
+    next.run(request).await
+}
+
+async fn wait_for_edge_recovery(state: &RelayState, slots: &tokio::sync::Semaphore) {
+    use tokio::time::{Duration, Instant, sleep, timeout_at};
+
+    let Some(loss) = *state.last_worker_loss.lock().await else {
+        return;
+    };
+    let deadline = loss + Duration::from_secs(2);
+    if Instant::now() >= deadline {
+        return;
+    }
+    let Ok(_permit) = slots.try_acquire() else {
+        return;
+    };
+    let _ = timeout_at(deadline, async {
+        while !state.is_ready().await {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
 }
 
 /// Merge the admin router with the public API routes.
@@ -78,6 +132,7 @@ pub(crate) fn merge_node_router(admin_router: Router, public_router: Router) -> 
 fn relay_state() -> Arc<RelayState> {
     Arc::new(RelayState {
         workers: Mutex::new(HashMap::new()),
+        last_worker_loss: Mutex::new(None),
         worker_loads: Mutex::new(HashMap::new()),
         pending: Mutex::new(HashMap::new()),
         pending_mcp: Mutex::new(HashMap::new()),
