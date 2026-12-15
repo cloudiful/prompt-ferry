@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import {
   Database,
   LoaderCircle,
@@ -61,9 +62,9 @@ export function SettingsSharedValkeyCard() {
       </div>
 
       {settings.loadError ? (
-        <p className="m-0 text-sm" role="alert">
+        <Alert tone="danger" density="compact">
           {t('error')}
-        </p>
+        </Alert>
       ) : null}
 
       {settings.loading ? (

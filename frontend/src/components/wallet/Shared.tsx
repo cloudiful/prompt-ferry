@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, ErrorState } from '@cloudiful/ui/feedback'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -68,9 +68,9 @@ export function Retry({ retry }: { retry: () => Promise<unknown> }) {
   const { t } = useLocale()
   const [pending, setPending] = useState(false)
   return (
-    <Alert variant="destructive">
-      <AlertDescription className="flex flex-row items-center justify-between">
-        {t('bwError')}
+    <ErrorState
+      density="compact"
+      action={
         <Button
           variant="outline"
           size="sm"
@@ -87,8 +87,10 @@ export function Retry({ retry }: { retry: () => Promise<unknown> }) {
           {pending && <LoaderCircle className="animate-spin" />}
           {t('retry')}
         </Button>
-      </AlertDescription>
-    </Alert>
+      }
+    >
+      {t('bwError')}
+    </ErrorState>
   )
 }
 export function Timestamp({ value }: { value: string }) {
@@ -176,8 +178,8 @@ export function EditDialog({
             {children}
           </fieldset>
           {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+            <Alert tone="danger" density="compact">
+              {error}
             </Alert>
           )}
           <DialogFooter>

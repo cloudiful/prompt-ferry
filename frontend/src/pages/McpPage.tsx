@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ErrorState } from '@cloudiful/ui/feedback'
 import { LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import {
   createEmptyMcpForm,
@@ -642,36 +643,38 @@ export function McpPage() {
         </Button>
       </HeaderActions>
       {pageError ? (
-        <div
-          className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-          role="alert"
+        <ErrorState
+          density="compact"
+          action={
+            <Button
+              className="text-sm"
+              onClick={() => void serverPageQuery.refetch()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          }
         >
-          <span>{t('error')}</span>
-          <Button
-            className="text-sm"
-            onClick={() => void serverPageQuery.refetch()}
-            type="button"
-            variant="outline"
-          >
-            {t('retry')}
-          </Button>
-        </div>
+          {t('error')}
+        </ErrorState>
       ) : null}
       {providersQuery.error ? (
-        <div
-          className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-          role="alert"
+        <ErrorState
+          density="compact"
+          action={
+            <Button
+              className="text-sm"
+              onClick={() => void providersQuery.refetch()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          }
         >
-          <span>{t('error')}</span>
-          <Button
-            className="text-sm"
-            onClick={() => void providersQuery.refetch()}
-            type="button"
-            variant="outline"
-          >
-            {t('retry')}
-          </Button>
-        </div>
+          {t('error')}
+        </ErrorState>
       ) : null}
       <McpTable
         busy={serverPageQuery.isFetching}

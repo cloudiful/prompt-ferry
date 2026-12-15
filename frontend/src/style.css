@@ -2,6 +2,17 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+.pf-data-table {
+  container-type: inline-size;
+}
+
+.pf-data-table .cfui-table-empty > .cfui-state {
+  position: sticky;
+  left: 1rem;
+  width: min(100%, calc(100cqw - 2rem));
+  white-space: normal;
+}
+
 @theme inline {
   --font-sans: var(--cfui-font-sans);
   --color-background: var(--background);

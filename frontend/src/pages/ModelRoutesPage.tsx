@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert } from '@cloudiful/ui/feedback'
 import { LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import {
   modelRouteFormToRequest,
@@ -285,8 +286,16 @@ export function ModelRoutesPage() {
     setDetailsRuleId(ruleId)
   }
 
-  function openCreateDialog(): void {
-    editReturnTargetRef.current = null
+  useEffect(() => {
+    if (dialogForm) return
+    const target = editReturnTargetRef.current
+    if (target?.isConnected && document.activeElement === document.body) {
+      target.focus({ preventScroll: true })
+    }
+  }, [dialogForm])
+
+  function openCreateDialog(trigger: HTMLButtonElement): void {
+    editReturnTargetRef.current = trigger
     dialogGenerationRef.current += 1
     dialogRuleIdRef.current = null
     dialogOpenRef.current = true
@@ -508,7 +517,7 @@ export function ModelRoutesPage() {
           {readOnly ? null : (
             <Button
               className="text-sm [&_svg]:size-4"
-              onClick={openCreateDialog}
+              onClick={(event) => openCreateDialog(event.currentTarget)}
               type="button"
             >
               <Plus />
@@ -552,18 +561,20 @@ export function ModelRoutesPage() {
       )}
       <div className={pricing === null ? 'contents' : 'hidden'}>
         {isAdmin && routePageQuery.error ? (
-          <div
-            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-            role="alert"
+          <Alert
+            tone="danger"
+            density="compact"
+            title={
+              <>
+                {t('error')}:{' '}
+                {String(
+                  routePageQuery.error instanceof Error
+                    ? routePageQuery.error.message
+                    : routePageQuery.error,
+                )}
+              </>
+            }
           >
-            <span>
-              {t('error')}:{' '}
-              {String(
-                routePageQuery.error instanceof Error
-                  ? routePageQuery.error.message
-                  : routePageQuery.error,
-              )}
-            </span>
             <Button
               className="text-sm"
               onClick={() => void routePageQuery.refetch()}
@@ -572,21 +583,23 @@ export function ModelRoutesPage() {
             >
               {t('retry')}
             </Button>
-          </div>
+          </Alert>
         ) : null}
         {readOnly && catalogRouteQuery.error ? (
-          <div
-            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-            role="alert"
+          <Alert
+            tone="danger"
+            density="compact"
+            title={
+              <>
+                {t('error')}:{' '}
+                {String(
+                  catalogRouteQuery.error instanceof Error
+                    ? catalogRouteQuery.error.message
+                    : catalogRouteQuery.error,
+                )}
+              </>
+            }
           >
-            <span>
-              {t('error')}:{' '}
-              {String(
-                catalogRouteQuery.error instanceof Error
-                  ? catalogRouteQuery.error.message
-                  : catalogRouteQuery.error,
-              )}
-            </span>
             <Button
               className="text-sm"
               onClick={() => void catalogRouteQuery.refetch()}
@@ -595,21 +608,23 @@ export function ModelRoutesPage() {
             >
               {t('retry')}
             </Button>
-          </div>
+          </Alert>
         ) : null}
         {isAdmin && endpointsQuery.error ? (
-          <div
-            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-            role="alert"
+          <Alert
+            tone="danger"
+            density="compact"
+            title={
+              <>
+                {t('error')}:{' '}
+                {String(
+                  endpointsQuery.error instanceof Error
+                    ? endpointsQuery.error.message
+                    : endpointsQuery.error,
+                )}
+              </>
+            }
           >
-            <span>
-              {t('error')}:{' '}
-              {String(
-                endpointsQuery.error instanceof Error
-                  ? endpointsQuery.error.message
-                  : endpointsQuery.error,
-              )}
-            </span>
             <Button
               className="text-sm"
               onClick={() => void endpointsQuery.refetch()}
@@ -618,7 +633,7 @@ export function ModelRoutesPage() {
             >
               {t('retry')}
             </Button>
-          </div>
+          </Alert>
         ) : null}
         <ModelRoutesTable
           first={page?.first ?? first}

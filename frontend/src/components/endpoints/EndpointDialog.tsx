@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
 import { ArrowLeft, LoaderCircle, Save, Settings2 } from 'lucide-react'
@@ -13,12 +14,12 @@ import { ScheduleWindowsFields } from '@/components/shared/ScheduleWindowsFields
 import { ServiceTierOverrideField } from '@/components/shared/ServiceTierOverrideField'
 import { SettingsFieldRow } from '@/components/shared/SettingsFieldRow'
 import { Button } from '@cloudiful/ui/controls'
+import { DialogFrame } from '@cloudiful/ui/overlay'
 import {
   Dialog,
   DialogContent,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import type { User } from '@/generated/admin-api'
@@ -205,7 +206,8 @@ export function EndpointDialog({
       open={open}
     >
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[min(calc(100vw_-_2rem),64rem)]"
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] border-0 p-0 sm:max-w-[min(calc(100vw_-_2rem),64rem)]"
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (pending) event.preventDefault()
@@ -213,155 +215,162 @@ export function EndpointDialog({
         onPointerDownOutside={(event) => {
           if (pending) event.preventDefault()
         }}
-        showCloseButton={!pending}
       >
-        <DialogHeader>
-          <DialogTitle>
-            {endpointId ? t('editEndpoint') : t('newEndpoint')}
-          </DialogTitle>
-        </DialogHeader>
-        <form
-          className="grid min-w-0 gap-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (pending) return
-            void form.handleSubmit()
-          }}
+        <DialogFrame
+          pending={pending}
+          closeLabel={t('close')}
+          onClose={() => !pending && onOpenChange(false)}
+          title={
+            <DialogTitle asChild>
+              <span>{endpointId ? t('editEndpoint') : t('newEndpoint')}</span>
+            </DialogTitle>
+          }
         >
-          {submitError ? (
-            <p className="text-xs text-destructive" role="alert">
-              {submitError}
-            </p>
-          ) : null}
-          <fieldset className="grid min-w-0 gap-4" disabled={pending}>
-            {view === 'main' ? (
-              <>
-                <EndpointProviderFields form={form} users={users} />
-                {!isSubscription ? <EndpointApiKeysEditor form={form} /> : null}
-                {values.provider === 'openai' ? (
-                  <div className="border-t pt-3">
-                    {endpointId ? (
-                      <EndpointOAuthSection
-                        actionPending={pending}
-                        captureStatusSnapshot={captureStatusSnapshot}
-                        dialogGeneration={dialogGeneration}
-                        endpointId={endpointId}
-                        isSnapshotCurrent={isOAuthSnapshotCurrent}
-                        onStatus={applyOAuthStatus}
-                        runAction={runOAuthAction}
-                      />
+          <form
+            className="grid min-w-0 gap-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (pending) return
+              void form.handleSubmit()
+            }}
+          >
+            {submitError ? (
+              <Alert tone="danger" density="compact">
+                {submitError}
+              </Alert>
+            ) : null}
+            <fieldset className="grid min-w-0 gap-4" disabled={pending}>
+              {view === 'main' ? (
+                <>
+                  <EndpointProviderFields form={form} users={users} />
+                  {!isSubscription ? (
+                    <EndpointApiKeysEditor form={form} />
+                  ) : null}
+                  {values.provider === 'openai' ? (
+                    <div className="border-t pt-3">
+                      {endpointId ? (
+                        <EndpointOAuthSection
+                          actionPending={pending}
+                          captureStatusSnapshot={captureStatusSnapshot}
+                          dialogGeneration={dialogGeneration}
+                          endpointId={endpointId}
+                          isSnapshotCurrent={isOAuthSnapshotCurrent}
+                          onStatus={applyOAuthStatus}
+                          runAction={runOAuthAction}
+                        />
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          {t('endpointOAuthSaveFirst')}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                    {values.provider === 'minimax' ? (
+                      <label className="inline-flex min-h-8 items-center gap-2 text-sm">
+                        <span>{t('minimaxMcp')}</span>
+                        <Switch
+                          aria-label={t('minimaxMcp')}
+                          checked={values.mcp_enabled}
+                          onCheckedChange={(checked) =>
+                            form.setFieldValue('mcp_enabled', checked === true)
+                          }
+                        />
+                      </label>
                     ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {t('endpointOAuthSaveFirst')}
-                      </p>
+                      <span />
                     )}
+                    <Button
+                      className="text-sm [&_svg]:size-4"
+                      aria-pressed={hasSettings}
+                      onClick={() => setView('settings')}
+                      type="button"
+                      variant={hasSettings ? 'secondary' : 'outline'}
+                    >
+                      <Settings2 aria-hidden="true" />
+                      {t('endpointSettings')}
+                    </Button>
                   </div>
-                ) : null}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-                  {values.provider === 'minimax' ? (
-                    <label className="inline-flex min-h-8 items-center gap-2 text-sm">
-                      <span>{t('minimaxMcp')}</span>
-                      <Switch
-                        aria-label={t('minimaxMcp')}
-                        checked={values.mcp_enabled}
-                        onCheckedChange={(checked) =>
-                          form.setFieldValue('mcp_enabled', checked === true)
-                        }
-                      />
-                    </label>
-                  ) : (
-                    <span />
-                  )}
+                </>
+              ) : (
+                <>
                   <Button
-                    className="text-sm [&_svg]:size-4"
-                    aria-pressed={hasSettings}
-                    onClick={() => setView('settings')}
+                    aria-label={t('cancel')}
+                    className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
+                    onClick={() => setView('main')}
                     type="button"
-                    variant={hasSettings ? 'secondary' : 'outline'}
+                    variant="ghost"
                   >
-                    <Settings2 aria-hidden="true" />
+                    <ArrowLeft aria-hidden="true" />
                     {t('endpointSettings')}
                   </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Button
-                  aria-label={t('cancel')}
-                  className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
-                  onClick={() => setView('main')}
-                  type="button"
-                  variant="ghost"
-                >
-                  <ArrowLeft aria-hidden="true" />
-                  {t('endpointSettings')}
-                </Button>
-                <div className="grid gap-4 rounded-lg border bg-muted/30 p-3">
-                  <SettingsFieldRow
-                    hint={t('proxyUrlHint')}
-                    label={t('proxyUrl')}
-                  >
-                    <ProxySettingsFields
-                      hasSaved={values.has_saved_proxy_url}
-                      onChange={({ proxyUrl, hasSaved }) => {
-                        form.setFieldValue('proxy_url', proxyUrl)
-                        form.setFieldValue('has_saved_proxy_url', hasSaved)
-                      }}
-                      proxyUrl={values.proxy_url}
-                    />
-                  </SettingsFieldRow>
-                  <SettingsFieldRow
-                    hint={t('scheduleWindowsHint')}
-                    label={t('scheduleWindows')}
-                  >
-                    <ScheduleWindowsFields
-                      onChange={(windows, touched) => {
-                        form.setFieldValue('active_windows', windows)
-                        form.setFieldValue(
-                          'active_windows_touched',
-                          values.active_windows_touched || touched,
-                        )
-                      }}
-                      windows={values.active_windows}
-                    />
-                  </SettingsFieldRow>
-                  {serviceTierEligible ? (
-                    <ServiceTierOverrideField
-                      onChange={(value) =>
-                        form.setFieldValue('service_tier', value)
-                      }
-                      value={values.service_tier}
-                    />
-                  ) : null}
-                </div>
-              </>
-            )}
-          </fieldset>
-          <DialogFooter>
-            <Button
-              className="text-sm"
-              disabled={pending}
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="outline"
-            >
-              {t('cancel')}
-            </Button>
-            <Button className="text-sm" disabled={!canSave} type="submit">
-              {pending ? (
-                <LoaderCircle
-                  aria-hidden="true"
-                  className="size-4 animate-spin"
-                />
-              ) : (
-                <Save aria-hidden="true" />
+                  <div className="grid gap-4 rounded-lg border bg-muted/30 p-3">
+                    <SettingsFieldRow
+                      hint={t('proxyUrlHint')}
+                      label={t('proxyUrl')}
+                    >
+                      <ProxySettingsFields
+                        hasSaved={values.has_saved_proxy_url}
+                        onChange={({ proxyUrl, hasSaved }) => {
+                          form.setFieldValue('proxy_url', proxyUrl)
+                          form.setFieldValue('has_saved_proxy_url', hasSaved)
+                        }}
+                        proxyUrl={values.proxy_url}
+                      />
+                    </SettingsFieldRow>
+                    <SettingsFieldRow
+                      hint={t('scheduleWindowsHint')}
+                      label={t('scheduleWindows')}
+                    >
+                      <ScheduleWindowsFields
+                        onChange={(windows, touched) => {
+                          form.setFieldValue('active_windows', windows)
+                          form.setFieldValue(
+                            'active_windows_touched',
+                            values.active_windows_touched || touched,
+                          )
+                        }}
+                        windows={values.active_windows}
+                      />
+                    </SettingsFieldRow>
+                    {serviceTierEligible ? (
+                      <ServiceTierOverrideField
+                        onChange={(value) =>
+                          form.setFieldValue('service_tier', value)
+                        }
+                        value={values.service_tier}
+                      />
+                    ) : null}
+                  </div>
+                </>
               )}
-              {t('saveEndpoint')}
-            </Button>
-          </DialogFooter>
-        </form>
+            </fieldset>
+            <DialogFooter>
+              <Button
+                className="text-sm"
+                disabled={pending}
+                onClick={() => onOpenChange(false)}
+                type="button"
+                variant="outline"
+              >
+                {t('cancel')}
+              </Button>
+              <Button className="text-sm" disabled={!canSave} type="submit">
+                {pending ? (
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="size-4 animate-spin"
+                  />
+                ) : (
+                  <Save aria-hidden="true" />
+                )}
+                {t('saveEndpoint')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogFrame>
       </DialogContent>
     </Dialog>
   )

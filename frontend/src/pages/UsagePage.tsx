@@ -388,7 +388,7 @@ export function UsagePage() {
   useEffect(() => {
     const page = recordsQuery.data
     if (!page || recordsQuery.isPlaceholderData) return
-    if (isUsageEmptyTail(page)) {
+    if (isUsageEmptyTail(page) || (page.total === 0 && page.first > 0)) {
       const corrected = usageLastPageFirst(page.total, page.rows)
       if (corrected !== first) setFirst(corrected)
       return
@@ -844,6 +844,11 @@ export function UsagePage() {
             first={currentFirst}
             isAdmin={isAdmin}
             loading={recordsLoading}
+            onRetry={
+              recordsQuery.isError
+                ? () => void recordsQuery.refetch()
+                : undefined
+            }
             onOpenDetail={openDetail}
             onPage={changePage}
             onSort={changeSort}

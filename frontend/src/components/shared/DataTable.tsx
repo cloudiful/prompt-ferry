@@ -6,6 +6,7 @@ import {
   type RowData,
 } from '@tanstack/react-table'
 import { DataTableView, type DataTableRowWrapper } from '@cloudiful/ui/table'
+import { EmptyState, LoadingState } from '@cloudiful/ui/feedback'
 import { useLocale } from '@/lib/i18n'
 
 export const dataTableFeatures = tableFeatures({})
@@ -90,11 +91,18 @@ export function DataTable<TData extends RowData>({
     getRowId,
   })
   const rows = table.getRowModel().rows
-  const emptyMessage = loading ? t('loading') : (emptyLabel ?? t('noData'))
+  const emptyMessage = (
+    <EmptyState density="compact">{emptyLabel ?? t('noData')}</EmptyState>
+  )
+  const loadingMessage = (
+    <LoadingState density="compact">{t('loading')}</LoadingState>
+  )
 
   const tableElement = (
     <DataTableView
-      busy={busy}
+      busy={busy || loading}
+      className="pf-data-table"
+      loadingContent={loading ? loadingMessage : undefined}
       cellProps={(cell) =>
         cellAttributes?.({
           id: cell.id,
@@ -124,16 +132,13 @@ export function DataTable<TData extends RowData>({
   return (
     <>
       <div className="grid gap-3 md:hidden">
-        {rows.length === 0 ? (
-          <div
-            className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground"
-            role={loading ? 'status' : undefined}
-          >
-            {emptyMessage}
-          </div>
-        ) : (
-          rows.map((row) => <div key={row.id}>{renderCard(row.original)}</div>)
-        )}
+        {rows.length === 0
+          ? loading
+            ? loadingMessage
+            : emptyMessage
+          : rows.map((row) => (
+              <div key={row.id}>{renderCard(row.original)}</div>
+            ))}
       </div>
       <div className="hidden min-w-0 md:block">{tableElement}</div>
     </>
