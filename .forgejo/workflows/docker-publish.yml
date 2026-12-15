@@ -20,13 +20,12 @@ jobs:
       builds: >-
         [{"platform":"linux/amd64","runner":"aio"}]
       dockerfile_mode: builtin
-      frontend_install_args: '["--minimum-release-age=259200"]'
       build_command: >-
         CARGO_TERM_COLOR=always
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
         RUSTC_WRAPPER=sccache
         SQLX_OFFLINE=true
-        cargo build --release --no-default-features --bin prompt-ferry --bin export-openapi --timings
+        cargo build --release --locked -p prompt-ferry --no-default-features --bin prompt-ferry --bin export-openapi --timings
       binary_mappings: >-
         [{"source":"target/release/prompt-ferry","destination":"prompt-ferry"},{"source":"target/release/export-openapi","destination":"export-openapi","include_in_image":false}]
       after_build_command: |
@@ -34,6 +33,5 @@ jobs:
       runtime_tools: '["uv"]'
       runtime_packages: '["bash"]'
       runtime_expose: "8787"
-      builder_name_prefix: prompt-ferry
       inline_cache_tag: latest-amd64
       publish_latest: "false"
