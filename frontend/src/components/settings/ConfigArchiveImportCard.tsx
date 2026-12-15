@@ -1,9 +1,7 @@
 import { useRef } from 'react'
 import { useStore } from '@tanstack/react-form'
 import { FileUp, LoaderCircle, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useLocale } from '@/lib/i18n'
 import {
@@ -89,7 +87,7 @@ export function ConfigArchiveImportCard({
             <div className="flex min-w-0 items-center gap-2">
               <Input
                 accept={CONFIG_ARCHIVE_FILE_ACCEPT}
-                className="h-8 min-w-0 text-sm"
+                className="w-full min-w-0 text-sm"
                 disabled={pending}
                 id="settings-config-archive-file"
                 name="settings-config-archive-file"
@@ -99,11 +97,11 @@ export function ConfigArchiveImportCard({
               />
               {file ? (
                 <Button
+                  className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                   aria-label={t('configArchiveRemoveFile')}
                   disabled={pending}
                   id="settings-config-archive-remove-file"
                   onClick={onRemoveFile}
-                  size="icon-sm"
                   type="button"
                   variant="outline"
                 >
@@ -133,7 +131,7 @@ export function ConfigArchiveImportCard({
               {(field) => (
                 <Input
                   autoComplete="new-password"
-                  className="h-8 text-sm"
+                  className="w-full text-sm"
                   disabled={pending}
                   id="settings-config-archive-import-passphrase"
                   name="settings-config-archive-import-passphrase"
@@ -164,19 +162,19 @@ export function ConfigArchiveImportCard({
             </span>
           ) : null}
           <Button
+            className="text-sm"
             disabled={!previewEnabled}
             id="settings-config-archive-preview"
-            size="sm"
             type="submit"
             variant="outline"
           >
             {t('configArchivePreviewAction')}
           </Button>
           <Button
+            className="text-sm"
             disabled={!hasPreview || pending}
             id="settings-config-archive-apply"
             onClick={onRequestApply}
-            size="sm"
             type="button"
           >
             {t('configArchiveApplyAction')}

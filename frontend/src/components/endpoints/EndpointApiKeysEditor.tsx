@@ -1,7 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { duplicateEndpointApiKeyLabelIndexes } from '@/admin-mappers/forms/endpoint'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { Switch } from '@/components/ui/switch'
 import { useLocale } from '@/lib/i18n'
 import type { EndpointApiKeyForm } from '@/models'
@@ -91,6 +90,7 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
                       <form.Field name={`api_keys[${index}].key_label`}>
                         {(field) => (
                           <Input
+                            className="w-full md:text-sm"
                             aria-label={`${t('apiKeyName')} ${index + 1}`}
                             autoComplete="off"
                             id={`endpoint-key-name-${index}`}
@@ -126,6 +126,7 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
                         <form.Field name={`api_keys[${index}].api_key`}>
                           {(field) => (
                             <Input
+                              className="w-full md:text-sm"
                               aria-label={`${t('apiKey')} ${index + 1}`}
                               autoComplete="new-password"
                               id={`endpoint-api-key-${index}`}
@@ -161,10 +162,9 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
                     </label>
                     <Button
                       aria-label={`${t('delete')} ${key.key_label.trim() || t('apiKeyNameDefault', { index: index + 1 })}`}
-                      className="justify-self-end self-end"
+                      className="[&_svg:not([class*='size-'])]:size-4 p-0 size-8 min-h-8 min-w-8 justify-self-end self-end"
                       disabled={!canDelete(index)}
                       onClick={() => keysField.removeValue(index)}
-                      size="icon-sm"
                       type="button"
                       variant="ghost"
                     >
@@ -174,9 +174,8 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
                 ))}
               </div>
               <Button
-                className="justify-self-start"
+                className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
                 onClick={() => keysField.pushValue(newApiKey())}
-                size="sm"
                 type="button"
                 variant="outline"
               >

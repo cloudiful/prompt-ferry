@@ -24,7 +24,7 @@ import {
   RedactionRulesPanel,
   type RedactionRulesForm,
 } from '@/components/redaction/RedactionRulesPanel'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -638,6 +638,7 @@ export function RedactionPage() {
           )}
 
           <Button
+            className="text-sm [&_svg]:size-4"
             disabled={!ready || loading || saving}
             onClick={() => void rulesForm.handleSubmit()}
             type="button"
@@ -650,6 +651,7 @@ export function RedactionPage() {
             {t('save')}
           </Button>
           <Button
+            className="text-sm [&_svg]:size-4"
             disabled={saving}
             onClick={() => void refresh()}
             type="button"
@@ -685,6 +687,7 @@ export function RedactionPage() {
           <div className="flex flex-wrap items-center gap-3" role="alert">
             <span>{t('failed')}</span>
             <Button
+              className="text-sm"
               onClick={() => void refresh()}
               type="button"
               variant="outline"

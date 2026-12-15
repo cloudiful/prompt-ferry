@@ -9,7 +9,7 @@ import {
   DataTable,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -245,7 +245,7 @@ export function RequestRecordsOverviewPanel({
                 row={row.original}
               />
             ) : (
-              <Badge variant="secondary">{providerBadge(row.original)}</Badge>
+              <Badge>{providerBadge(row.original)}</Badge>
             )}
           </span>
         ),

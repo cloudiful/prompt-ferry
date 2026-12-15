@@ -1,4 +1,4 @@
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import type { TokenPlanQuotaStatus } from '@/generated/admin-api'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
@@ -53,7 +53,6 @@ export function TokenPlanKeyQuotaStatus({
       className={tone}
       data-quota-key-status={state}
       title={hints.join(' · ')}
-      variant="outline"
     >
       {label}
     </Badge>

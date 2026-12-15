@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -72,6 +72,7 @@ export function ConfigArchiveImportConfirmDialog({
 
         <DialogFooter>
           <Button
+            className="text-sm"
             disabled={pending}
             id="settings-config-archive-confirm-cancel"
             onClick={onCancel}
@@ -81,6 +82,7 @@ export function ConfigArchiveImportConfirmDialog({
             {t('cancel')}
           </Button>
           <Button
+            className="text-sm"
             disabled={pending}
             id="settings-config-archive-confirm-apply"
             onClick={onApply}

@@ -1,6 +1,6 @@
 import { useForm } from '@tanstack/react-form'
 import { LoaderCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -9,8 +9,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { useLocale } from '@/lib/i18n'
 import { emptyUserForm, type NewUserForm } from '@/models/users'
 
@@ -66,6 +64,7 @@ export function CreateUserDialog({
               <form.Field name="login_name">
                 {(field) => (
                   <Input
+                    className="w-full md:text-sm"
                     autoFocus
                     id="user-create-login-name"
                     onChange={(event) =>
@@ -84,6 +83,7 @@ export function CreateUserDialog({
               <form.Field name="display_name">
                 {(field) => (
                   <Input
+                    className="w-full md:text-sm"
                     id="user-create-display-name"
                     onChange={(event) =>
                       field.handleChange(event.currentTarget.value)
@@ -100,6 +100,7 @@ export function CreateUserDialog({
               <form.Field name="password">
                 {(field) => (
                   <Input
+                    className="w-full md:text-sm"
                     id="user-create-password"
                     onChange={(event) =>
                       field.handleChange(event.currentTarget.value)
@@ -127,6 +128,7 @@ export function CreateUserDialog({
           </fieldset>
           <DialogFooter>
             <Button
+              className="text-sm"
               disabled={pending}
               onClick={() => onOpenChange(false)}
               type="button"
@@ -134,7 +136,7 @@ export function CreateUserDialog({
             >
               {t('cancel')}
             </Button>
-            <Button disabled={pending} type="submit">
+            <Button className="text-sm" disabled={pending} type="submit">
               {pending && (
                 <LoaderCircle
                   aria-hidden="true"

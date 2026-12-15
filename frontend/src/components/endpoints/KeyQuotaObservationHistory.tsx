@@ -8,7 +8,8 @@ import {
 } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button as LocalButton } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { MultiSelect } from '@/components/ui/multi-select'
 import {
   Select,
@@ -369,6 +370,7 @@ export function KeyQuotaObservationHistory({
               role="group"
             >
               <Button
+                className="text-sm"
                 aria-pressed={mode === 'chart'}
                 onClick={() => setMode('chart')}
                 type="button"
@@ -377,6 +379,7 @@ export function KeyQuotaObservationHistory({
                 {t('quotaObservationModeChart')}
               </Button>
               <Button
+                className="text-sm"
                 aria-pressed={mode === 'list'}
                 onClick={() => setMode('list')}
                 type="button"
@@ -476,14 +479,14 @@ export function KeyQuotaObservationHistory({
               {listFailed ? (
                 <p className="text-sm text-destructive">
                   {t('quotaHistoryError')}{' '}
-                  <Button
+                  <LocalButton
                     onClick={retryList}
                     size="sm"
                     type="button"
                     variant="link"
                   >
                     {t('quotaHistoryRetry')}
-                  </Button>
+                  </LocalButton>
                 </p>
               ) : null}
               {listLoaded && items.length === 0 && !listFailed ? (
@@ -570,6 +573,7 @@ export function KeyQuotaObservationHistory({
               ) : null}
               {nextCursor ? (
                 <Button
+                  className="text-sm"
                   disabled={listLoadingMore}
                   onClick={() => void loadListMore()}
                   type="button"

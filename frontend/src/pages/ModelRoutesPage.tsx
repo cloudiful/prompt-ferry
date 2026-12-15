@@ -29,7 +29,7 @@ import {
   testResultKey,
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   endpointRecordsQueryKey,
@@ -456,12 +456,17 @@ export function ModelRoutesPage() {
     >
       <HeaderActions>
         {readOnly ? null : (
-          <Button onClick={openCreateDialog} type="button">
+          <Button
+            className="text-sm [&_svg]:size-4"
+            onClick={openCreateDialog}
+            type="button"
+          >
             <Plus />
             {t('newModelRoute')}
           </Button>
         )}
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={
             isAdmin
               ? routePageQuery.isFetching || endpointsQuery.isFetching
@@ -499,8 +504,8 @@ export function ModelRoutesPage() {
             )}
           </span>
           <Button
+            className="text-sm"
             onClick={() => void routePageQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -522,8 +527,8 @@ export function ModelRoutesPage() {
             )}
           </span>
           <Button
+            className="text-sm"
             onClick={() => void catalogRouteQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -545,8 +550,8 @@ export function ModelRoutesPage() {
             )}
           </span>
           <Button
+            className="text-sm"
             onClick={() => void endpointsQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >

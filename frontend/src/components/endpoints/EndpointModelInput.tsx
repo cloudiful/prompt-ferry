@@ -3,8 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronsUpDown, X } from 'lucide-react'
 import type { NativeApi } from '@/generated/admin-api'
 import { endpointModelsOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Popover,
   PopoverContent,
@@ -175,6 +174,7 @@ export function EndpointModelInput({
     <div className="grid min-w-0 gap-1">
       <div className="flex min-w-0 gap-1">
         <Input
+          className="w-full md:text-sm"
           aria-activedescendant={
             open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined
           }
@@ -197,13 +197,13 @@ export function EndpointModelInput({
         />
         {value ? (
           <Button
+            className="shrink-0 p-0 size-9 [&_svg]:size-4"
             aria-label={`${t('delete')} ${t('upstreamModelOptional')}`}
             disabled={disabled}
             onClick={() => {
               onChange('')
               closeList()
             }}
-            size="icon"
             type="button"
             variant="outline"
           >
@@ -224,11 +224,11 @@ export function EndpointModelInput({
         >
           <PopoverTrigger asChild>
             <Button
+              className="shrink-0 p-0 size-9 [&_svg]:size-4"
               aria-controls={listId}
               aria-haspopup="listbox"
               aria-label={t('modelCandidates')}
               disabled={disabled}
-              size="icon"
               type="button"
               variant="outline"
             >

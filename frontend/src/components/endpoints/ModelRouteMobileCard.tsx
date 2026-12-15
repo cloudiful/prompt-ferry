@@ -13,7 +13,7 @@ import {
   MenuTriggerButton,
   RowContextMenuTrigger,
 } from '@cloudiful/ui/menu'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import {
   TestResultPopover,
   testResultKey,

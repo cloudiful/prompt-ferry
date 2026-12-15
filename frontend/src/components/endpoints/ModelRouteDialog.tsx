@@ -16,7 +16,7 @@ import type { EndpointOption } from '@/models/endpoints'
 import { EndpointModelInput } from '@/components/endpoints/EndpointModelInput'
 import { ModelRouteTargetSettingsPage } from '@/components/endpoints/ModelRouteTargetSettingsPage'
 import { ProviderIcon } from '@/components/providers/ProviderIcon'
-import { Button } from '@/components/ui/button'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -24,7 +24,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -267,9 +266,9 @@ export function ModelRouteDialog({
               <>
                 <div className="flex min-w-0 items-center gap-2">
                   <Button
+                    className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                     aria-label={t('cancel')}
                     onClick={backToTargets}
-                    size="icon-sm"
                     type="button"
                     variant="ghost"
                   >
@@ -324,7 +323,7 @@ export function ModelRouteDialog({
                       {(field) => (
                         <Input
                           aria-label={t('modelPattern')}
-                          className="min-w-0"
+                          className="w-full md:text-sm min-w-0"
                           onChange={(event) =>
                             field.handleChange(event.currentTarget.value)
                           }
@@ -431,12 +430,12 @@ export function ModelRouteDialog({
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="font-medium">{t('target')}</h3>
                           <Button
+                            className="text-sm [&_svg]:size-4"
                             onClick={() => {
                               const target =
                                 createEmptyModelRouteForm().targets[0]
                               if (target) targetsField.pushValue(target)
                             }}
-                            size="sm"
                             type="button"
                             variant="outline"
                           >
@@ -563,27 +562,27 @@ export function ModelRouteDialog({
                                     }
                                   />
                                   <Button
+                                    className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                                     aria-label={t('targetSettings')}
                                     aria-pressed={hasTargetSettings(target)}
                                     onClick={() =>
                                       setSettingsTargetIndex(index)
                                     }
-                                    size="icon-sm"
                                     title={t('targetSettingsHint')}
                                     type="button"
                                     variant={
                                       hasTargetSettings(target)
-                                        ? 'default'
+                                        ? 'primary'
                                         : 'outline'
                                     }
                                   >
                                     <Settings2 />
                                   </Button>
                                   <Button
+                                    className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                                     aria-label={`${t('delete')} ${t('target')} ${index + 1}`}
                                     disabled={orderedTargets.length <= 1}
                                     onClick={() => removeTarget(index)}
-                                    size="icon-sm"
                                     type="button"
                                     variant="ghost"
                                   >
@@ -623,6 +622,7 @@ export function ModelRouteDialog({
           </fieldset>
           <DialogFooter>
             <Button
+              className="text-sm"
               disabled={savePending}
               onClick={() =>
                 selectedTarget ? backToTargets() : onOpenChange(false)
@@ -632,7 +632,11 @@ export function ModelRouteDialog({
             >
               {t('cancel')}
             </Button>
-            <Button disabled={!canSubmit || savePending} type="submit">
+            <Button
+              className="text-sm [&_svg]:size-4"
+              disabled={!canSubmit || savePending}
+              type="submit"
+            >
               {savePending ? <LoaderCircle className="animate-spin" /> : null}
               {t('save')}
             </Button>

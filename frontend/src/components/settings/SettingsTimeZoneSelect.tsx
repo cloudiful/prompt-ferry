@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Check, ChevronsUpDown, Search } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Popover,
   PopoverContent,
@@ -160,10 +159,9 @@ export function SettingsTimeZoneSelect({
           aria-expanded={open}
           aria-haspopup="listbox"
           aria-label={label}
-          className="w-full min-w-0 justify-between font-normal"
+          className="[&_svg:not([class*='size-'])]:size-4 text-sm w-full min-w-0 justify-between font-normal"
           id={id}
           ref={triggerRef}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -193,7 +191,7 @@ export function SettingsTimeZoneSelect({
             aria-controls={listId}
             aria-expanded={open}
             aria-label={filterLabel}
-            className="h-8 pl-7 text-xs"
+            className="w-full pl-7 text-xs"
             onChange={(event) => {
               const nextQuery = event.target.value
               setQuery(nextQuery)

@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import type { UsageMode } from '@/lib/usage-model'
 
@@ -34,11 +34,11 @@ export function UsageModeSwitch({ value, onChange }: UsageModeSwitchProps) {
     >
       {modes.map((entry) => (
         <Button
+          className="text-sm"
           aria-label={entry.label}
           aria-pressed={value === entry.mode}
           key={entry.mode}
           onClick={() => onChange(entry.mode)}
-          size="sm"
           type="button"
           variant={value === entry.mode ? 'secondary' : 'ghost'}
         >

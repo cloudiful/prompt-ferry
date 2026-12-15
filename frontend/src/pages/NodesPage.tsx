@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Select } from '@cloudiful/ui/controls'
 import '@cloudiful/ui/controls.css'
 import { RefreshCw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   TablePagination,
@@ -93,7 +93,13 @@ export function NodesPage() {
         className="flex items-center gap-3 text-sm text-destructive"
       >
         {message}
-        <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
+        <Button
+          className="text-sm"
+          type="submit"
+          variant="outline"
+          disabled={busy}
+          onClick={refresh}
+        >
           {t('retry')}
         </Button>
       </div>
@@ -102,7 +108,13 @@ export function NodesPage() {
   return (
     <section className="grid min-w-0 max-w-full gap-3">
       <HeaderActions>
-        <Button disabled={busy} onClick={refresh} size="sm" variant="outline">
+        <Button
+          className="text-sm [&_svg]:size-4"
+          type="submit"
+          disabled={busy}
+          onClick={refresh}
+          variant="outline"
+        >
           <RefreshCw className={busy ? 'animate-spin' : ''} />
           {t('refresh')}
         </Button>

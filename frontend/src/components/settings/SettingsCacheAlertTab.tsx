@@ -9,10 +9,8 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import {
   Select,
@@ -85,7 +83,7 @@ function NumberField({
         {label}
       </Label>
       <Input
-        className="h-8 text-sm tabular-nums"
+        className="w-full text-sm tabular-nums"
         disabled={disabled}
         id={id}
         inputMode={integer ? 'numeric' : 'decimal'}
@@ -223,11 +221,11 @@ export function SettingsCacheAlertTab() {
     <>
       <HeaderActions>
         <Button
+          className="text-sm [&_svg]:size-4"
           aria-label={t('refresh')}
           disabled={settings.refreshBlocked}
           id="settings-cache-alert-refresh"
           onClick={refresh}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -291,9 +289,9 @@ export function SettingsCacheAlertTab() {
                 }
               />
               <Button
+                className="text-sm [&_svg]:size-4"
                 disabled={disabled}
                 id="settings-cache-alert-save"
-                size="sm"
                 type="submit"
               >
                 <Save aria-hidden="true" />
@@ -317,9 +315,9 @@ export function SettingsCacheAlertTab() {
                 ) : null}
                 <div className="mt-1">
                   <Button
+                    className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-4"
                     id="settings-cache-alert-retry"
                     onClick={refresh}
-                    size="xs"
                     type="button"
                     variant="outline"
                   >
@@ -385,7 +383,7 @@ export function SettingsCacheAlertTab() {
                     </Label>
                     <Input
                       autoComplete="off"
-                      className="h-8 text-sm"
+                      className="w-full text-sm"
                       disabled={disabled}
                       id="settings-cache-alert-webhook-url"
                       name="settings-cache-alert-webhook-url"
@@ -435,7 +433,7 @@ export function SettingsCacheAlertTab() {
                     </div>
                     <Input
                       autoComplete="off"
-                      className="h-8 text-sm"
+                      className="w-full text-sm"
                       disabled={disabled}
                       id="settings-cache-alert-secret"
                       name="settings-cache-alert-secret"
@@ -492,7 +490,7 @@ export function SettingsCacheAlertTab() {
                         }
                         aria-invalid={issueFor('host') ? true : undefined}
                         autoComplete="off"
-                        className="h-8 text-sm"
+                        className="w-full text-sm"
                         disabled={disabled}
                         id="settings-cache-alert-smtp-host"
                         name="settings-cache-alert-smtp-host"
@@ -578,7 +576,7 @@ export function SettingsCacheAlertTab() {
                         }
                         aria-invalid={issueFor('from') ? true : undefined}
                         autoComplete="off"
-                        className="h-8 text-sm"
+                        className="w-full text-sm"
                         disabled={disabled}
                         id="settings-cache-alert-smtp-from"
                         name="settings-cache-alert-smtp-from"
@@ -621,7 +619,7 @@ export function SettingsCacheAlertTab() {
                                   index: index + 1,
                                 })}
                                 autoComplete="off"
-                                className="h-8 text-sm"
+                                className="w-full text-sm"
                                 disabled={disabled}
                                 id={inputId}
                                 name={inputId}
@@ -633,12 +631,12 @@ export function SettingsCacheAlertTab() {
                               />
                               {smtp.to.length > 1 ? (
                                 <Button
+                                  className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                                   aria-label={t(
                                     'cacheAlertSmtpRemoveRecipient',
                                   )}
                                   disabled={disabled}
                                   onClick={() => removeRecipient(index)}
-                                  size="icon-sm"
                                   type="button"
                                   variant="ghost"
                                 >
@@ -663,10 +661,10 @@ export function SettingsCacheAlertTab() {
                       ) : null}
                       <div>
                         <Button
+                          className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-4"
                           disabled={disabled}
                           id="settings-cache-alert-smtp-add-recipient"
                           onClick={addRecipient}
-                          size="xs"
                           type="button"
                           variant="outline"
                         >
@@ -685,7 +683,7 @@ export function SettingsCacheAlertTab() {
                       </Label>
                       <Input
                         autoComplete="off"
-                        className="h-8 text-sm"
+                        className="w-full text-sm"
                         disabled={disabled}
                         id="settings-cache-alert-smtp-username"
                         name="settings-cache-alert-smtp-username"
@@ -737,7 +735,7 @@ export function SettingsCacheAlertTab() {
                       </div>
                       <Input
                         autoComplete="off"
-                        className="h-8 text-sm"
+                        className="w-full text-sm"
                         disabled={disabled}
                         id="settings-cache-alert-smtp-password"
                         name="settings-cache-alert-smtp-password"

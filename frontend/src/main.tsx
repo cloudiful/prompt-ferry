@@ -5,6 +5,7 @@ import './style.css'
 import '@cloudiful/ui/styles.css'
 import '@cloudiful/ui/table.css'
 import '@cloudiful/ui/filter.css'
+import '@cloudiful/ui/controls.css'
 import '@cloudiful/ui/menu.css'
 
 const container = document.getElementById('app')

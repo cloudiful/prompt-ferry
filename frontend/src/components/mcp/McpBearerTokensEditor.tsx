@@ -1,7 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { McpBearerTokenForm } from '@/models'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { Switch } from '@/components/ui/switch'
 import { useLocale } from '@/lib/i18n'
 import { canDisableMcpBearerToken, canRemoveMcpBearerToken } from '@/models/mcp'
@@ -46,9 +45,9 @@ export function McpBearerTokensEditor({
           </span>
         </div>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={disabled}
           onClick={add}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -63,6 +62,7 @@ export function McpBearerTokensEditor({
             key={`bearer-${index}`}
           >
             <Input
+              className="w-full md:text-sm"
               aria-label={`${t('bearerToken')} ${index + 1}`}
               autoComplete="off"
               disabled={disabled}
@@ -80,10 +80,10 @@ export function McpBearerTokensEditor({
               onCheckedChange={(enabled) => update(index, { enabled })}
             />
             <Button
+              className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
               aria-label={`${t('delete')} ${t('bearerToken')} ${index + 1}`}
               disabled={disabled || !canRemoveMcpBearerToken(tokens, index)}
               onClick={() => remove(index)}
-              size="icon-sm"
               type="button"
               variant="ghost"
             >

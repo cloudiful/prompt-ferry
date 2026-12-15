@@ -1,8 +1,6 @@
 import { LoaderCircle, RefreshCw, Save, Shield } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, Label, Textarea } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
@@ -37,7 +35,7 @@ function RelayField({
         {label}
       </Label>
       <Textarea
-        className="min-h-28 resize-y font-mono text-xs"
+        className="w-full min-h-28 resize-y font-mono text-xs"
         disabled={disabled}
         id={id}
         name={id}
@@ -84,11 +82,11 @@ export function SettingsNetworkTab() {
       <>
         <HeaderActions>
           <Button
+            className="text-sm [&_svg]:size-4"
             aria-label={t('refresh')}
             disabled={settings.refreshBlocked}
             id="settings-network-refresh"
             onClick={refresh}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -101,7 +99,12 @@ export function SettingsNetworkTab() {
             {t('error')}
           </p>
           <div>
-            <Button onClick={refresh} size="sm" type="button" variant="outline">
+            <Button
+              className="text-sm"
+              onClick={refresh}
+              type="button"
+              variant="outline"
+            >
               {t('retry')}
             </Button>
           </div>
@@ -114,11 +117,11 @@ export function SettingsNetworkTab() {
     <SettingsCard icon={Shield} title={t('relayIpWhitelist')}>
       <HeaderActions>
         <Button
+          className="text-sm [&_svg]:size-4"
           aria-label={t('refresh')}
           disabled={settings.refreshBlocked}
           id="settings-network-refresh"
           onClick={refresh}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -170,9 +173,9 @@ export function SettingsNetworkTab() {
             </span>
           ) : null}
           <Button
+            className="text-sm [&_svg]:size-4"
             disabled={disabled}
             id="settings-relay-ip-whitelist-save"
-            size="sm"
             type="submit"
           >
             <Save aria-hidden="true" />

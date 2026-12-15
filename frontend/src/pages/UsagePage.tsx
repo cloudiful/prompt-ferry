@@ -44,7 +44,7 @@ import {
   type UsageRangeApply,
 } from '@/components/usage/UsageRangePicker'
 import { useStoredPageSize } from '@/components/shared/TablePagination'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { usePageTitle } from '@/lib/router'
@@ -790,8 +790,8 @@ export function UsagePage() {
         <UsageModeSwitch onChange={changeMode} value={mode} />
         {mode === 'records' && (
           <Button
+            className="text-sm [&_svg]:size-4"
             onClick={openClearDialog}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -800,10 +800,10 @@ export function UsagePage() {
           </Button>
         )}
         <Button
+          className="shrink-0 p-0 size-8 min-h-8 min-w-8"
           aria-label={t('refresh')}
           disabled={recordsLoading || overviewLoading}
           onClick={refresh}
-          size="icon-sm"
           type="button"
           variant="outline"
         >

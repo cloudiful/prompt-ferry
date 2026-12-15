@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { CreateUserDialog } from '@/components/users/CreateUserDialog'
 import { ResetPasswordDialog } from '@/components/users/ResetPasswordDialog'
@@ -314,9 +314,9 @@ export function UsersPage() {
     >
       <HeaderActions>
         <Button
+          className="text-sm"
           aria-label={t('refresh')}
           onClick={() => void refresh()}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -326,9 +326,9 @@ export function UsersPage() {
           <span>{t('refresh')}</span>
         </Button>
         <Button
+          className="text-sm"
           aria-label={t('createUser')}
           onClick={openCreateDialog}
-          size="sm"
           type="button"
         >
           <span>{t('createUser')}</span>

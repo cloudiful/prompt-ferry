@@ -1,5 +1,5 @@
 import type { RequestRecordFullResponse } from '@/generated/admin-api'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import {
   usageReasoningEffortDisplay,
@@ -56,9 +56,7 @@ export function UsageContextSection({
           {detail.conversation_seq != null ? (
             <span className="flex flex-wrap gap-1">
               <Badge>#{detail.conversation_seq}</Badge>
-              {detail.is_first_turn && (
-                <Badge variant="outline">{t('firstTurn')}</Badge>
-              )}
+              {detail.is_first_turn && <Badge>{t('firstTurn')}</Badge>}
             </span>
           ) : (
             '-'
@@ -70,9 +68,7 @@ export function UsageContextSection({
         <Field label={t('sessionHeaderId')}>
           <span className="flex flex-wrap items-center gap-1">
             <span className="break-all">{detail.session_header_id || '-'}</span>
-            {detail.is_sub_session && (
-              <Badge variant="outline">{t('subSession')}</Badge>
-            )}
+            {detail.is_sub_session && <Badge>{t('subSession')}</Badge>}
           </span>
         </Field>
         {detail.session_parent_id && (

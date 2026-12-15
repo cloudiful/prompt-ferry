@@ -1,6 +1,5 @@
 import { useLocale } from '@/lib/i18n'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -134,6 +133,7 @@ export function ProxySettingsFields({
       </Select>
       {currentScheme !== 'direct' && currentScheme !== 'kept' ? (
         <Input
+          className="w-full md:text-sm"
           aria-label={t('proxyAddress')}
           autoComplete="off"
           onChange={(event) => changeAddress(event.currentTarget.value)}
@@ -143,9 +143,8 @@ export function ProxySettingsFields({
       ) : null}
       {showClear ? (
         <Button
-          className="justify-self-start"
+          className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
           onClick={() => onChange({ proxyUrl: '', hasSaved: false })}
-          size="sm"
           type="button"
           variant="ghost"
         >
