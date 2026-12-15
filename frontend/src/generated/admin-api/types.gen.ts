@@ -32,6 +32,21 @@ export type AvailableModelsResponse = {
     total: number;
 };
 
+export type BillingCase = {
+    cost: CostDetail;
+    hold: string;
+    request: string;
+    state: string;
+    time: string;
+    user: number;
+};
+
+export type BillingUser = {
+    balance: string;
+    id: number;
+    login: string;
+};
+
 export type BridgeStatus = {
     configured_relays: number;
     connected_relays: number;
@@ -392,6 +407,18 @@ export type ConversationEndpointOverride = {
 export type ConversationEndpointOverrideRequest = {
     endpoint_id: string;
     endpoint_key_id?: string | null;
+};
+
+export type CostDetail = {
+    amount?: string | null;
+    cache_read?: number | null;
+    cache_write?: number | null;
+    collected?: string | null;
+    ordinary_input?: number | null;
+    output?: number | null;
+    price: PriceVersion;
+    reason?: string | null;
+    shortfall?: string | null;
 };
 
 export type CreateClientKeyRequest = {
@@ -901,6 +928,16 @@ export type ModelEndpointRule = {
     scope: string;
     targets: Array<ModelRouteTarget>;
     updated_at: string;
+};
+
+export type ModelRate = {
+    cache_read?: string | null;
+    cache_write?: string | null;
+    input?: string | null;
+    mode: string;
+    model: string;
+    output?: string | null;
+    per_call?: string | null;
 };
 
 /**
@@ -1413,6 +1450,12 @@ export type OpencodeGoWindowUsage = {
     percent?: number | null;
     resets_at?: string | null;
     status?: number | null;
+};
+
+export type PriceVersion = {
+    rate: ModelRate;
+    time: string;
+    version: string;
 };
 
 export type ProviderEndpoint = {
@@ -2389,12 +2432,152 @@ export type UserUpdate = {
     is_admin?: boolean | null;
 };
 
+export type WalletChange = {
+    amount: string;
+    direction: string;
+    operation_id: string;
+    reason: string;
+};
+
+export type WalletLine = {
+    actor?: string | null;
+    after: string;
+    before: string;
+    cost?: CostDetail | null;
+    delta: string;
+    id: string;
+    kind: string;
+    reason: string;
+    request?: string | null;
+    time: string;
+};
+
+export type WalletView = {
+    balance: string;
+    consumption: string;
+    credits: string;
+    lines: Array<WalletLine>;
+    manual_debits: string;
+    month: string;
+    reserved: string;
+    today: string;
+};
+
 export type SetupRequestWritable = {
     display_name?: string | null;
     login_name: string;
     master_secret: string;
     password: string;
 };
+
+export type BillingCasesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        offset?: number;
+    };
+    url: '/api/v1/admin/billing/cases';
+};
+
+export type BillingCasesResponses = {
+    /**
+     * Holds, review cases and collection shortfalls
+     */
+    200: Array<BillingCase>;
+};
+
+export type BillingCasesResponse = BillingCasesResponses[keyof BillingCasesResponses];
+
+export type PriceHistoryData = {
+    body?: never;
+    path?: never;
+    query: {
+        model: string;
+        before?: number;
+    };
+    url: '/api/v1/admin/billing/prices';
+};
+
+export type PriceHistoryResponses = {
+    /**
+     * Model prices, newest first
+     */
+    200: Array<PriceVersion>;
+};
+
+export type PriceHistoryResponse = PriceHistoryResponses[keyof PriceHistoryResponses];
+
+export type SavePriceData = {
+    body: ModelRate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/billing/prices';
+};
+
+export type SavePriceResponses = {
+    /**
+     * New price version
+     */
+    200: PriceVersion;
+};
+
+export type SavePriceResponse = SavePriceResponses[keyof SavePriceResponses];
+
+export type BillingUsersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        offset?: number;
+    };
+    url: '/api/v1/admin/billing/users';
+};
+
+export type BillingUsersResponses = {
+    /**
+     * User balances in RMB
+     */
+    200: Array<BillingUser>;
+};
+
+export type BillingUsersResponse = BillingUsersResponses[keyof BillingUsersResponses];
+
+export type UserWalletData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: {
+        before?: number;
+    };
+    url: '/api/v1/admin/billing/users/{id}';
+};
+
+export type UserWalletResponses = {
+    /**
+     * Wallet totals and statement in RMB
+     */
+    200: WalletView;
+};
+
+export type UserWalletResponse = UserWalletResponses[keyof UserWalletResponses];
+
+export type AdjustWalletData = {
+    body: WalletChange;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/admin/billing/users/{id}';
+};
+
+export type AdjustWalletResponses = {
+    /**
+     * Recorded adjustment
+     */
+    200: WalletLine;
+};
+
+export type AdjustWalletResponse = AdjustWalletResponses[keyof AdjustWalletResponses];
 
 export type ListConfigAuditData = {
     body?: never;
@@ -4639,6 +4822,24 @@ export type MeListModelsResponses = {
 };
 
 export type MeListModelsResponse = MeListModelsResponses[keyof MeListModelsResponses];
+
+export type MyWalletData = {
+    body?: never;
+    path?: never;
+    query?: {
+        before?: number;
+    };
+    url: '/api/v1/me/wallet';
+};
+
+export type MyWalletResponses = {
+    /**
+     * Wallet totals and statement in RMB
+     */
+    200: WalletView;
+};
+
+export type MyWalletResponse = MyWalletResponses[keyof MyWalletResponses];
 
 export type NodeStatusData = {
     body?: never;

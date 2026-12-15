@@ -648,6 +648,7 @@ async fn handle_self_summarize_compact(
                 ));
             }
         };
+    Box::pin(services.payment_success()).await;
     if let Err(err) = send_compact_json(services, &request.request_id, body.clone()).await {
         attempt_feedback.release_probe();
         return Ok(ForwardOutcome::TransportError {

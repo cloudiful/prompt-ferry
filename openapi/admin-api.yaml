@@ -8,6 +8,142 @@ info:
     identifier: Apache-2.0
   version: 0.1.0
 paths:
+  /api/v1/admin/billing/cases:
+    get:
+      tags:
+      - billing
+      operationId: billing_cases
+      parameters:
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+      responses:
+        '200':
+          description: Holds, review cases and collection shortfalls
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillingCase'
+  /api/v1/admin/billing/prices:
+    get:
+      tags:
+      - billing
+      operationId: price_history
+      parameters:
+      - name: model
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Model prices, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PriceVersion'
+    post:
+      tags:
+      - billing
+      operationId: save_price
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelRate'
+        required: true
+      responses:
+        '200':
+          description: New price version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceVersion'
+  /api/v1/admin/billing/users:
+    get:
+      tags:
+      - billing
+      operationId: billing_users
+      parameters:
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+      responses:
+        '200':
+          description: User balances in RMB
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillingUser'
+  /api/v1/admin/billing/users/{id}:
+    get:
+      tags:
+      - billing
+      operationId: user_wallet
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Wallet totals and statement in RMB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletView'
+    post:
+      tags:
+      - billing
+      operationId: adjust_wallet
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletChange'
+        required: true
+      responses:
+        '200':
+          description: Recorded adjustment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletLine'
   /api/v1/admin/config-audit:
     get:
       tags:
@@ -2410,6 +2546,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/me/wallet:
+    get:
+      tags:
+      - me
+      operationId: my_wallet
+      parameters:
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Wallet totals and statement in RMB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletView'
   /api/v1/node:
     get:
       tags:
@@ -2871,6 +3026,43 @@ components:
         total:
           type: integer
           format: int64
+    BillingCase:
+      type: object
+      required:
+      - user
+      - request
+      - state
+      - time
+      - hold
+      - cost
+      properties:
+        cost:
+          $ref: '#/components/schemas/CostDetail'
+        hold:
+          type: string
+        request:
+          type: string
+        state:
+          type: string
+        time:
+          type: string
+        user:
+          type: integer
+          format: int64
+    BillingUser:
+      type: object
+      required:
+      - id
+      - login
+      - balance
+      properties:
+        balance:
+          type: string
+        id:
+          type: integer
+          format: int64
+        login:
+          type: string
     BridgeStatus:
       type: object
       required:
@@ -3679,6 +3871,49 @@ components:
           - string
           - 'null'
           format: uuid
+    CostDetail:
+      type: object
+      required:
+      - price
+      properties:
+        amount:
+          type:
+          - string
+          - 'null'
+        cache_read:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        cache_write:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        collected:
+          type:
+          - string
+          - 'null'
+        ordinary_input:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        output:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        price:
+          $ref: '#/components/schemas/PriceVersion'
+        reason:
+          type:
+          - string
+          - 'null'
+        shortfall:
+          type:
+          - string
+          - 'null'
     CreateClientKeyRequest:
       type: object
       properties:
@@ -4848,6 +5083,37 @@ components:
         updated_at:
           type: string
           format: date-time
+    ModelRate:
+      type: object
+      required:
+      - model
+      - mode
+      properties:
+        cache_read:
+          type:
+          - string
+          - 'null'
+        cache_write:
+          type:
+          - string
+          - 'null'
+        input:
+          type:
+          - string
+          - 'null'
+        mode:
+          type: string
+        model:
+          type: string
+        output:
+          type:
+          - string
+          - 'null'
+        per_call:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     ModelRouteCatalogPageResponse:
       type: object
       description: One page of the safe model-route catalog.
@@ -6004,6 +6270,19 @@ components:
           - integer
           - 'null'
           format: int32
+    PriceVersion:
+      type: object
+      required:
+      - version
+      - time
+      - rate
+      properties:
+        rate:
+          $ref: '#/components/schemas/ModelRate'
+        time:
+          type: string
+        version:
+          type: string
     ProviderEndpoint:
       type: object
       required:
@@ -8638,6 +8917,90 @@ components:
           type:
           - boolean
           - 'null'
+    WalletChange:
+      type: object
+      required:
+      - operation_id
+      - direction
+      - amount
+      - reason
+      properties:
+        amount:
+          type: string
+        direction:
+          type: string
+        operation_id:
+          type: string
+        reason:
+          type: string
+      additionalProperties: false
+    WalletLine:
+      type: object
+      required:
+      - id
+      - kind
+      - time
+      - delta
+      - before
+      - after
+      - reason
+      properties:
+        actor:
+          type:
+          - string
+          - 'null'
+        after:
+          type: string
+        before:
+          type: string
+        cost:
+          oneOf:
+          - $ref: '#/components/schemas/CostDetail'
+          - type: 'null'
+        delta:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        reason:
+          type: string
+        request:
+          type:
+          - string
+          - 'null'
+        time:
+          type: string
+    WalletView:
+      type: object
+      required:
+      - balance
+      - reserved
+      - credits
+      - manual_debits
+      - consumption
+      - today
+      - month
+      - lines
+      properties:
+        balance:
+          type: string
+        consumption:
+          type: string
+        credits:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/WalletLine'
+        manual_debits:
+          type: string
+        month:
+          type: string
+        reserved:
+          type: string
+        today:
+          type: string
 tags:
 - name: auth
   description: Authentication and session

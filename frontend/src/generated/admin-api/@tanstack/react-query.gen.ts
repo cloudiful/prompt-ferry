@@ -3,8 +3,8 @@
 import { type DefaultError, type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { authLogin, authLogout, authMe, bridgeStatus, clearRequestRecords, configExportMetadata, createClientKey, createEndpoint, createMcpServer, createModelRoute, createUser, deleteClientKey, deleteConversationEndpointOverride, deleteEndpoint, deleteMcpServer, deleteModelRoute, deleteUser, disconnectMcpOauth, endpointModels, exportConfig, getCacheAlertSetting, getConversationEndpointOverride, getEndpointSetting, getMcpCatalog, getMcpOauthStatus, getModelRouteWhitelist, getRedactionSetting, getRelayIpWhitelist, getRequestContentLogging, getSharedValkey, getStreamDeltaBatching, getUsageRetention, importConfig, listClientKeys, listConfigAudit, listEndpoints, listMcpProviders, listMcpServers, listModelRoutes, listNodes, listRedactionCustomStrings, listRequestRecords, listUserOptions, listUsers, mcpOauthCallback, meCreateClientKey, meDeleteClientKey, meEndpointQuota, meListClientKeys, meListEndpointCatalog, meListModelRouteCatalog, meListModels, meUpdateClientKey, nodeStatus, oauthBrowserComplete, oauthBrowserStart, oauthClear, oauthDevicePoll, oauthDeviceStart, oauthRefresh, oauthStatus, type Options, organizationUsage, previewConfigImport, previewRedaction, pruneRequestRecords, quotaInference, quotaKeyObservationHistory, quotaKeyObservationTrend, refreshMcpOauth, requestRecordDetail, requestRecordFacets, requestRecordFull, requestRecordOverview, requestRecordResetSessionAffinity, requestRecordSeries, requestRecordSessionRouteOptions, requestRecordSummary, resetPassword, setCacheAlertSetting, setConversationEndpointOverride, setEndpointSetting, setModelRouteWhitelist, setRedactionSetting, setRelayIpWhitelist, setRequestContentLogging, setSharedValkey, setStreamDeltaBatching, setupInitialize, setupStatus, setUsageRetention, startMcpOauth, testEndpoint, testMcpServer, testModelRoute, tokenPlanUsage, updateClientKey, updateEndpoint, updateMcpServer, updateModelRoute, updateUser } from '../sdk.gen';
-import type { AuthLoginData, AuthLoginError, AuthLoginResponse, AuthLogoutData, AuthLogoutResponse, AuthMeData, AuthMeError, AuthMeResponse, BridgeStatusData, BridgeStatusResponse, ClearRequestRecordsData, ClearRequestRecordsResponse, ConfigExportMetadataData, ConfigExportMetadataResponse, CreateClientKeyData, CreateClientKeyError, CreateClientKeyResponse2, CreateEndpointData, CreateEndpointError, CreateEndpointResponse, CreateMcpServerData, CreateMcpServerResponse, CreateModelRouteData, CreateModelRouteResponse, CreateUserData, CreateUserError, CreateUserResponse, DeleteClientKeyData, DeleteClientKeyError, DeleteClientKeyResponse, DeleteConversationEndpointOverrideData, DeleteConversationEndpointOverrideError, DeleteConversationEndpointOverrideResponse, DeleteEndpointData, DeleteEndpointError, DeleteEndpointResponse, DeleteMcpServerData, DeleteMcpServerResponse, DeleteModelRouteData, DeleteModelRouteError, DeleteModelRouteResponse, DeleteUserData, DeleteUserError, DeleteUserResponse, DisconnectMcpOauthData, DisconnectMcpOauthResponse, EndpointModelsData, EndpointModelsError, EndpointModelsResponse2, ExportConfigData, ExportConfigResponse, GetCacheAlertSettingData, GetCacheAlertSettingResponse, GetConversationEndpointOverrideData, GetConversationEndpointOverrideError, GetConversationEndpointOverrideResponse, GetEndpointSettingData, GetEndpointSettingResponse, GetMcpCatalogData, GetMcpCatalogResponse, GetMcpOauthStatusData, GetMcpOauthStatusResponse, GetModelRouteWhitelistData, GetModelRouteWhitelistResponse, GetRedactionSettingData, GetRedactionSettingResponse, GetRelayIpWhitelistData, GetRelayIpWhitelistResponse, GetRequestContentLoggingData, GetRequestContentLoggingResponse, GetSharedValkeyData, GetSharedValkeyResponse, GetStreamDeltaBatchingData, GetStreamDeltaBatchingResponse, GetUsageRetentionData, GetUsageRetentionResponse, ImportConfigData, ImportConfigResponse, ListClientKeysData, ListClientKeysError, ListClientKeysResponse, ListConfigAuditData, ListConfigAuditResponse, ListEndpointsData, ListEndpointsResponse, ListMcpProvidersData, ListMcpProvidersResponse, ListMcpServersData, ListMcpServersResponse, ListModelRoutesData, ListModelRoutesResponse, ListNodesData, ListNodesResponse, ListRedactionCustomStringsData, ListRedactionCustomStringsResponse, ListRequestRecordsData, ListRequestRecordsResponse, ListUserOptionsData, ListUserOptionsError, ListUserOptionsResponse, ListUsersData, ListUsersError, ListUsersResponse, McpOauthCallbackData, MeCreateClientKeyData, MeCreateClientKeyError, MeCreateClientKeyResponse, MeDeleteClientKeyData, MeDeleteClientKeyError, MeDeleteClientKeyResponse, MeEndpointQuotaData, MeEndpointQuotaError, MeEndpointQuotaResponse, MeListClientKeysData, MeListClientKeysError, MeListClientKeysResponse, MeListEndpointCatalogData, MeListEndpointCatalogError, MeListEndpointCatalogResponse, MeListModelRouteCatalogData, MeListModelRouteCatalogError, MeListModelRouteCatalogResponse, MeListModelsData, MeListModelsError, MeListModelsResponse, MeUpdateClientKeyData, MeUpdateClientKeyError, MeUpdateClientKeyResponse, NodeStatusData, NodeStatusError, NodeStatusResponse2, OauthBrowserCompleteData, OauthBrowserCompleteError, OauthBrowserCompleteResponse, OauthBrowserStartData, OauthBrowserStartError, OauthBrowserStartResponse, OauthClearData, OauthClearError, OauthClearResponse, OauthDevicePollData, OauthDevicePollError, OauthDevicePollResponse, OauthDeviceStartData, OauthDeviceStartError, OauthDeviceStartResponse, OauthRefreshData, OauthRefreshError, OauthRefreshResponse, OauthStatusData, OauthStatusError, OauthStatusResponse, OrganizationUsageData, OrganizationUsageError, OrganizationUsageResponse, PreviewConfigImportData, PreviewConfigImportResponse, PreviewRedactionData, PreviewRedactionResponse, PruneRequestRecordsData, PruneRequestRecordsResponse, QuotaInferenceData, QuotaInferenceError, QuotaInferenceResponse, QuotaKeyObservationHistoryData, QuotaKeyObservationHistoryError, QuotaKeyObservationHistoryResponse2, QuotaKeyObservationTrendData, QuotaKeyObservationTrendError, QuotaKeyObservationTrendResponse2, RefreshMcpOauthData, RefreshMcpOauthResponse, RequestRecordDetailData, RequestRecordDetailResponse, RequestRecordFacetsData, RequestRecordFacetsResponse, RequestRecordFullData, RequestRecordFullResponse2, RequestRecordOverviewData, RequestRecordOverviewResponse2, RequestRecordResetSessionAffinityData, RequestRecordResetSessionAffinityError, RequestRecordResetSessionAffinityResponse, RequestRecordSeriesData, RequestRecordSeriesResponse, RequestRecordSessionRouteOptionsData, RequestRecordSessionRouteOptionsResponse, RequestRecordSummaryData, RequestRecordSummaryResponse, ResetPasswordData, ResetPasswordError, ResetPasswordResponse, SetCacheAlertSettingData, SetCacheAlertSettingResponse, SetConversationEndpointOverrideData, SetConversationEndpointOverrideError, SetConversationEndpointOverrideResponse, SetEndpointSettingData, SetEndpointSettingResponse, SetModelRouteWhitelistData, SetModelRouteWhitelistResponse, SetRedactionSettingData, SetRedactionSettingResponse, SetRelayIpWhitelistData, SetRelayIpWhitelistResponse, SetRequestContentLoggingData, SetRequestContentLoggingResponse, SetSharedValkeyData, SetSharedValkeyResponse, SetStreamDeltaBatchingData, SetStreamDeltaBatchingResponse, SetupInitializeData, SetupInitializeError, SetupInitializeResponse, SetupStatusData, SetupStatusError, SetupStatusResponse, SetUsageRetentionData, SetUsageRetentionResponse, StartMcpOauthData, StartMcpOauthResponse, TestEndpointData, TestEndpointError, TestEndpointResponse, TestMcpServerData, TestMcpServerResponse, TestModelRouteData, TestModelRouteResponse, TokenPlanUsageData, TokenPlanUsageResponse2, UpdateClientKeyData, UpdateClientKeyError, UpdateClientKeyResponse, UpdateEndpointData, UpdateEndpointError, UpdateEndpointResponse, UpdateMcpServerData, UpdateMcpServerResponse, UpdateModelRouteData, UpdateModelRouteResponse, UpdateUserData, UpdateUserError, UpdateUserResponse } from '../types.gen';
+import { adjustWallet, authLogin, authLogout, authMe, billingCases, billingUsers, bridgeStatus, clearRequestRecords, configExportMetadata, createClientKey, createEndpoint, createMcpServer, createModelRoute, createUser, deleteClientKey, deleteConversationEndpointOverride, deleteEndpoint, deleteMcpServer, deleteModelRoute, deleteUser, disconnectMcpOauth, endpointModels, exportConfig, getCacheAlertSetting, getConversationEndpointOverride, getEndpointSetting, getMcpCatalog, getMcpOauthStatus, getModelRouteWhitelist, getRedactionSetting, getRelayIpWhitelist, getRequestContentLogging, getSharedValkey, getStreamDeltaBatching, getUsageRetention, importConfig, listClientKeys, listConfigAudit, listEndpoints, listMcpProviders, listMcpServers, listModelRoutes, listNodes, listRedactionCustomStrings, listRequestRecords, listUserOptions, listUsers, mcpOauthCallback, meCreateClientKey, meDeleteClientKey, meEndpointQuota, meListClientKeys, meListEndpointCatalog, meListModelRouteCatalog, meListModels, meUpdateClientKey, myWallet, nodeStatus, oauthBrowserComplete, oauthBrowserStart, oauthClear, oauthDevicePoll, oauthDeviceStart, oauthRefresh, oauthStatus, type Options, organizationUsage, previewConfigImport, previewRedaction, priceHistory, pruneRequestRecords, quotaInference, quotaKeyObservationHistory, quotaKeyObservationTrend, refreshMcpOauth, requestRecordDetail, requestRecordFacets, requestRecordFull, requestRecordOverview, requestRecordResetSessionAffinity, requestRecordSeries, requestRecordSessionRouteOptions, requestRecordSummary, resetPassword, savePrice, setCacheAlertSetting, setConversationEndpointOverride, setEndpointSetting, setModelRouteWhitelist, setRedactionSetting, setRelayIpWhitelist, setRequestContentLogging, setSharedValkey, setStreamDeltaBatching, setupInitialize, setupStatus, setUsageRetention, startMcpOauth, testEndpoint, testMcpServer, testModelRoute, tokenPlanUsage, updateClientKey, updateEndpoint, updateMcpServer, updateModelRoute, updateUser, userWallet } from '../sdk.gen';
+import type { AdjustWalletData, AdjustWalletResponse, AuthLoginData, AuthLoginError, AuthLoginResponse, AuthLogoutData, AuthLogoutResponse, AuthMeData, AuthMeError, AuthMeResponse, BillingCasesData, BillingCasesResponse, BillingUsersData, BillingUsersResponse, BridgeStatusData, BridgeStatusResponse, ClearRequestRecordsData, ClearRequestRecordsResponse, ConfigExportMetadataData, ConfigExportMetadataResponse, CreateClientKeyData, CreateClientKeyError, CreateClientKeyResponse2, CreateEndpointData, CreateEndpointError, CreateEndpointResponse, CreateMcpServerData, CreateMcpServerResponse, CreateModelRouteData, CreateModelRouteResponse, CreateUserData, CreateUserError, CreateUserResponse, DeleteClientKeyData, DeleteClientKeyError, DeleteClientKeyResponse, DeleteConversationEndpointOverrideData, DeleteConversationEndpointOverrideError, DeleteConversationEndpointOverrideResponse, DeleteEndpointData, DeleteEndpointError, DeleteEndpointResponse, DeleteMcpServerData, DeleteMcpServerResponse, DeleteModelRouteData, DeleteModelRouteError, DeleteModelRouteResponse, DeleteUserData, DeleteUserError, DeleteUserResponse, DisconnectMcpOauthData, DisconnectMcpOauthResponse, EndpointModelsData, EndpointModelsError, EndpointModelsResponse2, ExportConfigData, ExportConfigResponse, GetCacheAlertSettingData, GetCacheAlertSettingResponse, GetConversationEndpointOverrideData, GetConversationEndpointOverrideError, GetConversationEndpointOverrideResponse, GetEndpointSettingData, GetEndpointSettingResponse, GetMcpCatalogData, GetMcpCatalogResponse, GetMcpOauthStatusData, GetMcpOauthStatusResponse, GetModelRouteWhitelistData, GetModelRouteWhitelistResponse, GetRedactionSettingData, GetRedactionSettingResponse, GetRelayIpWhitelistData, GetRelayIpWhitelistResponse, GetRequestContentLoggingData, GetRequestContentLoggingResponse, GetSharedValkeyData, GetSharedValkeyResponse, GetStreamDeltaBatchingData, GetStreamDeltaBatchingResponse, GetUsageRetentionData, GetUsageRetentionResponse, ImportConfigData, ImportConfigResponse, ListClientKeysData, ListClientKeysError, ListClientKeysResponse, ListConfigAuditData, ListConfigAuditResponse, ListEndpointsData, ListEndpointsResponse, ListMcpProvidersData, ListMcpProvidersResponse, ListMcpServersData, ListMcpServersResponse, ListModelRoutesData, ListModelRoutesResponse, ListNodesData, ListNodesResponse, ListRedactionCustomStringsData, ListRedactionCustomStringsResponse, ListRequestRecordsData, ListRequestRecordsResponse, ListUserOptionsData, ListUserOptionsError, ListUserOptionsResponse, ListUsersData, ListUsersError, ListUsersResponse, McpOauthCallbackData, MeCreateClientKeyData, MeCreateClientKeyError, MeCreateClientKeyResponse, MeDeleteClientKeyData, MeDeleteClientKeyError, MeDeleteClientKeyResponse, MeEndpointQuotaData, MeEndpointQuotaError, MeEndpointQuotaResponse, MeListClientKeysData, MeListClientKeysError, MeListClientKeysResponse, MeListEndpointCatalogData, MeListEndpointCatalogError, MeListEndpointCatalogResponse, MeListModelRouteCatalogData, MeListModelRouteCatalogError, MeListModelRouteCatalogResponse, MeListModelsData, MeListModelsError, MeListModelsResponse, MeUpdateClientKeyData, MeUpdateClientKeyError, MeUpdateClientKeyResponse, MyWalletData, MyWalletResponse, NodeStatusData, NodeStatusError, NodeStatusResponse2, OauthBrowserCompleteData, OauthBrowserCompleteError, OauthBrowserCompleteResponse, OauthBrowserStartData, OauthBrowserStartError, OauthBrowserStartResponse, OauthClearData, OauthClearError, OauthClearResponse, OauthDevicePollData, OauthDevicePollError, OauthDevicePollResponse, OauthDeviceStartData, OauthDeviceStartError, OauthDeviceStartResponse, OauthRefreshData, OauthRefreshError, OauthRefreshResponse, OauthStatusData, OauthStatusError, OauthStatusResponse, OrganizationUsageData, OrganizationUsageError, OrganizationUsageResponse, PreviewConfigImportData, PreviewConfigImportResponse, PreviewRedactionData, PreviewRedactionResponse, PriceHistoryData, PriceHistoryResponse, PruneRequestRecordsData, PruneRequestRecordsResponse, QuotaInferenceData, QuotaInferenceError, QuotaInferenceResponse, QuotaKeyObservationHistoryData, QuotaKeyObservationHistoryError, QuotaKeyObservationHistoryResponse2, QuotaKeyObservationTrendData, QuotaKeyObservationTrendError, QuotaKeyObservationTrendResponse2, RefreshMcpOauthData, RefreshMcpOauthResponse, RequestRecordDetailData, RequestRecordDetailResponse, RequestRecordFacetsData, RequestRecordFacetsResponse, RequestRecordFullData, RequestRecordFullResponse2, RequestRecordOverviewData, RequestRecordOverviewResponse2, RequestRecordResetSessionAffinityData, RequestRecordResetSessionAffinityError, RequestRecordResetSessionAffinityResponse, RequestRecordSeriesData, RequestRecordSeriesResponse, RequestRecordSessionRouteOptionsData, RequestRecordSessionRouteOptionsResponse, RequestRecordSummaryData, RequestRecordSummaryResponse, ResetPasswordData, ResetPasswordError, ResetPasswordResponse, SavePriceData, SavePriceResponse, SetCacheAlertSettingData, SetCacheAlertSettingResponse, SetConversationEndpointOverrideData, SetConversationEndpointOverrideError, SetConversationEndpointOverrideResponse, SetEndpointSettingData, SetEndpointSettingResponse, SetModelRouteWhitelistData, SetModelRouteWhitelistResponse, SetRedactionSettingData, SetRedactionSettingResponse, SetRelayIpWhitelistData, SetRelayIpWhitelistResponse, SetRequestContentLoggingData, SetRequestContentLoggingResponse, SetSharedValkeyData, SetSharedValkeyResponse, SetStreamDeltaBatchingData, SetStreamDeltaBatchingResponse, SetupInitializeData, SetupInitializeError, SetupInitializeResponse, SetupStatusData, SetupStatusError, SetupStatusResponse, SetUsageRetentionData, SetUsageRetentionResponse, StartMcpOauthData, StartMcpOauthResponse, TestEndpointData, TestEndpointError, TestEndpointResponse, TestMcpServerData, TestMcpServerResponse, TestModelRouteData, TestModelRouteResponse, TokenPlanUsageData, TokenPlanUsageResponse2, UpdateClientKeyData, UpdateClientKeyError, UpdateClientKeyResponse, UpdateEndpointData, UpdateEndpointError, UpdateEndpointResponse, UpdateMcpServerData, UpdateMcpServerResponse, UpdateModelRouteData, UpdateModelRouteResponse, UpdateUserData, UpdateUserError, UpdateUserResponse, UserWalletData, UserWalletResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -37,6 +37,209 @@ const createQueryKey = <TOptions extends Options>(id: string, options?: TOptions
         params.query = options.query;
     }
     return [params];
+};
+
+export const billingCasesQueryKey = (options?: Options<BillingCasesData>) => createQueryKey('billingCases', options);
+
+export const billingCasesOptions = (options?: Options<BillingCasesData>) => queryOptions<BillingCasesResponse, DefaultError, BillingCasesResponse, ReturnType<typeof billingCasesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => await billingCases({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true
+    }),
+    queryKey: billingCasesQueryKey(options)
+});
+
+const createInfiniteParams = <K extends Pick<QueryKey<Options>[0], 'body' | 'headers' | 'path' | 'query'>>(queryKey: QueryKey<Options>, page: K) => {
+    const params = { ...queryKey[0] };
+    if (page.body) {
+        params.body = {
+            ...queryKey[0].body as any,
+            ...page.body as any
+        };
+    }
+    if (page.headers) {
+        params.headers = {
+            ...queryKey[0].headers,
+            ...page.headers
+        };
+    }
+    if (page.path) {
+        params.path = {
+            ...queryKey[0].path as any,
+            ...page.path as any
+        };
+    }
+    if (page.query) {
+        params.query = {
+            ...queryKey[0].query as any,
+            ...page.query as any
+        };
+    }
+    return params as unknown as typeof page;
+};
+
+export const billingCasesInfiniteQueryKey = (options?: Options<BillingCasesData>): QueryKey<Options<BillingCasesData>> => createQueryKey('billingCases', options, true);
+
+export const billingCasesInfiniteOptions = (options?: Options<BillingCasesData>) => {
+    const opts = infiniteQueryOptions<BillingCasesResponse, DefaultError, InfiniteData<BillingCasesResponse>, QueryKey<Options<BillingCasesData>>, number | Pick<QueryKey<Options<BillingCasesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<BillingCasesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    offset: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            return await billingCases({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+        },
+        queryKey: billingCasesInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const priceHistoryQueryKey = (options: Options<PriceHistoryData>) => createQueryKey('priceHistory', options);
+
+export const priceHistoryOptions = (options: Options<PriceHistoryData>) => queryOptions<PriceHistoryResponse, DefaultError, PriceHistoryResponse, ReturnType<typeof priceHistoryQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => await priceHistory({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true
+    }),
+    queryKey: priceHistoryQueryKey(options)
+});
+
+export const priceHistoryInfiniteQueryKey = (options: Options<PriceHistoryData>): QueryKey<Options<PriceHistoryData>> => createQueryKey('priceHistory', options, true);
+
+export const priceHistoryInfiniteOptions = (options: Options<PriceHistoryData>) => {
+    const opts = infiniteQueryOptions<PriceHistoryResponse, DefaultError, InfiniteData<PriceHistoryResponse>, QueryKey<Options<PriceHistoryData>>, number | Pick<QueryKey<Options<PriceHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<PriceHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    before: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            return await priceHistory({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+        },
+        queryKey: priceHistoryInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const savePriceMutation = (options?: Partial<Options<SavePriceData>>): UseMutationOptions<SavePriceResponse, DefaultError, Options<SavePriceData>> => {
+    const mutationOptions: UseMutationOptions<SavePriceResponse, DefaultError, Options<SavePriceData>> = {
+        mutationFn: async (fnOptions) => await savePrice({
+            ...options,
+            ...fnOptions,
+            throwOnError: true
+        })
+    };
+    return mutationOptions;
+};
+
+export const billingUsersQueryKey = (options?: Options<BillingUsersData>) => createQueryKey('billingUsers', options);
+
+export const billingUsersOptions = (options?: Options<BillingUsersData>) => queryOptions<BillingUsersResponse, DefaultError, BillingUsersResponse, ReturnType<typeof billingUsersQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => await billingUsers({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true
+    }),
+    queryKey: billingUsersQueryKey(options)
+});
+
+export const billingUsersInfiniteQueryKey = (options?: Options<BillingUsersData>): QueryKey<Options<BillingUsersData>> => createQueryKey('billingUsers', options, true);
+
+export const billingUsersInfiniteOptions = (options?: Options<BillingUsersData>) => {
+    const opts = infiniteQueryOptions<BillingUsersResponse, DefaultError, InfiniteData<BillingUsersResponse>, QueryKey<Options<BillingUsersData>>, number | Pick<QueryKey<Options<BillingUsersData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<BillingUsersData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    offset: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            return await billingUsers({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+        },
+        queryKey: billingUsersInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const userWalletQueryKey = (options: Options<UserWalletData>) => createQueryKey('userWallet', options);
+
+export const userWalletOptions = (options: Options<UserWalletData>) => queryOptions<UserWalletResponse, DefaultError, UserWalletResponse, ReturnType<typeof userWalletQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => await userWallet({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true
+    }),
+    queryKey: userWalletQueryKey(options)
+});
+
+export const userWalletInfiniteQueryKey = (options: Options<UserWalletData>): QueryKey<Options<UserWalletData>> => createQueryKey('userWallet', options, true);
+
+export const userWalletInfiniteOptions = (options: Options<UserWalletData>) => {
+    const opts = infiniteQueryOptions<UserWalletResponse, DefaultError, InfiniteData<UserWalletResponse>, QueryKey<Options<UserWalletData>>, number | Pick<QueryKey<Options<UserWalletData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<UserWalletData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    before: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            return await userWallet({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+        },
+        queryKey: userWalletInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
+
+export const adjustWalletMutation = (options?: Partial<Options<AdjustWalletData>>): UseMutationOptions<AdjustWalletResponse, DefaultError, Options<AdjustWalletData>> => {
+    const mutationOptions: UseMutationOptions<AdjustWalletResponse, DefaultError, Options<AdjustWalletData>> = {
+        mutationFn: async (fnOptions) => await adjustWallet({
+            ...options,
+            ...fnOptions,
+            throwOnError: true
+        })
+    };
+    return mutationOptions;
 };
 
 export const listConfigAuditQueryKey = (options?: Options<ListConfigAuditData>) => createQueryKey('listConfigAudit', options);
@@ -551,35 +754,6 @@ export const listRequestRecordsOptions = (options?: Options<ListRequestRecordsDa
     }),
     queryKey: listRequestRecordsQueryKey(options)
 });
-
-const createInfiniteParams = <K extends Pick<QueryKey<Options>[0], 'body' | 'headers' | 'path' | 'query'>>(queryKey: QueryKey<Options>, page: K) => {
-    const params = { ...queryKey[0] };
-    if (page.body) {
-        params.body = {
-            ...queryKey[0].body as any,
-            ...page.body as any
-        };
-    }
-    if (page.headers) {
-        params.headers = {
-            ...queryKey[0].headers,
-            ...page.headers
-        };
-    }
-    if (page.path) {
-        params.path = {
-            ...queryKey[0].path as any,
-            ...page.path as any
-        };
-    }
-    if (page.query) {
-        params.query = {
-            ...queryKey[0].query as any,
-            ...page.query as any
-        };
-    }
-    return params as unknown as typeof page;
-};
 
 export const listRequestRecordsInfiniteQueryKey = (options?: Options<ListRequestRecordsData>): QueryKey<Options<ListRequestRecordsData>> => createQueryKey('listRequestRecords', options, true);
 
@@ -1122,6 +1296,44 @@ export const meListModelsOptions = (options?: Options<MeListModelsData>) => quer
     }),
     queryKey: meListModelsQueryKey(options)
 });
+
+export const myWalletQueryKey = (options?: Options<MyWalletData>) => createQueryKey('myWallet', options);
+
+export const myWalletOptions = (options?: Options<MyWalletData>) => queryOptions<MyWalletResponse, DefaultError, MyWalletResponse, ReturnType<typeof myWalletQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => await myWallet({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true
+    }),
+    queryKey: myWalletQueryKey(options)
+});
+
+export const myWalletInfiniteQueryKey = (options?: Options<MyWalletData>): QueryKey<Options<MyWalletData>> => createQueryKey('myWallet', options, true);
+
+export const myWalletInfiniteOptions = (options?: Options<MyWalletData>) => {
+    const opts = infiniteQueryOptions<MyWalletResponse, DefaultError, InfiniteData<MyWalletResponse>, QueryKey<Options<MyWalletData>>, number | Pick<QueryKey<Options<MyWalletData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    // @ts-ignore
+    {
+        queryFn: async ({ pageParam, queryKey, signal }) => {
+            // @ts-ignore
+            const page: Pick<QueryKey<Options<MyWalletData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
+                query: {
+                    before: pageParam
+                }
+            };
+            const params = createInfiniteParams(queryKey, page);
+            return await myWallet({
+                ...options,
+                ...params,
+                signal,
+                throwOnError: true
+            });
+        },
+        queryKey: myWalletInfiniteQueryKey(options)
+    });
+    return opts as Omit<typeof opts, 'initialData'>;
+};
 
 export const nodeStatusQueryKey = (options?: Options<NodeStatusData>) => createQueryKey('nodeStatus', options);
 

@@ -9,6 +9,8 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Wallet,
+  Coins,
 } from 'lucide-react'
 import type { MessageKey } from '@/i18n'
 
@@ -51,6 +53,33 @@ export const navSections: NavSection[] = [
         path: '/available-models',
         titleKey: 'availableModels',
         adminOnly: false,
+      },
+    ],
+  },
+  {
+    id: 'wallet',
+    labelKey: 'myWallet',
+    icon: Wallet,
+    routes: [
+      {
+        id: 'R-WALLET',
+        path: '/wallet',
+        titleKey: 'myWallet',
+        adminOnly: false,
+      },
+    ],
+  },
+  {
+    id: 'billing',
+    labelKey: 'adminBilling',
+    icon: Coins,
+    adminOnly: true,
+    routes: [
+      {
+        id: 'R-BILLING',
+        path: '/billing',
+        titleKey: 'adminBilling',
+        adminOnly: true,
       },
     ],
   },

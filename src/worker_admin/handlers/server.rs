@@ -102,6 +102,17 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/me/endpoint-catalog/{endpoint_id}/quota",
             get(me_catalog::endpoint_quota),
         )
+        .route("/me/wallet", get(billing::my_wallet))
+        .route("/admin/billing/users", get(billing::billing_users))
+        .route(
+            "/admin/billing/users/{id}",
+            get(billing::user_wallet).post(billing::adjust_wallet),
+        )
+        .route("/admin/billing/cases", get(billing::billing_cases))
+        .route(
+            "/admin/billing/prices",
+            get(billing::price_history).post(billing::save_price),
+        )
         .route("/admin/users", get(list_users).post(create_user))
         .route("/admin/users/options", get(list_user_options))
         .route(

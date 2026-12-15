@@ -1,6 +1,7 @@
 mod admin_proxy;
 mod ai;
 mod background_job;
+mod billing;
 mod bootstrap;
 mod bridge;
 #[cfg(test)]

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO wallet_requests(request_id,user_id,price,hold) VALUES ($1,$2,$3,$4)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Jsonb",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e1d3850ca9361ebe301309a5ab2dc85d2ef43a553207a2ac62812a0a4b11e310"
+}
