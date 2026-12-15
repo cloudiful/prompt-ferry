@@ -2791,6 +2791,11 @@ paths:
                 $ref: '#/components/schemas/UsageRetentionSettings'
 components:
   schemas:
+    ActiveTransport:
+      type: string
+      enum:
+      - websocket
+      - http_polling
     ActiveWindow:
       type: object
       required:
@@ -5565,6 +5570,10 @@ components:
           - 'null'
           format: int64
           minimum: 0
+        transport:
+          oneOf:
+          - $ref: '#/components/schemas/NodePeerTransport'
+          - type: 'null'
     NodePeerOrigin:
       type: object
       required:
@@ -5581,6 +5590,10 @@ components:
         node_id:
           type: string
           format: uuid
+        transport:
+          oneOf:
+          - $ref: '#/components/schemas/NodePeerTransport'
+          - type: 'null'
     NodePeerSummary:
       type: object
       required:
@@ -5610,6 +5623,16 @@ components:
           type: string
         runtime_version:
           type: string
+    NodePeerTransport:
+      type: object
+      required:
+      - configured
+      - active
+      properties:
+        active:
+          $ref: '#/components/schemas/ActiveTransport'
+        configured:
+          $ref: '#/components/schemas/PeerTransport'
     NodeStatusResponse:
       type: object
       required:
@@ -5906,6 +5929,12 @@ components:
           - integer
           - 'null'
           format: int32
+    PeerTransport:
+      type: string
+      enum:
+      - auto
+      - websocket
+      - http_polling
     ProviderEndpoint:
       type: object
       required:

@@ -4,6 +4,8 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type ActiveTransport = 'websocket' | 'http_polling';
+
 export type ActiveWindow = {
     /**
      * Issue #430: per-window weekdays, 1=Mon..7=Sun. None/empty means every day.
@@ -1238,12 +1240,14 @@ export type NodePeerHealth = {
     reconnect_gap_ms?: number | null;
     rtt_ms?: number | null;
     send_queue_used?: number | null;
+    transport?: NodePeerTransport | null;
 };
 
 export type NodePeerOrigin = {
     last_seen_at: string;
     machine?: NodeMachine | null;
     node_id: string;
+    transport?: NodePeerTransport | null;
 };
 
 export type NodePeerSummary = {
@@ -1254,6 +1258,11 @@ export type NodePeerSummary = {
     node_id: string;
     protocol_version: string;
     runtime_version: string;
+};
+
+export type NodePeerTransport = {
+    active: ActiveTransport;
+    configured: PeerTransport;
 };
 
 export type NodeStatusResponse = {
@@ -1390,6 +1399,8 @@ export type OpencodeGoWindowUsage = {
     resets_at?: string | null;
     status?: number | null;
 };
+
+export type PeerTransport = 'auto' | 'websocket' | 'http_polling';
 
 export type ProviderEndpoint = {
     /**

@@ -22,6 +22,12 @@ pub enum PeerFrame {
 
 /// The reading half of a peer link.
 pub(crate) trait PeerReader {
+    fn transport(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<crate::worker_admin_types::NodePeerTransport>> {
+        None
+    }
+
     /// The next frame of the peer, or `None` when the link ended.
     fn recv(&mut self) -> impl Future<Output = anyhow::Result<Option<PeerFrame>>> + Send;
 }

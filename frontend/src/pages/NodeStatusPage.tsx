@@ -19,6 +19,7 @@ import {
 import type {
   NodeMachine,
   NodePeerSummary,
+  NodePeerTransport,
   NodeStatusResponse,
 } from '@/generated/admin-api'
 import { nodeStatusOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
@@ -97,6 +98,17 @@ export function NodeStatusPage() {
 type Identity = { node_id: string; machine?: NodeMachine | null }
 type Peer = NodePeerSummary & { connected: boolean }
 
+function useTransportLabel() {
+  const { t } = useLocale()
+  return (transport?: NodePeerTransport | null) => {
+    if (!transport) return '—'
+    const auto = transport.configured === 'auto'
+    if (transport.active === 'http_polling')
+      return t(auto ? 'nodeFallback' : 'nodePolling')
+    return auto ? t('nodeAutoSocket') : 'WebSocket'
+  }
+}
+
 function hostname(node: Identity) {
   return (
     node.machine?.hostname ||
@@ -132,6 +144,7 @@ function Topology({ status }: { status: NodeStatusResponse }) {
       ? status
       : peers.find((peer) => peer.node_id === selected?.id)
   const { ms, duration } = useTimeUnits()
+  const transportLabel = useTransportLabel()
   const details = useCallback(
     (node: Identity) => {
       return (
@@ -171,25 +184,42 @@ function Topology({ status }: { status: NodeStatusResponse }) {
           </span>
         )}
         {!!origins?.length && (
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <CornerDownRight className="size-4 shrink-0" />
-            <span className="truncate">
-              {t('nodeObserved')} {hostname(origins[0])}
-            </span>
-            {origins.length > 1 && <span>+{origins.length - 1}</span>}
+          <div className="text-muted-foreground">
+            <div className="flex items-center gap-1">
+              <CornerDownRight className="size-4 shrink-0" />
+              <span className="truncate">
+                {t('nodeObserved')} {hostname(origins[0])}
+              </span>
+              {origins.length > 1 && <span>+{origins.length - 1}</span>}
+            </div>
+            {origins[0].transport && (
+              <div className="pl-5 text-xs whitespace-normal">
+                {t('nodeLastMode', {
+                  mode: transportLabel(origins[0].transport),
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
     )
   }
   function state(peer: Peer) {
+    const mode = transportLabel(peer.health?.transport)
     return (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-        <span
-          className={`size-2 rounded-full ${peer.connected ? 'bg-emerald-500' : 'bg-muted-foreground'}`}
-        />
-        {t(peer.connected ? 'nodeConnected' : 'nodeDisconnected')}
-      </span>
+      <div className="grid shrink-0 gap-1 md:whitespace-normal">
+        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+          <span
+            className={`size-2 rounded-full ${peer.connected ? 'bg-emerald-500' : 'bg-muted-foreground'}`}
+          />
+          {t(peer.connected ? 'nodeConnected' : 'nodeDisconnected')}
+        </span>
+        {peer.health?.transport && (
+          <span className="max-w-36 text-xs text-muted-foreground">
+            {peer.connected ? mode : t('nodeLastMode', { mode })}
+          </span>
+        )}
+      </div>
     )
   }
   function elapsed(peer: Peer) {
@@ -386,6 +416,7 @@ function useTimeUnits() {
 function Metrics({ peer }: { peer: Peer }) {
   const { t, locale } = useLocale()
   const { ms, duration } = useTimeUnits()
+  const transportLabel = useTransportLabel()
   const h = peer.health
   function timestamp(value?: string | null) {
     const date = new Date(value ?? '')
@@ -403,6 +434,10 @@ function Metrics({ peer }: { peer: Peer }) {
   return (
     <>
       <div className="grid gap-3 border-t pt-4 tabular-nums sm:grid-cols-2">
+        <NodeFact
+          label={t(peer.connected ? 'nodeTransport' : 'nodeLastTransport')}
+          value={transportLabel(h?.transport)}
+        />
         <NodeFact
           label={t('nodeConnectedAt')}
           value={timestamp(peer.connected_at)}
@@ -463,6 +498,10 @@ function Metrics({ peer }: { peer: Peer }) {
               <span className="text-muted-foreground">
                 {t('nodeObservedAt')} · {timestamp(origin.last_seen_at)}
               </span>
+              <NodeFact
+                label={t('nodeLastTransport')}
+                value={transportLabel(origin.transport)}
+              />
               <NodeId id={origin.node_id} />
             </div>
           ))}

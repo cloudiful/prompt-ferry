@@ -78,6 +78,7 @@ pub(super) async fn drive<R: PeerReader + Send, W: PeerWriter + Send>(
         send(&mut writer, key, tx, &stream.ack().await).await?;
     }
     if outbound && let Some(promoted) = promoted {
+        stream.set_active(crate::worker_admin_types::ActiveTransport::Websocket);
         let _ = promoted.send(());
     }
 
@@ -85,6 +86,9 @@ pub(super) async fn drive<R: PeerReader + Send, W: PeerWriter + Send>(
         loop {
             let packet = receive(&mut reader, key, rx).await?;
             stream.ingest(&packet).await?;
+            if !outbound {
+                stream.set_active(crate::worker_admin_types::ActiveTransport::Websocket);
+            }
         }
     };
     let write = async {

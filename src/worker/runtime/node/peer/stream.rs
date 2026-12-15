@@ -1,11 +1,13 @@
 use super::transport::{PeerFrame, PeerReader, PeerWriter, peer_max_message_bytes};
+use crate::config::PeerTransport;
+use crate::worker_admin_types::{ActiveTransport, NodePeerTransport};
 use anyhow::{Result, ensure};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 pub(super) const MAX_PACKET: usize = 512 * 1024;
 const HEADER: usize = 16;
@@ -68,8 +70,8 @@ impl State {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Stream {
+    transport: watch::Sender<NodePeerTransport>,
     state: Mutex<State>,
     changed: Notify,
 }
@@ -78,8 +80,25 @@ pub(super) struct Reader(Arc<Stream>);
 pub(super) struct Writer(Arc<Stream>);
 
 impl Stream {
-    pub(super) fn new() -> (Arc<Self>, Reader, Writer) {
-        let stream = Arc::new(Self::default());
+    pub(super) fn set_active(&self, active: ActiveTransport) {
+        self.transport.send_if_modified(|status| {
+            let changed = status.active != active;
+            status.active = active;
+            changed
+        });
+    }
+
+    pub(super) fn new(configured: PeerTransport, polling: bool) -> (Arc<Self>, Reader, Writer) {
+        let active = if polling {
+            ActiveTransport::HttpPolling
+        } else {
+            ActiveTransport::Websocket
+        };
+        let stream = Arc::new(Self {
+            transport: watch::channel(NodePeerTransport { configured, active }).0,
+            state: Default::default(),
+            changed: Notify::new(),
+        });
         (stream.clone(), Reader(stream.clone()), Writer(stream))
     }
 
@@ -177,6 +196,10 @@ impl Stream {
 }
 
 impl PeerReader for Reader {
+    fn transport(&self) -> Option<watch::Receiver<NodePeerTransport>> {
+        Some(self.0.transport.subscribe())
+    }
+
     async fn recv(&mut self) -> Result<Option<PeerFrame>> {
         self.0
             .until(|state| {

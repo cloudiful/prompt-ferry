@@ -194,7 +194,15 @@ use std::{
     time::Instant,
 };
 
+type NeighborLabel = (
+    crate::worker_admin_types::NodeMachine,
+    Option<crate::worker_admin_types::NodePeerTransport>,
+);
+
 pub(crate) struct PeerMetrics {
+    pub(crate) transport: std::sync::OnceLock<
+        tokio::sync::watch::Receiver<crate::worker_admin_types::NodePeerTransport>,
+    >,
     started: Instant,
     frames_in: AtomicU64,
     frames_out: AtomicU64,
@@ -203,7 +211,7 @@ pub(crate) struct PeerMetrics {
     last_rx: AtomicU64,
     rtt: AtomicU64,
     origins: StdMutex<Vec<NodePeerOrigin>>,
-    labels: StdMutex<HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>>,
+    labels: StdMutex<HashMap<uuid::Uuid, NeighborLabel>>,
     pub(crate) queue: std::sync::OnceLock<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
 }
 
@@ -212,16 +220,14 @@ fn millis(duration: Duration) -> u64 {
 }
 
 impl PeerMetrics {
-    pub(crate) fn replace_labels(
-        &self,
-        labels: HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>,
-    ) {
+    pub(crate) fn replace_labels(&self, labels: HashMap<uuid::Uuid, NeighborLabel>) {
         *self.labels.lock().unwrap_or_else(|e| e.into_inner()) = labels;
     }
 
     fn new(mut origins: Vec<NodePeerOrigin>) -> Self {
         for origin in &mut origins {
             origin.machine = None;
+            origin.transport = None;
         }
         Self {
             started: Instant::now(),
@@ -233,6 +239,7 @@ impl PeerMetrics {
             rtt: u64::MAX.into(),
             origins: StdMutex::new(origins),
             labels: StdMutex::default(),
+            transport: Default::default(),
             queue: Default::default(),
         }
     }
@@ -256,6 +263,7 @@ impl PeerMetrics {
             0,
             NodePeerOrigin {
                 machine: None,
+                transport: None,
                 node_id,
                 last_seen_at: chrono::Utc::now(),
             },
@@ -263,6 +271,7 @@ impl PeerMetrics {
     }
     pub(crate) fn snapshot(&self, mut peer: NodePeerSummary) -> NodePeerSummary {
         let h = &mut peer.health;
+        h.transport = self.transport.get().map(|t| *t.borrow());
         h.send_queue_used = self.queue.get().and_then(|gauge| gauge());
         h.frames_in = self.frames_in.load(Relaxed);
         h.frames_out = self.frames_out.load(Relaxed);
@@ -280,14 +289,17 @@ impl PeerMetrics {
             .clone();
         let labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
         for origin in &mut h.indirect_origins {
-            origin.machine = labels.get(&origin.node_id).cloned();
+            if let Some((machine, transport)) = labels.get(&origin.node_id) {
+                origin.machine = Some(machine.clone());
+                origin.transport = *transport;
+            }
         }
         peer
     }
 }
 
 impl NodeStatusState {
-    pub(crate) fn admit(&mut self, generation: u64, mut peer: NodePeerSummary) {
+    pub(crate) fn admit(&mut self, generation: u64, mut peer: NodePeerSummary) -> Arc<PeerMetrics> {
         let mut origins = vec![];
         if let Some((_, previous, old)) = self.peers.remove(&peer.node_id) {
             let previous = old.snapshot(previous);
@@ -306,10 +318,10 @@ impl NodeStatusState {
             peer.health.reconnect_gap_ms = Some(millis(ended.elapsed()));
             origins = previous.health.indirect_origins;
         }
-        self.peers.insert(
-            peer.node_id,
-            (generation, peer, Arc::new(PeerMetrics::new(origins))),
-        );
+        let metrics = Arc::new(PeerMetrics::new(origins));
+        self.peers
+            .insert(peer.node_id, (generation, peer, metrics.clone()));
+        metrics
     }
     pub(crate) fn release(&mut self, id: uuid::Uuid, generation: u64) {
         if self

@@ -24,19 +24,45 @@ pub enum NodeTlsMode {
     Mtls,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerTransport {
+    #[default]
+    Auto,
+    Websocket,
+    HttpPolling,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerConfig {
+    pub url: String,
+    #[serde(default)]
+    pub transport: PeerTransport,
+}
+
+impl fmt::Debug for PeerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PeerConfig")
+            .field("url", &redacted_peer_url(&self.url))
+            .field("transport", &self.transport)
+            .finish()
+    }
+}
+
 /// Root node configuration, read from `PROMPT_FERRY__*`.
 ///
 /// Serialization intentionally drops [`MasterSecret`]; a serialized node
 /// configuration is never a source for the secret.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {
     pub bind: SocketAddr,
     #[serde(skip_serializing)]
     pub master_secret: Option<MasterSecret>,
     /// PostgreSQL URL. An empty value means this node runs without a database.
     pub database_url: String,
-    pub peer_urls: Vec<String>,
+    pub peers: Vec<PeerConfig>,
     pub tls_mode: NodeTlsMode,
     pub tls_cert: String,
     pub tls_key: String,
@@ -74,7 +100,7 @@ impl Default for NodeConfig {
             bind: SocketAddr::from(([0, 0, 0, 0], DEFAULT_BIND_PORT)),
             master_secret: None,
             database_url: String::new(),
-            peer_urls: Vec::new(),
+            peers: Vec::new(),
             tls_mode: NodeTlsMode::Off,
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -122,8 +148,8 @@ impl NodeConfig {
                 return Err(NodeConfigError::MissingTlsClientCa);
             }
         }
-        for peer_url in &self.peer_urls {
-            normalize_peer_url(peer_url)?;
+        for peer in &self.peers {
+            normalize_peer_url(&peer.url)?;
         }
         if !self.database_url.trim().is_empty() && !is_postgres_url(&self.database_url) {
             return Err(NodeConfigError::InvalidDatabaseUrl);
@@ -217,14 +243,7 @@ impl fmt::Debug for NodeConfig {
             .field("bind", &self.bind)
             .field("master_secret", &self.master_secret)
             .field("database_url", &RedactedValue(&self.database_url))
-            .field(
-                "peer_urls",
-                &self
-                    .peer_urls
-                    .iter()
-                    .map(|peer_url| redacted_peer_url(peer_url))
-                    .collect::<Vec<_>>(),
-            )
+            .field("peers", &self.peers)
             .field("tls_mode", &self.tls_mode)
             .field("tls_cert", &self.tls_cert)
             .field("tls_key", &self.tls_key)
@@ -466,8 +485,9 @@ mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
     use super::{
-        MasterSecret, NODE_ENDPOINT_PATH, NodeConfig, NodeConfigError, NodeTlsMode,
-        normalize_peer_url, peer_http_origin, peer_requires_tls, validate_peer_client_material,
+        MasterSecret, NODE_ENDPOINT_PATH, NodeConfig, NodeConfigError, NodeTlsMode, PeerConfig,
+        PeerTransport, normalize_peer_url, peer_http_origin, peer_requires_tls,
+        validate_peer_client_material,
     };
 
     const SECRET: &str = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=";
@@ -480,7 +500,7 @@ mod tests {
         format!(
             concat!(
                 "{{\"bind\":\"127.0.0.1:9000\",\"master_secret\":\"{}\",",
-                "\"database_url\":\"\",\"peer_urls\":[],\"tls_mode\":\"off\",",
+                "\"database_url\":\"\",\"peers\":[],\"tls_mode\":\"off\",",
                 "\"tls_cert\":\"\",\"tls_key\":\"\",\"tls_client_ca\":\"\"}}"
             ),
             SECRET
@@ -525,7 +545,7 @@ mod tests {
         let config = NodeConfig::default();
         assert_eq!(config.bind.to_string(), "0.0.0.0:8787");
         assert_eq!(config.tls_mode, NodeTlsMode::Off);
-        assert!(config.peer_urls.is_empty());
+        assert!(config.peers.is_empty());
         assert_eq!(config.database_url, "");
         assert!(config.master_secret.is_none());
         assert_eq!(config.log_level, "info");
@@ -623,7 +643,7 @@ mod tests {
         assert_eq!(config.bind.to_string(), "127.0.0.1:9000");
         assert_eq!(config.master_secret.as_ref(), Some(&secret()));
         assert_eq!(config.database_url, "");
-        assert!(config.peer_urls.is_empty());
+        assert!(config.peers.is_empty());
         assert_eq!(config.tls_mode, NodeTlsMode::Off);
         assert_eq!(config.tls_cert, "");
         assert_eq!(config.tls_key, "");
@@ -637,7 +657,7 @@ mod tests {
                 "{{\"master_secret\":\"{}\",\"tls_mode\":\"mtls\",",
                 "\"tls_cert\":\"/tls/cert.pem\",\"tls_key\":\"/tls/key.pem\",",
                 "\"tls_client_ca\":\"/tls/ca.pem\",",
-                "\"peer_urls\":[\"ws://peer-a:8787\",\"wss://peer-b{endpoint}\"]}}"
+                r#""peers":[{{"url":"ws://peer-a:8787"}},{{"url":"wss://peer-b{endpoint}"}}]}}"#
             ),
             SECRET,
             endpoint = NODE_ENDPOINT_PATH
@@ -648,10 +668,16 @@ mod tests {
         assert_eq!(config.tls_key, "/tls/key.pem");
         assert_eq!(config.tls_client_ca, "/tls/ca.pem");
         assert_eq!(
-            config.peer_urls,
+            config.peers,
             vec![
-                "ws://peer-a:8787".to_string(),
-                format!("wss://peer-b{NODE_ENDPOINT_PATH}"),
+                PeerConfig {
+                    url: "ws://peer-a:8787".to_string(),
+                    transport: PeerTransport::Auto
+                },
+                PeerConfig {
+                    url: format!("wss://peer-b{NODE_ENDPOINT_PATH}"),
+                    transport: PeerTransport::Auto
+                },
             ]
         );
         config.validate().expect("peer target TLS is independent");
@@ -784,9 +810,15 @@ mod tests {
         let config = NodeConfig {
             master_secret: Some(secret()),
             database_url: "postgres://user:db-password@db:5432/prompt_ferry".to_string(),
-            peer_urls: vec![
-                "ws://peer-a:8787".to_string(),
-                "ws://user:peer-password@peer-b:8787".to_string(),
+            peers: vec![
+                PeerConfig {
+                    url: "ws://peer-a:8787".to_string(),
+                    transport: PeerTransport::Auto,
+                },
+                PeerConfig {
+                    url: "ws://user:peer-password@peer-b:8787".to_string(),
+                    transport: PeerTransport::Auto,
+                },
             ],
             ..NodeConfig::default()
         };

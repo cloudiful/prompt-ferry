@@ -27,9 +27,10 @@ where
         .into_iter()
         .filter(|key| key != MAINTENANCE_LEGACY_KEY_ENV)
         .filter(|key| {
-            REMOVED_NESTED_ENV_PREFIXES
-                .iter()
-                .any(|prefix| key.starts_with(prefix))
+            key == "PROMPT_FERRY__PEER_URLS"
+                || REMOVED_NESTED_ENV_PREFIXES
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
         })
         .collect();
     removed.sort();
@@ -51,8 +52,8 @@ fn reject_removed_environment_keys() -> Result<(), std::io::Error> {
     Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
         format!(
-            "obsolete role-scoped environment keys are set: {}. The node reads only the flat \
-             PROMPT_FERRY__* namespace; remove these names before starting",
+            "obsolete environment keys are set: {}. Remove these names before starting; \
+             configure peers with PROMPT_FERRY__PEERS",
             removed.join(", ")
         ),
     ))

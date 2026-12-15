@@ -223,6 +223,7 @@ impl NodeIdentity {
 
 /// The links this node owns, one per peer.
 struct LinkSlot {
+    transport: Option<tokio::sync::watch::Receiver<crate::worker_admin_types::NodePeerTransport>>,
     neighbor: Option<crate::worker_admin_types::NodeMachine>,
     /// The generation of the link.
     generation: u64,
@@ -427,6 +428,9 @@ impl PeerLinkContext {
         &self,
         hello: &Hello,
         outbound: bool,
+        transport: Option<
+            tokio::sync::watch::Receiver<crate::worker_admin_types::NodePeerTransport>,
+        >,
     ) -> anyhow::Result<(u64, oneshot::Receiver<()>, admission::AdmissionToken)> {
         let remote = NodeId::from_uuid(hello.node_id);
         let mut links = self.links.lock().await;
@@ -462,6 +466,7 @@ impl PeerLinkContext {
         links.insert(
             remote,
             LinkSlot {
+                transport: transport.clone(),
                 neighbor: if hello.has_database {
                     None
                 } else {
@@ -476,7 +481,7 @@ impl PeerLinkContext {
             && let Some(status) = &database.admin_state.node_status
         {
             let mut state = status.lock().unwrap_or_else(|e| e.into_inner());
-            state.admit(
+            let metrics = state.admit(
                 generation,
                 crate::worker_admin_types::NodePeerSummary {
                     machine: hello.machine.clone(),
@@ -488,6 +493,9 @@ impl PeerLinkContext {
                     health: Default::default(),
                 },
             );
+            if let Some(transport) = transport {
+                let _ = metrics.transport.set(transport);
+            }
         }
         self.active.fetch_add(1, Ordering::Release);
         Ok((generation, receiver, token))
@@ -542,7 +550,9 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> anyhow::Result<()> {
     let remote = NodeId::from_uuid(remote_hello.node_id);
-    let (generation, stop, token) = context.admit(&remote_hello, outbound).await?;
+    let (generation, stop, token) = context
+        .admit(&remote_hello, outbound, reader.transport())
+        .await?;
     drop(permit);
     let outcome = match &context.role {
         PeerRoleContext::Database(database) => {

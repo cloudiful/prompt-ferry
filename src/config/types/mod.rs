@@ -7,8 +7,9 @@ pub use enums::{
     BridgeEncryptionMode, McpWarmupMode, NativeApi, NativeApiSource, TlsMode, WorkerTlsMode,
 };
 pub use node::{
-    MasterSecret, NODE_ENDPOINT_PATH, NodeConfig, NodeConfigError, NodeTlsMode, normalize_peer_url,
-    peer_http_origin, peer_requires_tls, validate_peer_client_material,
+    MasterSecret, NODE_ENDPOINT_PATH, NodeConfig, NodeConfigError, NodeTlsMode, PeerConfig,
+    PeerTransport, normalize_peer_url, peer_http_origin, peer_requires_tls,
+    validate_peer_client_material,
 };
 pub use relay::RelayConfig;
 pub use worker::{WorkerConfig, normalize_relay_url};

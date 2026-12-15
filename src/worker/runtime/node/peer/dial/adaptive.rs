@@ -75,7 +75,10 @@ impl Policy {
         self.failures
             .retain(|when| now.duration_since(*when) < WINDOW);
         self.failures.push_back(now);
-        if self.failures.len() >= 3 {
+        if self.failures.len() > 5 {
+            self.failures.pop_front();
+        }
+        if target.transport == PeerTransport::Auto && self.failures.len() >= 3 {
             self.failures.clear();
             self.polling = true;
             warn!(host = %target.host, port = target.port, "unstable peer websocket; switching to HTTP polling");
@@ -90,9 +93,9 @@ impl Policy {
         since: Instant,
         shutdown: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<SessionEnd> {
-        let (stream, reader, writer) = Stream::new();
+        let polling = target.transport == PeerTransport::HttpPolling || self.polling;
+        let (stream, reader, writer) = Stream::new(target.transport, polling);
         let (ready, opened) = oneshot::channel();
-        let polling = self.polling;
         let establishment = async move {
             let client = http_client(tls)?;
             let proof = prepare_peer(context, target, &client).await?;
@@ -164,6 +167,10 @@ impl Policy {
         initial: Option<Socket>,
     ) -> anyhow::Result<()> {
         let target = connection.target;
+        if target.transport == PeerTransport::HttpPolling {
+            info!(host=%target.host, "using configured HTTP polling");
+            return poll::run(&connection.client, &connection.url, &connection.key, stream).await;
+        }
         let mut current = initial.map(|socket| (socket, connection.key.socket(b"initial")));
         loop {
             if let Some(((reader, writer), key)) = current.take() {
@@ -173,6 +180,7 @@ impl Policy {
                 self.failed(target, started.elapsed());
             }
             if self.polling {
+                stream.set_active(crate::worker_admin_types::ActiveTransport::HttpPolling);
                 let mut http = Box::pin(poll::run(
                     &connection.client,
                     &connection.url,

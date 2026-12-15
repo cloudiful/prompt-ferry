@@ -1,7 +1,7 @@
 use super::{PeerLinkContext, auth, forwarding::EnvelopeSender};
 use crate::relay_secrets::RelaySecretManager;
 use crate::worker_admin_state::PeerMetrics;
-use crate::worker_admin_types::NodeMachine;
+use crate::worker_admin_types::{NodeMachine, NodePeerTransport};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -12,6 +12,7 @@ const LIMIT: usize = 16 * 1024;
 #[derive(Serialize, Deserialize)]
 struct Neighbor {
     id: Uuid,
+    transport: Option<NodePeerTransport>,
     #[serde(deserialize_with = "super::super::machine::deserialize")]
     machine: Option<NodeMachine>,
 }
@@ -30,7 +31,7 @@ pub(crate) struct Sender {
     context: Arc<PeerLinkContext>,
     session: String,
     sequence: u64,
-    sent: Vec<u64>,
+    sent: Vec<(u64, Option<NodePeerTransport>)>,
 }
 
 impl Sender {
@@ -51,21 +52,27 @@ impl Sender {
             .iter()
             .filter_map(|(id, slot)| {
                 let machine = slot.neighbor.as_ref()?;
-                slot.token
-                    .is_live()
-                    .then_some((slot.generation, id.as_uuid(), machine))
+                slot.token.is_live().then(|| {
+                    (
+                        slot.generation,
+                        id.as_uuid(),
+                        machine,
+                        slot.transport.as_ref().map(|t| *t.borrow()),
+                    )
+                })
             })
             .collect();
         live.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
         live.truncate(16);
-        let generations: Vec<_> = live.iter().map(|v| v.0).collect();
+        let generations: Vec<_> = live.iter().map(|v| (v.0, v.3)).collect();
         if generations == self.sent {
             return;
         }
         let neighbors = live
             .into_iter()
-            .map(|(_, id, machine)| Neighbor {
+            .map(|(_, id, machine, transport)| Neighbor {
                 id,
+                transport,
                 machine: Some(machine.clone()),
             })
             .collect();
@@ -131,7 +138,10 @@ impl Receiver {
         }
         let mut labels = std::collections::HashMap::new();
         for neighbor in neighbors {
-            if labels.insert(neighbor.id, neighbor.machine?).is_some() {
+            if labels
+                .insert(neighbor.id, (neighbor.machine?, neighbor.transport))
+                .is_some()
+            {
                 return None;
             }
         }
