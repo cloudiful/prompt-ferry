@@ -1,11 +1,13 @@
 import { useRef } from 'react'
-import { LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { Coins, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuPortal,
+  ContextMenuSeparator,
   DropdownMenu,
+  DropdownMenuSeparator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -34,6 +36,7 @@ import { ModelRouteTargetsSummary } from './ModelRouteTargetsSummary'
 type ModelRouteMobileCardProps = {
   item: ModelRouteListItemView
   onDelete: (ruleId: string) => void
+  onPricing: (pattern: string, trigger: HTMLButtonElement | null) => void
   onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
   onResultOpenChange: (key: string, open: boolean) => void
@@ -51,6 +54,7 @@ type ModelRouteCardMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 export function ModelRouteMobileCard({
   item,
   onDelete,
+  onPricing,
   onEdit,
   onProbe,
   onResultOpenChange,
@@ -69,8 +73,24 @@ export function ModelRouteMobileCard({
   const resultKey = testResultKey('mobile', item.rule_id)
 
   function renderMenuItems(Item: ModelRouteCardMenuItem) {
+    const Separator =
+      Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
     return (
       <>
+        <Item
+          disabled={Boolean(pending)}
+          onSelect={() => onEdit(item.rule_id, triggerRef.current)}
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+          {t('edit')}
+        </Item>
+        <Item
+          disabled={Boolean(pending)}
+          onSelect={() => onPricing(item.model_pattern, triggerRef.current)}
+        >
+          <Coins aria-hidden="true" className="size-4" />
+          {t('bwPrices')}
+        </Item>
         <Item
           disabled={item.testing}
           onSelect={() => onProbe(item.rule_id, 'mobile')}
@@ -89,13 +109,7 @@ export function ModelRouteMobileCard({
             {`${t('modelRouteTestDetails')} ${counts.passed}/${counts.total}`}
           </Item>
         ) : null}
-        <Item
-          disabled={Boolean(pending)}
-          onSelect={() => onEdit(item.rule_id, triggerRef.current)}
-        >
-          <Pencil aria-hidden="true" className="size-4" />
-          {t('edit')}
-        </Item>
+        <Separator />
         <Item
           data-variant="destructive"
           disabled={Boolean(pending)}

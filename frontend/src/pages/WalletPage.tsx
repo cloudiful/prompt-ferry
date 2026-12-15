@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
 import {
@@ -9,7 +9,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Details } from '@/components/wallet/Details'
-import { Pricing } from '@/components/wallet/Pricing'
+import { UserMenu, UserActions } from '@/components/wallet/UserMenu'
 import { Statement } from '@/components/wallet/Statement'
 import {
   Loading,
@@ -60,27 +60,37 @@ function Users() {
         <span className="tabular-nums">¥{row.original.balance}</span>
       ),
     },
+    { id: 'actions', header: '', cell: () => <UserActions /> },
   ]
   if (q.isPending) return <Loading />
-  if (q.isError) return <Retry retry={q.refetch} />
+  if (!q.data) return <Retry retry={q.refetch} />
   return (
     <>
+      {q.isError && <Retry retry={q.refetch} />}
       <DataTable
         columns={cols}
         data={q.data}
+        wrapRow={(user, row) => <UserMenu user={user}>{row}</UserMenu>}
         label={t('bwUsers')}
         getRowId={(r) => String(r.id)}
         renderCard={(r) => (
-          <Link
-            className="flex items-center justify-between gap-3 rounded-lg border bg-card p-3 text-sm"
-            to={`?user=${r.id}`}
-          >
-            <div className="grid min-w-0 gap-1">
-              {name(r)}
-              <strong className="break-all tabular-nums">¥{r.balance}</strong>
-            </div>
-            <ChevronRight className="size-4 shrink-0" />
-          </Link>
+          <UserMenu user={r}>
+            <article className="flex items-center gap-3 rounded-lg border bg-card p-3 text-sm">
+              <Link
+                className="flex min-w-0 flex-1 items-center justify-between gap-3"
+                to={`?user=${r.id}`}
+              >
+                <div className="grid min-w-0 gap-1">
+                  {name(r)}
+                  <strong className="break-all tabular-nums">
+                    ¥{r.balance}
+                  </strong>
+                </div>
+                <ChevronRight className="size-4 shrink-0" />
+              </Link>
+              <UserActions />
+            </article>
+          </UserMenu>
         )}
       />
       <Pager
@@ -203,7 +213,7 @@ export function BillingPage() {
         {(
           [
             ['users', 'bwUsers'],
-            ['prices', 'bwPrices'],
+
             ['cases', 'bwCases'],
           ] as const
         ).map(([v, label]) => (
@@ -228,7 +238,7 @@ export function BillingPage() {
       {id > 0 ? (
         <Statement key={id} id={id} />
       ) : tab === 'prices' ? (
-        <Pricing />
+        <Navigate replace to="/endpoints/routes?pricing=" />
       ) : tab === 'cases' ? (
         <Cases />
       ) : (

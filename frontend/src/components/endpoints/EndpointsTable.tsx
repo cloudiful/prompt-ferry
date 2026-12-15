@@ -12,7 +12,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuPortal,
+  ContextMenuSeparator,
   DropdownMenu,
+  DropdownMenuSeparator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -117,8 +119,19 @@ function EndpointMenuItems({
   const rowPending = Object.hasOwn(menu.pendingActions, rowKey)
   const rowOrigin = menu.pendingActions[rowKey]
   const probePending = Object.hasOwn(menu.pendingActions, probeKey)
+  const Separator =
+    Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
   return (
     <>
+      <Item
+        disabled={rowPending}
+        onSelect={() =>
+          menu.onEdit(item.endpoint_id, menu.getTrigger(item.endpoint_id))
+        }
+      >
+        <Pencil aria-hidden="true" className="size-4" />
+        {menu.t('edit')}
+      </Item>
       <Item
         disabled={probePending}
         onSelect={() => menu.onTest(item.endpoint_id, 'desktop')}
@@ -143,15 +156,7 @@ function EndpointMenuItems({
           {menu.t('tokenPlanUsage')}
         </Item>
       ) : null}
-      <Item
-        disabled={rowPending}
-        onSelect={() =>
-          menu.onEdit(item.endpoint_id, menu.getTrigger(item.endpoint_id))
-        }
-      >
-        <Pencil aria-hidden="true" className="size-4" />
-        {menu.t('edit')}
-      </Item>
+      <Separator />
       <Item
         data-variant="destructive"
         disabled={rowPending}

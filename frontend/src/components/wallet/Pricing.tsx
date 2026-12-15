@@ -264,12 +264,17 @@ function Prices({ model }: { model: string }) {
     </>
   )
 }
-export function Pricing() {
+export function Pricing({ pattern }: { pattern: string }) {
   const { t } = useLocale()
-  const [model, setModel] = useState('')
+  const wildcard = pattern.includes('*')
+  const exact = wildcard ? '' : pattern.trim()
+  const [model, setModel] = useState(exact)
   const form = useForm({
-    defaultValues: { name: '' },
-    onSubmit: ({ value }) => setModel(value.name.trim()),
+    defaultValues: { name: exact },
+    onSubmit: ({ value }) => {
+      const name = value.name.trim()
+      if (name && !name.includes('*')) setModel(name)
+    },
   })
   return (
     <>
@@ -283,9 +288,17 @@ export function Pricing() {
         <form.Field name="name">
           {(f) => (
             <div className="grid min-w-0 flex-1 gap-2">
-              <Label htmlFor="lookup-model">{t('bwModel')}</Label>
+              <Label htmlFor="lookup-model">
+                {wildcard || f.state.value.includes('*')
+                  ? t('bwExact')
+                  : t('bwModel')}
+              </Label>
               <Input
                 id="lookup-model"
+                autoFocus
+                pattern="[^*]+"
+                title={t('bwExact')}
+                placeholder={wildcard ? pattern : undefined}
                 value={f.state.value}
                 required
                 onChange={(e) => f.handleChange(e.target.value)}
@@ -295,7 +308,10 @@ export function Pricing() {
         </form.Field>
         <form.Subscribe selector={(s) => s.values.name.trim()}>
           {(name) => (
-            <Button type="submit" disabled={!name || model === name}>
+            <Button
+              type="submit"
+              disabled={!name || name.includes('*') || model === name}
+            >
               <Search />
               {t('bwLookup')}
             </Button>

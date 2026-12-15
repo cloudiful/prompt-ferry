@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import {
@@ -24,6 +31,8 @@ import {
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { ModelRouteDialog } from '@/components/endpoints/ModelRouteDialog'
 import { ModelRouteTestResultsDialog } from '@/components/endpoints/ModelRouteTestResultsDialog'
+import { useSearchParams } from 'react-router'
+import { Pricing } from '@/components/wallet/Pricing'
 import { ModelRoutesTable } from '@/components/endpoints/ModelRoutesTable'
 import {
   testResultKey,
@@ -70,6 +79,16 @@ export function ModelRoutesPage() {
   // The normal view is the same page in read-only mode: it reads the safe
   // catalog and never mounts the administrator controls.
   const readOnly = !isAdmin
+  const [search, setSearch] = useSearchParams()
+  const pricing = isAdmin ? search.get('pricing') : null
+  const pricingTrigger = useRef<HTMLButtonElement>(null)
+  const pricingReturn = useRef<HTMLButtonElement | null>(null)
+  function openPricing(pattern: string, trigger: HTMLButtonElement | null) {
+    pricingReturn.current = trigger
+    setSearch({ pricing: pattern })
+  }
+  const probeGeneration = useRef(0)
+  const wasPricing = useRef(false)
   const [first, setFirst] = useState(0)
   const [rows, setRows] = useStoredPageSize(
     'model-routes',
@@ -84,6 +103,20 @@ export function ModelRoutesPage() {
   )
   const [dialogForm, setDialogForm] = useState<ModelRouteForm | null>(null)
   const [detailsRuleId, setDetailsRuleId] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (pricing !== null) {
+      probeGeneration.current += 1
+      setOpenTestResultKey(null)
+      setDetailsRuleId(null)
+      document.getElementById('lookup-model')?.focus()
+    } else if (wasPricing.current) {
+      const target = pricingReturn.current
+      pricingReturn.current = null
+      const trigger = target?.isConnected ? target : pricingTrigger.current
+      trigger?.focus()
+    }
+    wasPricing.current = pricing !== null
+  }, [pricing])
   const firstRef = useRef(first)
   const rowsRef = useRef(rows)
   const dialogOpenRef = useRef(false)
@@ -418,7 +451,7 @@ export function ModelRoutesPage() {
     ruleId: string,
     surface: TestResultSurface,
   ): Promise<void> {
-    const capturedSurface = surface
+    const generation = probeGeneration.current
     try {
       const outcome = await asyncAction.run(
         networkTestKey('modelroute', ruleId),
@@ -427,7 +460,9 @@ export function ModelRoutesPage() {
       )
       if (!outcome.executed) return
       setTestResults((current) => ({ ...current, [ruleId]: outcome.value }))
-      setOpenTestResultKey(testResultKey(capturedSurface, ruleId))
+      if (generation === probeGeneration.current) {
+        setOpenTestResultKey(testResultKey(surface, ruleId))
+      }
     } catch (cause) {
       reportApiError(cause)
     }
@@ -454,133 +489,161 @@ export function ModelRoutesPage() {
       className="grid min-w-0 gap-3"
       data-foundation-route-id="R-ENDPOINTS-ROUTES"
     >
-      <HeaderActions>
-        {readOnly ? null : (
+      {pricing !== null && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-semibold">{t('bwPrices')}</h2>
+            <Button
+              variant="outline"
+              onClick={() => setSearch({}, { replace: true })}
+            >
+              {t('bwRoutes')}
+            </Button>
+          </div>
+          <Pricing key={pricing} pattern={pricing} />
+        </>
+      )}
+      {pricing === null && (
+        <HeaderActions>
+          {readOnly ? null : (
+            <Button
+              className="text-sm [&_svg]:size-4"
+              onClick={openCreateDialog}
+              type="button"
+            >
+              <Plus />
+              {t('newModelRoute')}
+            </Button>
+          )}
           <Button
             className="text-sm [&_svg]:size-4"
-            onClick={openCreateDialog}
+            disabled={
+              isAdmin
+                ? routePageQuery.isFetching || endpointsQuery.isFetching
+                : catalogRouteQuery.isFetching
+            }
+            onClick={() => void refresh()}
             type="button"
+            variant="outline"
           >
-            <Plus />
-            {t('newModelRoute')}
-          </Button>
-        )}
-        <Button
-          className="text-sm [&_svg]:size-4"
-          disabled={
-            isAdmin
-              ? routePageQuery.isFetching || endpointsQuery.isFetching
-              : catalogRouteQuery.isFetching
-          }
-          onClick={() => void refresh()}
-          type="button"
-          variant="outline"
-        >
-          {isAdmin ? (
-            routePageQuery.isFetching || endpointsQuery.isFetching ? (
+            {isAdmin ? (
+              routePageQuery.isFetching || endpointsQuery.isFetching ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <RefreshCw />
+              )
+            ) : catalogRouteQuery.isFetching ? (
               <LoaderCircle className="animate-spin" />
             ) : (
               <RefreshCw />
-            )
-          ) : catalogRouteQuery.isFetching ? (
-            <LoaderCircle className="animate-spin" />
-          ) : (
-            <RefreshCw />
+            )}
+            {t('refresh')}
+          </Button>
+          {!readOnly && (
+            <Button
+              ref={pricingTrigger}
+              variant="outline"
+              onClick={(event) => openPricing('', event.currentTarget)}
+            >
+              {t('bwPrices')}
+            </Button>
           )}
-          {t('refresh')}
-        </Button>
-      </HeaderActions>
-      {isAdmin && routePageQuery.error ? (
-        <div
-          className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-          role="alert"
-        >
-          <span>
-            {t('error')}:{' '}
-            {String(
-              routePageQuery.error instanceof Error
-                ? routePageQuery.error.message
-                : routePageQuery.error,
-            )}
-          </span>
-          <Button
-            className="text-sm"
-            onClick={() => void routePageQuery.refetch()}
-            type="button"
-            variant="outline"
+        </HeaderActions>
+      )}
+      <div className={pricing === null ? 'contents' : 'hidden'}>
+        {isAdmin && routePageQuery.error ? (
+          <div
+            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
+            role="alert"
           >
-            {t('retry')}
-          </Button>
-        </div>
-      ) : null}
-      {readOnly && catalogRouteQuery.error ? (
-        <div
-          className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-          role="alert"
-        >
-          <span>
-            {t('error')}:{' '}
-            {String(
-              catalogRouteQuery.error instanceof Error
-                ? catalogRouteQuery.error.message
-                : catalogRouteQuery.error,
-            )}
-          </span>
-          <Button
-            className="text-sm"
-            onClick={() => void catalogRouteQuery.refetch()}
-            type="button"
-            variant="outline"
+            <span>
+              {t('error')}:{' '}
+              {String(
+                routePageQuery.error instanceof Error
+                  ? routePageQuery.error.message
+                  : routePageQuery.error,
+              )}
+            </span>
+            <Button
+              className="text-sm"
+              onClick={() => void routePageQuery.refetch()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          </div>
+        ) : null}
+        {readOnly && catalogRouteQuery.error ? (
+          <div
+            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
+            role="alert"
           >
-            {t('retry')}
-          </Button>
-        </div>
-      ) : null}
-      {isAdmin && endpointsQuery.error ? (
-        <div
-          className="grid gap-2 rounded-lg border border-destructive/40 p-3"
-          role="alert"
-        >
-          <span>
-            {t('error')}:{' '}
-            {String(
-              endpointsQuery.error instanceof Error
-                ? endpointsQuery.error.message
-                : endpointsQuery.error,
-            )}
-          </span>
-          <Button
-            className="text-sm"
-            onClick={() => void endpointsQuery.refetch()}
-            type="button"
-            variant="outline"
+            <span>
+              {t('error')}:{' '}
+              {String(
+                catalogRouteQuery.error instanceof Error
+                  ? catalogRouteQuery.error.message
+                  : catalogRouteQuery.error,
+              )}
+            </span>
+            <Button
+              className="text-sm"
+              onClick={() => void catalogRouteQuery.refetch()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          </div>
+        ) : null}
+        {isAdmin && endpointsQuery.error ? (
+          <div
+            className="grid gap-2 rounded-lg border border-destructive/40 p-3"
+            role="alert"
           >
-            {t('retry')}
-          </Button>
-        </div>
-      ) : null}
-      <ModelRoutesTable
-        first={page?.first ?? first}
-        items={items}
-        loading={
-          isAdmin ? routePageQuery.isPending : catalogRouteQuery.isPending
-        }
-        onDelete={(id) => void deleteModelRoute(id)}
-        onEdit={openEditDialog}
-        onPageChange={changePage}
-        onProbe={(id, surface) => void probeModelRoute(id, surface)}
-        onResultOpenChange={changeTestResultOpen}
-        onShowDetails={showModelRouteDetails}
-        onToggle={(id, enabled) => void toggleModelRoute(id, enabled)}
-        onToggleTarget={(id, targetId, enabled) =>
-          void toggleModelRouteTarget(id, targetId, enabled)
-        }
-        openResultKey={openTestResultKey}
-        pendingActions={pendingActions}
-        readOnly={readOnly}
-        rows={page?.rows ?? rows}
-        total={page?.total ?? 0}
-      />
+            <span>
+              {t('error')}:{' '}
+              {String(
+                endpointsQuery.error instanceof Error
+                  ? endpointsQuery.error.message
+                  : endpointsQuery.error,
+              )}
+            </span>
+            <Button
+              className="text-sm"
+              onClick={() => void endpointsQuery.refetch()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          </div>
+        ) : null}
+        <ModelRoutesTable
+          first={page?.first ?? first}
+          items={items}
+          loading={
+            isAdmin ? routePageQuery.isPending : catalogRouteQuery.isPending
+          }
+          onDelete={(id) => void deleteModelRoute(id)}
+          onPricing={openPricing}
+          onEdit={openEditDialog}
+          onPageChange={changePage}
+          onProbe={(id, surface) => void probeModelRoute(id, surface)}
+          onResultOpenChange={changeTestResultOpen}
+          onShowDetails={showModelRouteDetails}
+          onToggle={(id, enabled) => void toggleModelRoute(id, enabled)}
+          onToggleTarget={(id, targetId, enabled) =>
+            void toggleModelRouteTarget(id, targetId, enabled)
+          }
+          openResultKey={pricing === null ? openTestResultKey : null}
+          pendingActions={pendingActions}
+          readOnly={readOnly}
+          rows={page?.rows ?? rows}
+          total={page?.total ?? 0}
+        />
+      </div>
       {readOnly ? null : dialogForm ? (
         <ModelRouteDialog
           endpoints={endpoints}
@@ -622,7 +685,7 @@ export function ModelRoutesPage() {
           onOpenChange={(open) => {
             if (!open) setDetailsRuleId(null)
           }}
-          open={detailsRuleId !== null}
+          open={pricing === null && detailsRuleId !== null}
           results={details?.results ?? []}
         />
       )}

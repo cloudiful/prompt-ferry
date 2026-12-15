@@ -12,7 +12,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuPortal,
+  ContextMenuSeparator,
   DropdownMenu,
+  DropdownMenuSeparator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -100,8 +102,19 @@ function McpMenuItems({
   const menu = useMcpMenu()
   const action = menu.pendingActions[mcpActionKey(item.server_id)]
   const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
+  const Separator =
+    Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
   return (
     <>
+      <Item
+        disabled={Boolean(action)}
+        onSelect={() =>
+          menu.onEdit(item.server, menu.getTrigger(item.server_id))
+        }
+      >
+        <Pencil aria-hidden="true" className="size-4" />
+        {menu.t('edit')}
+      </Item>
       <Item
         disabled={testing}
         onSelect={() => menu.onTest(item.server, 'desktop')}
@@ -124,15 +137,7 @@ function McpMenuItems({
           {menu.t('oauthManage')}
         </Item>
       ) : null}
-      <Item
-        disabled={Boolean(action)}
-        onSelect={() =>
-          menu.onEdit(item.server, menu.getTrigger(item.server_id))
-        }
-      >
-        <Pencil aria-hidden="true" className="size-4" />
-        {menu.t('edit')}
-      </Item>
+      <Separator />
       <Item
         data-variant="destructive"
         disabled={Boolean(action)}
