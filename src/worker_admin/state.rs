@@ -91,21 +91,26 @@ mod node_setup_tests {
         let id = uuid::Uuid::from_u128(1);
         let mut state = NodeStatusState {
             own: NodeStatusResponse {
+                machine: None,
                 node_id: id,
                 group_id: id,
                 has_database: true,
                 runtime_version: "1".into(),
                 protocol_version: "1".into(),
                 peers: vec![],
+                disconnected_peers: vec![],
             },
             peers: Default::default(),
+            inactive: Default::default(),
         };
         let peer = NodePeerSummary {
+            machine: None,
             node_id: uuid::Uuid::from_u128(2),
             has_database: false,
             runtime_version: "2".into(),
             protocol_version: "1".into(),
             connected_at: None,
+            health: Default::default(),
         };
         state.admit(1, peer.clone());
         let serialized = serde_json::to_string(&state.own).unwrap();
@@ -179,24 +184,146 @@ mod peer_snapshot_tests {
 
 pub(crate) struct NodeStatusState {
     pub(crate) own: crate::worker_admin_types::NodeStatusResponse,
-    pub(crate) peers: HashMap<uuid::Uuid, (u64, crate::worker_admin_types::NodePeerSummary)>,
+    pub(crate) peers: HashMap<uuid::Uuid, (u64, NodePeerSummary, Arc<PeerMetrics>)>,
+    pub(crate) inactive: std::collections::VecDeque<(Instant, NodePeerSummary)>,
+}
+
+use crate::worker_admin_types::{NodePeerOrigin, NodePeerSummary};
+use std::{
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    time::Instant,
+};
+
+pub(crate) struct PeerMetrics {
+    started: Instant,
+    frames_in: AtomicU64,
+    frames_out: AtomicU64,
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
+    last_rx: AtomicU64,
+    rtt: AtomicU64,
+    origins: StdMutex<Vec<NodePeerOrigin>>,
+    labels: StdMutex<HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>>,
+    pub(crate) queue: std::sync::OnceLock<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
+}
+
+fn millis(duration: Duration) -> u64 {
+    duration.as_millis() as u64
+}
+
+impl PeerMetrics {
+    pub(crate) fn replace_labels(
+        &self,
+        labels: HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>,
+    ) {
+        *self.labels.lock().unwrap_or_else(|e| e.into_inner()) = labels;
+    }
+
+    fn new(mut origins: Vec<NodePeerOrigin>) -> Self {
+        for origin in &mut origins {
+            origin.machine = None;
+        }
+        Self {
+            started: Instant::now(),
+            frames_in: 0.into(),
+            frames_out: 0.into(),
+            bytes_in: 0.into(),
+            bytes_out: 0.into(),
+            last_rx: u64::MAX.into(),
+            rtt: u64::MAX.into(),
+            origins: StdMutex::new(origins),
+            labels: StdMutex::default(),
+            queue: Default::default(),
+        }
+    }
+    pub(crate) fn received(&self, len: usize) {
+        self.frames_in.fetch_add(1, Relaxed);
+        self.bytes_in.fetch_add(len as u64, Relaxed);
+        self.last_rx.store(millis(self.started.elapsed()), Relaxed);
+    }
+    pub(crate) fn sent(&self, len: usize) {
+        self.frames_out.fetch_add(1, Relaxed);
+        self.bytes_out.fetch_add(len as u64, Relaxed);
+    }
+    pub(crate) fn sample(&self, duration: Duration) {
+        self.rtt.store(millis(duration), Relaxed);
+    }
+    pub(crate) fn observe(&self, node_id: uuid::Uuid) {
+        let mut origins = self.origins.lock().unwrap_or_else(|e| e.into_inner());
+        origins.retain(|o| o.node_id != node_id);
+        origins.truncate(15);
+        origins.insert(
+            0,
+            NodePeerOrigin {
+                machine: None,
+                node_id,
+                last_seen_at: chrono::Utc::now(),
+            },
+        );
+    }
+    pub(crate) fn snapshot(&self, mut peer: NodePeerSummary) -> NodePeerSummary {
+        let h = &mut peer.health;
+        h.send_queue_used = self.queue.get().and_then(|gauge| gauge());
+        h.frames_in = self.frames_in.load(Relaxed);
+        h.frames_out = self.frames_out.load(Relaxed);
+        h.bytes_in = self.bytes_in.load(Relaxed);
+        h.bytes_out = self.bytes_out.load(Relaxed);
+        let rx = self.last_rx.load(Relaxed);
+        h.connected_duration_ms = millis(self.started.elapsed());
+        h.last_received_age_ms = h.connected_duration_ms.checked_sub(rx);
+        let rtt = self.rtt.load(Relaxed);
+        h.rtt_ms = (rtt != u64::MAX).then_some(rtt);
+        h.indirect_origins = self
+            .origins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        for origin in &mut h.indirect_origins {
+            origin.machine = labels.get(&origin.node_id).cloned();
+        }
+        peer
+    }
 }
 
 impl NodeStatusState {
-    pub(crate) fn admit(
-        &mut self,
-        generation: u64,
-        peer: crate::worker_admin_types::NodePeerSummary,
-    ) {
-        self.peers.insert(peer.node_id, (generation, peer));
+    pub(crate) fn admit(&mut self, generation: u64, mut peer: NodePeerSummary) {
+        let mut origins = vec![];
+        if let Some((_, previous, old)) = self.peers.remove(&peer.node_id) {
+            let previous = old.snapshot(previous);
+            peer.health.disconnect_count = previous.health.disconnect_count;
+            peer.health.last_disconnected_at = previous.health.last_disconnected_at;
+            peer.health.reconnect_gap_ms = previous.health.reconnect_gap_ms;
+            origins = previous.health.indirect_origins;
+        } else if let Some(i) = self
+            .inactive
+            .iter()
+            .position(|(_, p)| p.node_id == peer.node_id)
+        {
+            let (ended, previous) = self.inactive.remove(i).unwrap();
+            peer.health.disconnect_count = previous.health.disconnect_count;
+            peer.health.last_disconnected_at = previous.health.last_disconnected_at;
+            peer.health.reconnect_gap_ms = Some(millis(ended.elapsed()));
+            origins = previous.health.indirect_origins;
+        }
+        self.peers.insert(
+            peer.node_id,
+            (generation, peer, Arc::new(PeerMetrics::new(origins))),
+        );
     }
     pub(crate) fn release(&mut self, id: uuid::Uuid, generation: u64) {
         if self
             .peers
             .get(&id)
-            .is_some_and(|(current, _)| *current == generation)
+            .is_some_and(|(current, ..)| *current == generation)
         {
-            self.peers.remove(&id);
+            let (_, peer, metrics) = self.peers.remove(&id).unwrap();
+            let mut peer = metrics.snapshot(peer);
+            peer.health.send_queue_used = None;
+            peer.health.disconnect_count += 1;
+            peer.health.last_disconnected_at = Some(chrono::Utc::now());
+            self.inactive.push_front((Instant::now(), peer));
+            self.inactive.truncate(256);
         }
     }
 }

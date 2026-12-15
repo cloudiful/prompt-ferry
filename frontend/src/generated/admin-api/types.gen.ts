@@ -1219,17 +1219,48 @@ export type NodeListResponse = {
     total: number;
 };
 
+export type NodeMachine = {
+    hostname?: string | null;
+    os?: string | null;
+    os_version?: string | null;
+};
+
+export type NodePeerHealth = {
+    bytes_in: number;
+    bytes_out: number;
+    connected_duration_ms: number;
+    disconnect_count: number;
+    frames_in: number;
+    frames_out: number;
+    indirect_origins: Array<NodePeerOrigin>;
+    last_disconnected_at?: string | null;
+    last_received_age_ms?: number | null;
+    reconnect_gap_ms?: number | null;
+    rtt_ms?: number | null;
+    send_queue_used?: number | null;
+};
+
+export type NodePeerOrigin = {
+    last_seen_at: string;
+    machine?: NodeMachine | null;
+    node_id: string;
+};
+
 export type NodePeerSummary = {
     connected_at?: string | null;
     has_database: boolean;
+    health: NodePeerHealth;
+    machine?: NodeMachine | null;
     node_id: string;
     protocol_version: string;
     runtime_version: string;
 };
 
 export type NodeStatusResponse = {
+    disconnected_peers: Array<NodePeerSummary>;
     group_id: string;
     has_database: boolean;
+    machine?: NodeMachine | null;
     node_id: string;
     peers: Array<NodePeerSummary>;
     protocol_version: string;

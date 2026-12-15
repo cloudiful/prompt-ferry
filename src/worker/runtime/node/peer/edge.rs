@@ -41,6 +41,7 @@ pub(crate) async fn run_edge_node(config: NodeConfig, node_id: NodeId) -> anyhow
         .collect::<anyhow::Result<Vec<_>>>()?;
     let manager = config.secret_manager()?;
     let identity = NodeIdentity {
+        machine: super::super::machine::discover().await,
         node_id,
         role: NodeRole::Edge,
         manager,

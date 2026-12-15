@@ -177,6 +177,8 @@ pub struct RouteState {
     candidates: HashMap<NodeId, RouteCandidate>,
     /// The selected route.
     selected: Option<SelectedRoute>,
+    pub(super) health: HashMap<NodeId, super::forwarding::LinkHealth>,
+    quality_pinned: bool,
     /// The epoch of the selection.
     epoch: u64,
 }
@@ -190,6 +192,8 @@ impl RouteState {
             watermark: None,
             candidates: HashMap::new(),
             selected: None,
+            health: HashMap::new(),
+            quality_pinned: false,
             epoch: 0,
         }
     }
@@ -333,6 +337,13 @@ impl RouteState {
     /// cleanup of a replaced link never ends the candidate of the link that
     /// replaced it.
     pub fn release_link(&mut self, source: NodeId, link_generation: u64) -> RouteOutcome {
+        if self
+            .health
+            .get(&source)
+            .is_some_and(|health| health.generation() == link_generation)
+        {
+            self.health.remove(&source);
+        }
         let Some(existing) = self.candidates.get_mut(&source) else {
             return RouteOutcome::Unchanged;
         };
@@ -423,25 +434,19 @@ impl RouteState {
     /// again as soon as its peer advertises a current configuration, but it
     /// never serves the node and never advertises an older configuration.
     fn reselect(&mut self) -> RouteOutcome {
-        let mut best: Option<&RouteCandidate> = None;
-        for candidate in self.candidates.values() {
-            if candidate.state != CandidateState::Live {
-                continue;
-            }
-            if !self.candidate_is_current(candidate) {
-                continue;
-            }
-            let shorter = match best {
-                None => true,
-                Some(current) => {
-                    (candidate.path.len(), candidate.source) < (current.path.len(), current.source)
-                }
-            };
-            if shorter {
-                best = Some(candidate);
-            }
-        }
-        let Some(best) = best else {
+        let eligible = self.candidates.values().filter(|candidate| {
+            candidate.state == CandidateState::Live
+                && self.candidate_is_current(candidate)
+                && self
+                    .health
+                    .get(&candidate.source)
+                    .is_none_or(|health| health.current(candidate.link_generation))
+        });
+        let Some(mut best) = eligible
+            .clone()
+            .min_by_key(|candidate| (candidate.path.len(), candidate.source))
+        else {
+            self.quality_pinned = false;
             if self.selected.is_some() {
                 self.selected = None;
                 self.epoch += 1;
@@ -449,6 +454,47 @@ impl RouteState {
             }
             return RouteOutcome::Unchanged;
         };
+        let mut pinned = false;
+        if let Some(selected) = &self.selected {
+            let current = eligible.clone().find(|candidate| {
+                candidate.source == selected.next_hop
+                    && candidate.link_generation == selected.next_link_generation
+                    && candidate.path == selected.path
+            });
+            if let Some(current) = current {
+                if self.quality_pinned && current.path.len() == best.path.len() {
+                    best = current;
+                    pinned = true;
+                }
+            } else {
+                let mut healthy: Option<&RouteCandidate> = None;
+                for candidate in
+                    eligible.filter(|candidate| candidate.path.len() == best.path.len())
+                {
+                    match self
+                        .health
+                        .get(&candidate.source)
+                        .and_then(|health| health.stalled())
+                    {
+                        None => {
+                            healthy = None;
+                            break;
+                        }
+                        Some(false)
+                            if healthy.is_none_or(|other| candidate.source < other.source) =>
+                        {
+                            healthy = Some(candidate)
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(winner) = healthy {
+                    pinned = winner.source != best.source;
+                    best = winner;
+                }
+            }
+        }
+        self.quality_pinned = pinned;
         let Some(snapshot) = best.snapshot.clone() else {
             return RouteOutcome::Unchanged;
         };

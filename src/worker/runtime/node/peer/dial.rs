@@ -824,6 +824,7 @@ mod tests {
         let state = test_state();
         let context = PeerLinkContext::new(
             NodeIdentity {
+                machine: None,
                 node_id: NodeId::from_uuid(uuid::Uuid::from_u128(1)),
                 role: NodeRole::Edge,
                 manager: manager(7),

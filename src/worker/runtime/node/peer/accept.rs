@@ -284,6 +284,7 @@ mod tests {
     fn accepting_context() -> Arc<PeerLinkContext> {
         PeerLinkContext::new(
             NodeIdentity {
+                machine: None,
                 node_id: NodeId::from_uuid(uuid::Uuid::from_u128(1000)),
                 role: NodeRole::Edge,
                 manager: RelaySecretManager::from_key_bytes([7; 32]),
@@ -519,6 +520,7 @@ mod tests {
             states.push(state.clone());
             let context = PeerLinkContext::new(
                 NodeIdentity {
+                    machine: None,
                     node_id: NodeId::from_uuid(uuid::Uuid::from_u128(1000)),
                     role: NodeRole::Edge,
                     manager: RelaySecretManager::from_key_bytes([7; 32]),

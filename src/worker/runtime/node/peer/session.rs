@@ -107,11 +107,12 @@ pub(crate) struct DbPeerContext {
 /// executed over the shared admin state, and the responses travel back
 /// through the budgeted sender of this link alone.
 pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Send + 'static>(
+    advisory: Option<super::advisory::Receiver>,
     mut reader: R,
     writer: W,
     context: Arc<DbPeerContext>,
     peer_node_id: NodeId,
-    _generation: u64,
+    generation: u64,
     mut stop: tokio::sync::oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     let ownership = Arc::new(tokio::sync::Mutex::new(Ownership::default()));
@@ -121,8 +122,19 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
         .take_flush_receiver()
         .ok_or_else(|| anyhow!("the bridge flush receiver is unavailable"))?;
     let link_receiver = LinkReceiver::new(control_rx, data_rx, flush_rx);
+    let metrics = context.admin_state.node_status.as_ref().and_then(|state| {
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .peers
+            .get(&peer_node_id.as_uuid())
+            .filter(|(g, ..)| *g == generation)
+            .map(|(_, _, metrics)| metrics.clone())
+    });
+    if let Some(metrics) = &metrics {
+        let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
+    }
     let writer = OwnedPeerWriter {
-        writer,
+        writer: MeasuredWriter(writer, metrics.clone()),
         ownership: ownership.clone(),
     };
     // The route controls of the link travel next to the business traffic,
@@ -178,6 +190,7 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
         warn!(error = %err, "failed to publish the configuration snapshot to a peer");
     }
     run_db_frame_loop(
+        advisory,
         &mut reader,
         &pump,
         &out_tx,
@@ -185,6 +198,7 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
         context.heartbeat_timeout,
         context.node_id,
         peer_node_id,
+        metrics.as_deref(),
         &route_tx,
     ).await
         } => result,
@@ -267,8 +281,44 @@ async fn send_route_update(
     }
 }
 
+use crate::worker_admin_state::PeerMetrics;
+
+struct MeasuredWriter<W>(W, Option<Arc<PeerMetrics>>);
+
+impl<W: PeerWriter + Send> PeerWriter for MeasuredWriter<W> {
+    async fn send_binary(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let len = bytes.len();
+        self.0.send_binary(bytes).await?;
+        if let Some(metrics) = &self.1 {
+            metrics.sent(len);
+        }
+        Ok(())
+    }
+    async fn flush(&mut self) -> anyhow::Result<()> {
+        self.0.flush().await
+    }
+}
+
+#[derive(Default)]
+struct PingSample {
+    started: Option<std::time::Instant>,
+    pending: usize,
+}
+
+impl PingSample {
+    fn enqueue(&mut self) {
+        self.started = (self.pending == 0).then(std::time::Instant::now);
+        self.pending = self.pending.saturating_add(1);
+    }
+    fn pong(&mut self) -> Option<Duration> {
+        self.pending = self.pending.saturating_sub(1);
+        self.started.take().map(|t| t.elapsed())
+    }
+}
+
 /// Read the frames of a database link.
 async fn run_db_frame_loop<R: PeerReader>(
+    mut advisory: Option<super::advisory::Receiver>,
     reader: &mut R,
     pump: &ExecutorPump,
     out_tx: &BridgeSender,
@@ -276,8 +326,10 @@ async fn run_db_frame_loop<R: PeerReader>(
     timeout: Duration,
     local: NodeId,
     peer_node_id: NodeId,
+    metrics: Option<&PeerMetrics>,
     route_tx: &EnvelopeSender,
 ) -> anyhow::Result<()> {
+    let mut ping = PingSample::default();
     let mut heartbeat = Heartbeat::new(timeout);
     let mut deadline = tokio::time::Instant::now() + timeout;
     // The database node is the end of every path, so it only checks the
@@ -291,6 +343,7 @@ async fn run_db_frame_loop<R: PeerReader>(
                 break;
             }
             _ = heartbeat.tick() => {
+                ping.enqueue();
                 if !matches!(tokio::time::timeout_at(deadline, out_tx.send(BridgeMessage::Ping)).await, Ok(Ok(()))) {
                     warn!("peer heartbeat enqueue failed or timed out");
                     break;
@@ -302,10 +355,19 @@ async fn run_db_frame_loop<R: PeerReader>(
                 None => break,
             },
         };
-        deadline = tokio::time::Instant::now() + timeout;
         let PeerFrame::Binary(bytes) = frame else {
             break;
         };
+        if bytes.starts_with(super::advisory::PREFIX) {
+            if let (Some(receiver), Some(metrics)) = (&mut advisory, metrics) {
+                let _ = receiver.receive(&bytes, metrics);
+            }
+            continue;
+        }
+        deadline = tokio::time::Instant::now() + timeout;
+        if let Some(metrics) = metrics {
+            metrics.received(bytes.len());
+        }
         let envelope = PeerEnvelope::decode(&bytes)?;
         let mut message = match envelope.kind {
             PeerEnvelopeKind::RouteUpdate | PeerEnvelopeKind::RouteWithdraw => {
@@ -326,12 +388,20 @@ async fn run_db_frame_loop<R: PeerReader>(
                     refuse_start(route_tx, &message).await;
                     continue;
                 }
+                if let (Some(metrics), [origin, _, _]) = (metrics, path.nodes()) {
+                    metrics.observe(origin.as_uuid());
+                }
                 message
             }
             PeerEnvelopeKind::Bridge => envelope
                 .message
                 .ok_or_else(|| anyhow!("a bridge envelope must carry a message"))?,
         };
+        if matches!(message, BridgeMessage::Pong)
+            && let (Some(metrics), Some(duration)) = (metrics, ping.pong())
+        {
+            metrics.sample(duration);
+        }
         let admitted = match tokio::time::timeout_at(deadline, ownership.lock()).await {
             Ok(mut ownership) => ownership.inbound(&mut message)?,
             Err(_) => break,
@@ -390,6 +460,7 @@ async fn refuse_start(route_tx: &EnvelopeSender, message: &BridgeMessage) {
 /// refused. The session invalidates the token before it cleans up, so a
 /// frame that is still queued cannot act after the link ended.
 pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + Send + 'static>(
+    mut advisory: Option<super::advisory::Sender>,
     mut reader: R,
     writer: W,
     hub: Arc<RouteHub>,
@@ -436,6 +507,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                     warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
+                if let Some(sender) = &mut advisory { sender.tick(&out_tx); }
                 continue;
             }
             received = reader.recv() => match received? {
@@ -1171,6 +1243,7 @@ mod tests {
         );
         let (_stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let session = tokio::spawn(run_node_peer_session(
+            None,
             reader,
             writer,
             hub,
@@ -1235,6 +1308,7 @@ mod tests {
         let (_, writer) = local.into_halves();
         assert!(
             run_node_peer_session(
+                None,
                 FailedReader,
                 writer,
                 super::super::forwarding::RouteHub::new(local_id, state.clone()),
@@ -1256,6 +1330,7 @@ mod tests {
         let (_stop, stop_rx) = tokio::sync::oneshot::channel();
         assert!(
             run_node_peer_session(
+                None,
                 reader,
                 writer,
                 super::super::forwarding::RouteHub::new(local_id, state.clone()),
@@ -1272,6 +1347,7 @@ mod tests {
         let (_stop, stop_rx) = tokio::sync::oneshot::channel();
         assert!(
             run_node_peer_session(
+                None,
                 reader,
                 FailedWriter,
                 super::super::forwarding::RouteHub::new(local_id, state.clone()),
@@ -1305,6 +1381,7 @@ mod tests {
             crate::worker::runtime::node::identity::NodeId::from_uuid(uuid::Uuid::from_u128(2));
         let (route_tx, _route_rx) = super::super::forwarding::envelope_channel();
         run_db_frame_loop(
+            None,
             &mut reader,
             &pump,
             &sender,
@@ -1312,6 +1389,7 @@ mod tests {
             Duration::from_millis(150),
             local_id,
             peer_id,
+            None,
             &route_tx,
         )
         .await
@@ -1326,6 +1404,7 @@ mod tests {
         peer_writer.send_binary(vec![0xff]).await.unwrap();
         assert!(
             run_db_frame_loop(
+                None,
                 &mut reader,
                 &pump,
                 &sender,
@@ -1333,6 +1412,7 @@ mod tests {
                 Duration::from_secs(1),
                 local_id,
                 peer_id,
+                None,
                 &route_tx,
             )
             .await
@@ -1340,6 +1420,7 @@ mod tests {
         );
         assert!(
             run_db_frame_loop(
+                None,
                 &mut FailedReader,
                 &pump,
                 &sender,
@@ -1347,6 +1428,7 @@ mod tests {
                 Duration::from_secs(1),
                 local_id,
                 peer_id,
+                None,
                 &route_tx,
             )
             .await
@@ -1385,6 +1467,7 @@ mod tests {
             tasks.push(tokio::spawn(async move {
                 let _keep_receivers = (control, data, _writer);
                 run_db_frame_loop(
+                    None,
                     &mut reader,
                     &pump,
                     &sender,
@@ -1392,6 +1475,7 @@ mod tests {
                     Duration::from_secs(5),
                     local_id,
                     peer_id,
+                    None,
                     &route_tx,
                 )
                 .await

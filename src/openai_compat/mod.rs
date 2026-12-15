@@ -29,6 +29,7 @@ pub(crate) use response_items::{extract_text, reasoning_details_from_text};
 pub use response_stream::{
     AnthropicResponseStreamAdapter, ChatResponseStreamAdapter, ResponsesChatResponseStreamAdapter,
 };
+#[cfg(test)]
 pub(crate) use response_stream_state::sse_event;
 pub(crate) use responses_reasoning_echo::{
     restore_reasoning_echoes, strip_encrypted_content_for_compact,

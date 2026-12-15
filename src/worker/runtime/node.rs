@@ -39,6 +39,7 @@ use super::{
 };
 
 pub(crate) mod identity;
+mod machine;
 pub(crate) mod peer;
 
 use self::identity::NodeId;
@@ -108,6 +109,7 @@ impl NodeDbRuntime {
 
     /// Serve the node until it is asked to stop.
     pub async fn serve(self) -> anyhow::Result<()> {
+        let machine = machine::discover().await;
         self.config
             .validate()
             .map_err(|err| anyhow!("invalid node configuration: {err}"))?;
@@ -203,14 +205,17 @@ impl NodeDbRuntime {
         admin_state.node_status = Some(Arc::new(std::sync::Mutex::new(
             crate::worker_admin_state::NodeStatusState {
                 own: crate::worker_admin_types::NodeStatusResponse {
+                    machine: machine.clone(),
                     node_id: self.node_id,
                     group_id: self.node_id,
                     has_database: true,
                     runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
                     protocol_version: crate::db::gate::NODE_PROTOCOL_VERSION.to_string(),
                     peers: Vec::new(),
+                    disconnected_peers: Vec::new(),
                 },
                 peers: std::collections::HashMap::new(),
+                inactive: Default::default(),
             },
         )));
 
@@ -344,6 +349,7 @@ impl NodeDbRuntime {
                 node_id: NodeId::from_uuid(self.node_id),
                 role: NodeRole::Database,
                 manager: peer_manager,
+                machine,
             },
             PeerRoleContext::Database(Arc::new(DbPeerContext {
                 config: worker_config.clone(),

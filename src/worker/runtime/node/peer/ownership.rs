@@ -9,21 +9,47 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 pub(super) fn owned_sender(sender: BridgeSender, ownership: Arc<Mutex<Ownership>>) -> BridgeSender {
-    sender.with_wire_size(Arc::new(move |message| {
-        let ownership = ownership.clone();
-        Box::pin(async move {
-            let mut mapped = message.clone();
-            if ownership.lock().await.outbound(&mut mapped).is_none() {
-                return Ok(0);
-            }
-            // Reserve the whole peer envelope, so the wrapper overhead is
-            // part of the byte budget of the link as well.
-            PeerEnvelope::bridge(mapped)
-                .encode()
-                .map(|bytes| bytes.len())
-                .map_err(|error| BridgeSendError::Encoding(error.to_string()))
-        })
-    }))
+    let owners = ownership.clone();
+    sender
+        .with_admission(Arc::new(move |message, size| {
+            let owners = owners.clone();
+            Box::pin(async move {
+                let (id, kind) = match message {
+                    BridgeMessage::ResponseChunk(c) => (&c.request_id, Kind::Http),
+                    BridgeMessage::McpResponseChunk(c) => (&c.request_id, Kind::Mcp),
+                    _ => return None,
+                };
+                let (chunks, bytes) = {
+                    let owners = owners.lock().await;
+                    let entry = owners.originals.get(owners.internals.get(id)?)?;
+                    if entry.kind != kind {
+                        return None;
+                    }
+                    (entry.chunks.clone(), entry.bytes.clone())
+                };
+                let chunk = chunks.acquire_owned().await.ok()?;
+                let bytes = bytes
+                    .acquire_many_owned(size.min(REQUEST_BYTES) as u32)
+                    .await
+                    .ok()?;
+                Some((chunk, bytes))
+            })
+        }))
+        .with_wire_size(Arc::new(move |message| {
+            let ownership = ownership.clone();
+            Box::pin(async move {
+                let mut mapped = message.clone();
+                if ownership.lock().await.outbound(&mut mapped).is_none() {
+                    return Ok(0);
+                }
+                // Reserve the whole peer envelope, so the wrapper overhead is
+                // part of the byte budget of the link as well.
+                PeerEnvelope::bridge(mapped)
+                    .encode()
+                    .map(|bytes| bytes.len())
+                    .map_err(|error| BridgeSendError::Encoding(error.to_string()))
+            })
+        }))
 }
 
 pub(super) struct OwnedPeerWriter<W> {
@@ -77,7 +103,11 @@ enum Kind {
     Realtime,
 }
 
+const REQUEST_BYTES: usize = 4 * 1024 * 1024;
+
 struct Entry {
+    chunks: Arc<tokio::sync::Semaphore>,
+    bytes: Arc<tokio::sync::Semaphore>,
     internal: String,
     kind: Kind,
 }
@@ -129,6 +159,8 @@ impl Ownership {
             self.originals.insert(
                 original.clone(),
                 Entry {
+                    chunks: Arc::new(tokio::sync::Semaphore::new(64)),
+                    bytes: Arc::new(tokio::sync::Semaphore::new(REQUEST_BYTES)),
                     internal: internal.clone(),
                     kind,
                 },

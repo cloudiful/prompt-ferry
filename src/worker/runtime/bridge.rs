@@ -23,18 +23,39 @@ pub(crate) struct BridgeSender {
 
     queued_bytes: Arc<Semaphore>,
     wire_size: Option<Arc<WireSize>>,
+    admission: Option<Arc<Admission>>,
+}
+
+type LocalPermit = (OwnedSemaphorePermit, OwnedSemaphorePermit);
+type Admission = dyn for<'a> Fn(
+        &'a BridgeMessage,
+        usize,
+    ) -> Pin<Box<dyn Future<Output = Option<LocalPermit>> + Send + 'a>>
+    + Send
+    + Sync;
+
+pub(crate) struct BridgePermit {
+    _shared: OwnedSemaphorePermit,
+    _local: Option<LocalPermit>,
+}
+
+#[cfg(test)]
+impl BridgePermit {
+    pub(crate) fn num_permits(&self) -> usize {
+        self._shared.num_permits()
+    }
 }
 
 pub(crate) struct BridgeData {
     pub(crate) message: BridgeMessage,
-    permit: OwnedSemaphorePermit,
+    permit: BridgePermit,
 }
 
 impl BridgeData {
     /// Split the message from its byte-budget permit so a transport can hold
     /// the permit across the destination write or dispatch and release it
     /// only after that work completed.
-    pub(crate) fn into_parts(self) -> (BridgeMessage, OwnedSemaphorePermit) {
+    pub(crate) fn into_parts(self) -> (BridgeMessage, BridgePermit) {
         (self.message, self.permit)
     }
 }
@@ -97,10 +118,24 @@ impl BridgeSender {
                 flush_rx: Arc::new(std::sync::Mutex::new(Some(flush_rx))),
                 queued_bytes: Arc::new(Semaphore::new(byte_budget)),
                 wire_size: None,
+                admission: None,
             },
             control_rx,
             data_rx,
         )
+    }
+
+    pub(crate) fn queue_gauge(&self) -> impl Fn() -> Option<u64> + Send + Sync + use<> {
+        let weak = self.data_tx.downgrade();
+        move || {
+            let tx = weak.upgrade()?;
+            (!tx.is_closed()).then(|| (tx.max_capacity() - tx.capacity()) as u64)
+        }
+    }
+
+    pub(crate) fn with_admission(mut self, admission: Arc<Admission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     pub(crate) fn with_wire_size(mut self, wire_size: Arc<WireSize>) -> Self {
@@ -160,12 +195,37 @@ impl BridgeSender {
         message: BridgeMessage,
         bytes: usize,
     ) -> Result<(), BridgeSendError> {
-        let permit = self
-            .queued_bytes
-            .clone()
-            .acquire_many_owned(bytes as u32)
-            .await
-            .map_err(|_| BridgeSendError::Closed)?;
+        let acquire = async {
+            let local = match &self.admission {
+                Some(admit)
+                    if matches!(
+                        message,
+                        BridgeMessage::ResponseChunk(_) | BridgeMessage::McpResponseChunk(_)
+                    ) =>
+                {
+                    admit(&message, bytes).await
+                }
+                _ => None,
+            };
+            let shared = self
+                .queued_bytes
+                .clone()
+                .acquire_many_owned(bytes as u32)
+                .await
+                .map_err(|_| BridgeSendError::Closed)?;
+            Ok(BridgePermit {
+                _shared: shared,
+                _local: local,
+            })
+        };
+        let permit = if self.admission.is_some() {
+            tokio::select! {
+                _ = self.data_tx.closed() => return Err(BridgeSendError::Closed),
+                result = acquire => result?,
+            }
+        } else {
+            acquire.await?
+        };
         self.data_tx
             .send(BridgeData { message, permit })
             .await
