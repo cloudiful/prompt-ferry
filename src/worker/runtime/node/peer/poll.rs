@@ -4,7 +4,7 @@ use anyhow::{Result, bail, ensure};
 use rand::RngExt;
 use reqwest::{Client, StatusCode, header};
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout_at};
 use tracing::{debug, info, warn};
 
 use super::security::{ACTION, Key, SESSION, WIRE_LIMIT};
@@ -15,7 +15,18 @@ const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 
 pub(super) fn with_jitter(delay: Duration) -> Duration {
     let max_ms = (delay.as_millis() / 5).min(200) as u64;
-    delay.saturating_add(Duration::from_millis(rand::rng().random_range(0..=max_ms)))
+    delay
+        .saturating_add(Duration::from_millis(rand::rng().random_range(0..=max_ms)))
+        .min(Duration::from_secs(86_400))
+}
+
+fn request_timeout(action: &str) -> Duration {
+    Duration::from_secs(if action == "poll" { 17 } else { 12 })
+}
+
+fn retry_deadline(deadline: Instant, resume: Instant, action: &str) -> Option<Instant> {
+    let end = resume + request_timeout(action);
+    (resume <= deadline && end > deadline).then_some(end)
 }
 
 fn packet_pace(packet: &[u8]) -> Duration {
@@ -84,7 +95,17 @@ impl Session<'_> {
             if push {
                 self.stream.pending().await?;
             }
-            match timeout(STALL, self.exchange(action, push)).await {
+            let deadline = Instant::now() + STALL;
+            let exchange = self.exchange(action, push);
+            tokio::pin!(exchange);
+            let mut result = timeout_at(deadline, &mut exchange).await;
+            if result.is_err() {
+                let resume = *self.resume.borrow();
+                if let Some(end) = retry_deadline(deadline, resume, action) {
+                    result = timeout_at(end, exchange).await;
+                }
+            }
+            match result {
                 Ok(Ok(())) => (),
                 Ok(Err(error)) => {
                     warn!(action, "peer HTTP exchange failed");
@@ -184,11 +205,7 @@ impl Session<'_> {
             .header(SESSION, self.key.id())
             .header(ACTION, action)
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .timeout(if action == "poll" {
-                Duration::from_secs(17)
-            } else {
-                Duration::from_secs(12)
-            })
+            .timeout(request_timeout(action))
             .body(body)
             .send()
             .await?;

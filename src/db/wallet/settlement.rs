@@ -122,11 +122,23 @@ pub async fn finish(
 }
 
 pub async fn expire(pool: &PgPool) -> Result<()> {
+    let mut first_error = None;
     for row in sqlx::query_file!("src/sql/wallet/stale.sql")
         .fetch_all(pool)
         .await?
     {
-        finish(pool, row.request_id, row.user_id, None).await?;
+        if let Err(error) = finish(pool, row.request_id, row.user_id, None).await {
+            let row_error = match error.downcast_ref::<sqlx::Error>() {
+                Some(sqlx::Error::Database(db)) => db
+                    .code()
+                    .is_some_and(|code| code.starts_with("22") || code.starts_with("23")),
+                _ => error.is::<serde_json::Error>(),
+            };
+            if !row_error {
+                return Err(error);
+            }
+            first_error.get_or_insert(error);
+        }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }

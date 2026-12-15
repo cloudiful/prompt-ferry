@@ -172,7 +172,7 @@ pub(crate) async fn handle_relay_bridge_message(
                             }
                         }
                     }
-                    Box::pin(services.finish_payment()).await;
+                    Box::pin(services.finalize_payment()).await;
                     services
                         .runtime_state
                         .request_cancellations

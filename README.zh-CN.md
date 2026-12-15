@@ -1,15 +1,38 @@
 # prompt-ferry
 
-兼容 OpenAI API、支持节点互连的 AI 网关。单个节点在同一监听端口（默认 `:8787`）提供浏览器、管理 API、AI API 和节点连接。数据库节点处理请求；无数据库的边缘节点通过认证的节点连接转发浏览器及 AI 流量，不直接连接 PostgreSQL 或 Valkey。任一端可配置 `PROMPT_FERRY__PEER_URLS`，不支持多跳。
+[English](README.md)
 
-## 快速开始
+Prompt Ferry 是可自托管的 OpenAI 兼容网关，按路由将 AI 请求转发给上游服务商。
 
-已有安装请先阅读 [迁移指南](MIGRATING.md)。新 Compose 安装：复制 `.env.example` 为 `.env`，用 `openssl rand -base64 32` 生成一次 `PROMPT_FERRY__MASTER_SECRET`，安全保存并备份，填写数据库和对象存储凭据。主机数据库 URL 与 `POSTGRES_PASSWORD` 分别包含密码，修改时须同步。运行 `docker compose up -d`，需要原始数据存储时在 RustFS 创建 bucket。保留数据及配置卷，数据根目录保存持久节点 ID，旧配置卷可能有备份。
+- 在浏览器中管理上游端点、路由和客户端密钥。
+- 查看用量，按需配置模型价格。
+- 使用已认证的[节点连接](docs/node-peering.md)打通多个站点。
 
-访问 `http://127.0.0.1:8787`，在可信本地连接或 HTTPS 上使用主密钥完成首次设置，再正常登录。在界面创建托管 AI 客户端密钥作为 API bearer；主密钥不是 AI bearer。
+## 用 Compose 全新安装
 
-数据库节点设置 `PROMPT_FERRY__DATABASE_URL`，边缘节点留空。节点地址为 JSON 数组，例如 `["wss://node.example:8787"]` 或 `[]`。所有节点必须使用相同编译版本、协议及主密钥；同数据库节点共享状态，多个数据库节点需要共享 Valkey。单数据库节点不配置 Valkey 时会使用本地会话，重启后需重新登录；已配置的 Valkey 不可用时不会回退。生成开始后不保证跨组内存接管或透明重试。
+**已有实例？** 启动或升级服务前，请先阅读[迁移指南](MIGRATING.md)。
 
-为 MCP OAuth 设置规范的公共 HTTPS 地址 `PROMPT_FERRY__MCP_OAUTH_REDIRECT_BASE`。同源共享登录，不同域名分别登录。反向代理必须保留原始 Host 以检查设置请求的 Origin。TLS 和信任要求见 [SECURITY.md](SECURITY.md)。
+先检查仓库根目录。**如果已有 `.env`，请停止操作。** 否则新建该文件，并分别生成两个随机值：
 
-开发时在环境中配置稳定主密钥，或用 `PROMPT_FERRY_DOTENV` 指定独立 dotenv，再运行 `bash scripts/dev.sh backend` 或 `bash scripts/dev.sh full`。full 模式使用默认 `127.0.0.1:8787` 和 Vite API 代理。后端单元检查为 `bash scripts/ci/run-tests.sh`，参见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+```sh
+cp -n .env.example .env
+openssl rand -hex 32
+openssl rand -base64 32
+```
+
+1. 将十六进制结果填入 `POSTGRES_PASSWORD`。Compose 用 `POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `POSTGRES_DB` 拼接容器内的数据库地址。同步更新宿主机工具使用的 `PROMPT_FERRY__DATABASE_URL`，保留回环地址。
+2. 将 Base64 结果填入 `PROMPT_FERRY__MASTER_SECRET`。主密钥须保密、固定并备份。保留数据库、Valkey 和网关的数据卷与配置卷，包括节点身份。
+3. 单节点保留 `PROMPT_FERRY__PEERS=[]`。即使只有一个数据库节点，也需要启用 TimescaleDB 的 PostgreSQL 和共享 Valkey。Compose 已提供这两项服务；首次配置时留空 `PROMPT_FERRY__VALKEY_URL` 即使用 Compose 默认值。
+
+```sh
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:8787/healthz
+```
+
+## 登录并连接客户端
+
+在本机打开 <http://127.0.0.1:8787>，用主密钥完成初始化，再用账号登录。配置上游端点和路由，为该路由创建托管客户端密钥，用作推理 API 的 Bearer 令牌。**切勿把主密钥当作客户端令牌发送。**
+
+Compose 只在回环地址发布端口。开放远程访问前请启用 HTTPS，反向代理须保留原始 `Host` 和浏览器的 `Origin`，以便初始化时校验来源。如需个人 MCP OAuth，请将 `PROMPT_FERRY__MCP_OAUTH_REDIRECT_BASE` 设为对外使用的规范 HTTPS 源地址。
+
+另见[安全与 TLS](SECURITY.md)和[开发与贡献](CONTRIBUTING.md)。
