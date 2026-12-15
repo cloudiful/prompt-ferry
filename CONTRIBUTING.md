@@ -12,7 +12,8 @@ and Bun tooling, and generated OpenAPI files as checked-in contract artifacts.
 The backend test suite is unit-only: every test is pure or in-memory, so it
 needs no database, Valkey, S3, or other external service.
 
-Do not commit `.env`, `Cargo.lock`, or `frontend/bun.lock`. The frontend uses a
+Commit the workspace `Cargo.lock` with dependency or version changes.
+Do not commit `.env` or `frontend/bun.lock`. The frontend uses a
 seven-day package release age policy from `frontend/bunfig.toml`.
 
 ## Local Development

@@ -13,7 +13,39 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  build-frontend:
+    name: Build frontend
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - name: Restore Bun install cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-frontend-${{ hashFiles('frontend/package.json', 'frontend/tools/codegen/package.json', 'frontend/bunfig.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-frontend-
+
+      - name: Build frontend from tracked OpenAPI
+        working-directory: frontend
+        run: |
+          bun -e 'await Bun.write("openapi.json", JSON.stringify(Bun.YAML.parse(await Bun.file("../openapi/admin-api.yaml").text())))'
+          bun install --no-save
+          bun run build
+          test -f dist/index.html
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 7
+
   build-binaries:
+    needs: build-frontend
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -44,6 +76,7 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: always
+      SCCACHE_GHA_ENABLED: "true"
       SQLX_OFFLINE: "true"
       TARGET: ${{ matrix.target }}
       RELEASE_BINARY: prompt-ferry-${{ github.ref_name }}-${{ matrix.target }}${{ matrix.release_suffix }}
@@ -56,22 +89,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+      - name: Download frontend
+        uses: actions/download-artifact@v8
         with:
-          key: ${{ matrix.target }}
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Restore Bun install cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ matrix.target }}-${{ hashFiles('frontend/package.json', 'frontend/bunfig.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-${{ matrix.target }}-
-            ${{ runner.os }}-bun-
+          name: frontend-dist
+          path: frontend/dist
 
       - name: Set up MSVC environment
         if: matrix.msvc_arch != ''
@@ -79,19 +101,22 @@ jobs:
         with:
           arch: ${{ matrix.msvc_arch }}
 
-      - name: Export standard OpenAPI
-        run: cargo run --release --no-default-features --bin export-openapi -- frontend/openapi.json
-
-      - name: Build frontend
-        working-directory: frontend
-        shell: bash
-        run: |
-          bun install --no-save
-          bun run build
-          test -f dist/index.html
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Build binary
-        run: cargo build --release --bin prompt-ferry --target "${{ matrix.target }}"
+        env:
+          RUSTC_WRAPPER: sccache
+        shell: bash
+        run: |
+          test -f frontend/dist/index.html
+          cargo build --locked --release --bin prompt-ferry --target "${{ matrix.target }}"
+
+      - name: Verify tracked OpenAPI
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          "target/${TARGET}/release/prompt-ferry" openapi export
+          git diff --exit-code -- openapi/admin-api.yaml
 
       - name: Prepare binary
         shell: bash
@@ -141,11 +166,6 @@ jobs:
         run: |
           set -euo pipefail
           install -Dm755 "binary-artifact/${BINARY_NAME}" ci-image-input/prompt-ferry
-
-      - name: Export OpenAPI
-        run: |
-          ci-image-input/prompt-ferry openapi export
-          git diff --exit-code -- openapi/admin-api.yaml
 
       - name: Upload Docker input
         uses: actions/upload-artifact@v7
