@@ -106,6 +106,7 @@ impl Session<'_> {
                 Ok(Reply::Packet(bytes)) => {
                     let packet = self.key.open(kind + 2, &bytes)?;
                     self.stream.ingest(&packet).await?;
+                    self.stream.transport.polled();
                     if push && packet[..8] < end.to_be_bytes()[..] {
                         warn!(action, ?backoff, "peer HTTP push not acknowledged");
                         (backoff, false)

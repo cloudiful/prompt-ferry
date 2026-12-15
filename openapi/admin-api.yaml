@@ -2570,6 +2570,13 @@ paths:
       tags:
       - node
       operationId: node_status
+      parameters:
+      - name: incarnation
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
       responses:
         '200':
           description: Processing node and authenticated peers
@@ -5720,6 +5727,61 @@ components:
           type: string
         shared_valkey_configured:
           type: boolean
+    NodeLinkSample:
+      type: object
+      required:
+      - frames_in
+      - frames_out
+      - bytes_in
+      - bytes_out
+      - connected_duration_ms
+      properties:
+        bytes_in:
+          type: integer
+          format: int64
+          minimum: 0
+        bytes_out:
+          type: integer
+          format: int64
+          minimum: 0
+        connected_duration_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        frames_in:
+          type: integer
+          format: int64
+          minimum: 0
+        frames_out:
+          type: integer
+          format: int64
+          minimum: 0
+        last_received_age_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        rtt_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        runtime_version:
+          type:
+          - string
+          - 'null'
+        send_queue_used:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        transport:
+          type:
+          - string
+          - 'null'
     NodeListResponse:
       type: object
       required:
@@ -5773,6 +5835,7 @@ components:
       - connected_duration_ms
       - disconnect_count
       - indirect_origins
+      - reported_links
       properties:
         bytes_in:
           type: integer
@@ -5819,6 +5882,10 @@ components:
           - 'null'
           format: int64
           minimum: 0
+        reported_links:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeReportedLink'
         rtt_ms:
           type:
           - integer
@@ -5831,6 +5898,10 @@ components:
           - 'null'
           format: int64
           minimum: 0
+        transport:
+          type:
+          - string
+          - 'null'
     NodePeerOrigin:
       type: object
       required:
@@ -5876,6 +5947,28 @@ components:
           type: string
         runtime_version:
           type: string
+    NodeReportedLink:
+      type: object
+      required:
+      - node_id
+      - reported_at
+      - current
+      - sample
+      properties:
+        current:
+          type: boolean
+        machine:
+          oneOf:
+          - $ref: '#/components/schemas/NodeMachine'
+          - type: 'null'
+        node_id:
+          type: string
+          format: uuid
+        reported_at:
+          type: string
+          format: date-time
+        sample:
+          $ref: '#/components/schemas/NodeLinkSample'
     NodeStatusResponse:
       type: object
       required:
@@ -5911,6 +6004,11 @@ components:
           type: string
         runtime_version:
           type: string
+        snapshot_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
     NodeSummary:
       type: object
       required:

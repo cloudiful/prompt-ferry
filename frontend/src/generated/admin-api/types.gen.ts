@@ -1247,6 +1247,19 @@ export type NodeCoordinationState = {
     shared_valkey_configured: boolean;
 };
 
+export type NodeLinkSample = {
+    bytes_in: number;
+    bytes_out: number;
+    connected_duration_ms: number;
+    frames_in: number;
+    frames_out: number;
+    last_received_age_ms?: number | null;
+    rtt_ms?: number | null;
+    runtime_version?: string | null;
+    send_queue_used?: number | null;
+    transport?: string | null;
+};
+
 export type NodeListResponse = {
     coordination: NodeCoordinationState;
     first: number;
@@ -1273,8 +1286,10 @@ export type NodePeerHealth = {
     last_disconnected_at?: string | null;
     last_received_age_ms?: number | null;
     reconnect_gap_ms?: number | null;
+    reported_links: Array<NodeReportedLink>;
     rtt_ms?: number | null;
     send_queue_used?: number | null;
+    transport?: string | null;
 };
 
 export type NodePeerOrigin = {
@@ -1293,6 +1308,14 @@ export type NodePeerSummary = {
     runtime_version: string;
 };
 
+export type NodeReportedLink = {
+    current: boolean;
+    machine?: NodeMachine | null;
+    node_id: string;
+    reported_at: string;
+    sample: NodeLinkSample;
+};
+
 export type NodeStatusResponse = {
     disconnected_peers: Array<NodePeerSummary>;
     group_id: string;
@@ -1302,6 +1325,7 @@ export type NodeStatusResponse = {
     peers: Array<NodePeerSummary>;
     protocol_version: string;
     runtime_version: string;
+    snapshot_at?: string | null;
 };
 
 export type NodeSummary = {
@@ -4820,7 +4844,9 @@ export type MyWalletResponse = MyWalletResponses[keyof MyWalletResponses];
 export type NodeStatusData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        incarnation?: string;
+    };
     url: '/api/v1/node';
 };
 

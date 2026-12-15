@@ -1,53 +1,182 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Select } from '@cloudiful/ui/controls'
+import '@cloudiful/ui/controls.css'
+import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { DataTable, type DataTableColumnDef } from '@/components/shared/DataTable'
-import { TablePagination, useStoredPageSize } from '@/components/shared/TablePagination'
-import type { NodeSummary } from '@/generated/admin-api'
-import { listNodesOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
+import {
+  TablePagination,
+  useStoredPageSize,
+} from '@/components/shared/TablePagination'
+import {
+  listNodesOptions,
+  nodeStatusOptions,
+} from '@/generated/admin-api/@tanstack/react-query.gen'
 import { useLocale } from '@/lib/i18n'
-import { useNotifier } from '@/lib/notifier'
-import type { TablePageChange } from '@/models/pagination'
+import { Pipeline, hostname, reportDeadline } from './NodeStatusPage'
 
 export function NodesPage() {
   const { t } = useLocale()
-  const { notifyApiError } = useNotifier()
   const [first, setFirst] = useState(0)
   const [rows, setRows] = useStoredPageSize('nodes')
-  const query = useQuery({ ...listNodesOptions({ query: { first, rows } }), placeholderData: (previous) => previous })
+  const [selected, select] = useState('')
+  const registry = useQuery({
+    ...listNodesOptions({ query: { first, rows } }),
+    refetchInterval: 5000,
+  })
+  const local = useQuery({ ...nodeStatusOptions(), refetchInterval: 5000 })
+  const page = registry.data
   useEffect(() => {
-    if (query.error) notifyApiError(query.error)
-  }, [notifyApiError, query.error])
+    if (!page) return
+    setFirst(
+      page.first >= page.total
+        ? Math.max(0, Math.ceil(page.total / page.rows) - 1) * page.rows
+        : page.first,
+    )
+    if (page.rows !== rows) setRows(page.rows)
+  }, [page, rows, setRows])
+  const localId = local.data && `node-${local.data.node_id}`
+  const others = page?.nodes.filter((n) => n.node_id !== localId) ?? []
+  const group = page?.nodes.find((n) => n.node_id === (selected || localId))
+  const remote = useQuery({
+    ...nodeStatusOptions({ query: { incarnation: group?.incarnation } }),
+    gcTime: 0,
+    enabled: !!selected && !!group?.incarnation && !registry.isError,
+    refetchInterval: 5000,
+  })
+  const query = selected ? remote : local
+  const data = query.data
+  const [revision, tick] = useState(0)
+  const now = Date.now()
+  const snapshot = Date.parse(data?.snapshot_at ?? '')
+  const deadline =
+    Math.min(query.dataUpdatedAt, selected ? snapshot : Infinity) + 25000
+  const expired = !!data && now >= deadline
+  let next = deadline
+  if (data && !expired) {
+    for (const peer of data.peers) {
+      for (const report of peer.health?.reported_links ?? []) {
+        const until = reportDeadline(report.reported_at)
+        if (report.current && until > now) next = Math.min(next, until)
+      }
+    }
+  }
+  const wakeAt = next > now ? next : null
   useEffect(() => {
-    if (!query.data) return
-    if (query.data.first !== first) setFirst(query.data.first)
-    if (query.data.rows !== rows) setRows(query.data.rows)
-  }, [first, query.data, rows, setRows])
-  function changePage(change: TablePageChange): void {
-    setFirst(change.first)
-    setRows(change.rows)
+    if (wakeAt == null) return
+    const wake = () => tick((value) => value + 1)
+    const timer = window.setTimeout(wake, Math.max(0, wakeAt - Date.now()))
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [wakeAt, revision])
+  const valid =
+    !selected ||
+    (group?.incarnation &&
+      Number.isFinite(snapshot) &&
+      `node-${data?.node_id}` === selected &&
+      data?.group_id === data?.node_id &&
+      !registry.isError &&
+      group.status === 'online')
+  const busy = registry.isFetching || query.isFetching
+  function refresh() {
+    void registry.refetch()
+    if (!selected || group?.incarnation) void query.refetch()
   }
-  function timestamp(value: string | null | undefined): string {
-    if (!value) return '—'
-    const date = new Date(value)
-    return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+  function error(message: string) {
+    return (
+      <div
+        role="alert"
+        className="flex items-center gap-3 text-sm text-destructive"
+      >
+        {message}
+        <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
+          {t('retry')}
+        </Button>
+      </div>
+    )
   }
-  const columns: Array<DataTableColumnDef<NodeSummary>> = [
-    { id: 'node_id', header: t('nodeGroupId'), cell: ({ row }) => <span className="block max-w-64 truncate font-medium">{row.original.node_id}</span> },
-    { id: 'status', header: t('nodeGroupStatus'), cell: ({ row }) => t(row.original.status === 'online' ? 'nodeGroupOnline' : row.original.status === 'offline' ? 'nodeGroupOffline' : 'nodeGroupStopped') },
-    { id: 'version', header: t('nodeGroupVersion'), cell: ({ row }) => row.original.version },
-    { id: 'config_revision', header: t('nodeGroupRevision'), cell: ({ row }) => row.original.config_restart_required ? `${row.original.config_applied_revision ?? '—'} · ${t('nodeGroupRestart')}` : (row.original.config_applied_revision ?? '—') },
-    { id: 'last_heartbeat_at', header: t('nodeGroupHeartbeat'), cell: ({ row }) => timestamp(row.original.last_heartbeat_at) },
-    { id: 'started_at', header: t('nodeGroupStarted'), cell: ({ row }) => timestamp(row.original.started_at) },
-  ]
-  const coordination = query.data?.coordination
-  return <section className="grid min-w-0 max-w-full gap-3">
-    <HeaderActions><Button aria-label={t('refresh')} onClick={() => void query.refetch()} size="sm" type="button" variant="outline">{query.isFetching && <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />}<span>{t('refresh')}</span></Button></HeaderActions>
-    <p className="text-muted-foreground text-sm">{t('nodeGroupExplanation')}</p>
-    <p className="text-muted-foreground text-sm">{t('nodeGroupOnlineCount', { count: query.data?.online_count ?? 0 })}</p>
-    {coordination && <p className="text-muted-foreground text-sm">{coordination.degraded ? t('nodeGroupDegraded', { count: coordination.live_node_count, reason: coordination.degraded_reason ?? '' }) : t('nodeGroupShared', { count: coordination.live_node_count, mode: coordination.mode })}</p>}
-    <DataTable columns={columns} data={query.data?.nodes ?? []} emptyLabel={t('nodeGroupEmpty')} getRowId={(node) => node.node_id} label={t('nodeGroups')} loading={query.isPending} />
-    <TablePagination first={query.data?.first ?? first} onChange={changePage} pageSizeOptions={[10, 20, 50]} rows={query.data?.rows ?? rows} total={query.data?.total ?? 0} />
-  </section>
+  return (
+    <section className="grid min-w-0 max-w-full gap-3">
+      <HeaderActions>
+        <Button disabled={busy} onClick={refresh} size="sm" variant="outline">
+          <RefreshCw className={busy ? 'animate-spin' : ''} />
+          {t('refresh')}
+        </Button>
+      </HeaderActions>
+      {(selected || others.length > 0) && (
+        <Select
+          className="max-w-full min-w-0 justify-self-start"
+          aria-label={t('nodeGroupId')}
+          value={selected}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="">
+            {t('nodeLocal')} · {local.data ? hostname(local.data) : '—'}
+          </option>
+          {selected && !others.some((n) => n.node_id === selected) && (
+            <option value={selected}>
+              {t('nodeGroupId')} · {hostname({ node_id: selected })}
+            </option>
+          )}
+          {others.map((n) => (
+            <option key={n.node_id} value={n.node_id}>
+              {t('nodeGroupId')} ·{' '}
+              {selected === n.node_id && valid && data
+                ? hostname(data)
+                : hostname(n)}{' '}
+              ·{' '}
+              {t(
+                n.status === 'online'
+                  ? 'nodeGroupOnline'
+                  : n.status === 'offline'
+                    ? 'nodeGroupOffline'
+                    : 'nodeGroupStopped',
+              )}
+            </option>
+          ))}
+        </Select>
+      )}
+      {registry.isError
+        ? error(t('nodeRegistryError'))
+        : page?.total === 0 && (
+            <span className="text-sm text-muted-foreground">
+              {t('nodeGroupEmpty')}
+            </span>
+          )}
+      {registry.isError && selected
+        ? null
+        : expired
+          ? error(t('nodeExpired'))
+          : query.isError ||
+              (selected && !group?.incarnation) ||
+              (data && !valid)
+            ? error(t('nodeUnavailable'))
+            : !data && t('loading')}
+      <Pipeline
+        key={selected}
+        now={now}
+        expired={expired}
+        status={valid && !expired && !query.isError ? data : undefined}
+        group={group}
+        registry={registry.isError ? undefined : page}
+      />
+      {page && page.total > rows && (
+        <TablePagination
+          first={first}
+          rows={rows}
+          total={page.total}
+          pageSizeOptions={[10, 20, 50]}
+          onChange={(change) => {
+            select('')
+            setFirst(change.first)
+            setRows(change.rows)
+          }}
+        />
+      )}
+    </section>
+  )
 }

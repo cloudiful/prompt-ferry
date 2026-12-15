@@ -6,7 +6,6 @@ import {
   Database,
   KeyRound,
   Plug,
-  Server,
   Settings,
   ShieldCheck,
   Users,
@@ -137,20 +136,7 @@ export const navSections: NavSection[] = [
       },
     ],
   },
-  {
-    id: 'node',
-    labelKey: 'nodeInfo',
-    icon: Server,
-    adminOnly: true,
-    routes: [
-      {
-        id: 'R-NODE',
-        path: '/node',
-        titleKey: 'nodeInfo',
-        adminOnly: true,
-      },
-    ],
-  },
+
   {
     id: 'redaction',
     labelKey: 'redaction',
