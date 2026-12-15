@@ -1,24 +1,38 @@
 # prompt-ferry
 
-An OpenAI-compatible AI gateway with peer-connected nodes. One node serves the browser, admin API, AI API and peer endpoint on one listener (default `:8787`). A node with PostgreSQL executes requests; a node without a database forwards browser and AI traffic over its authenticated peer links, without connecting to PostgreSQL or Valkey. Every entry of `PROMPT_FERRY__PEER_URLS` is dialed, and a node may forward over a node that forwards over another: a request path holds at most three nodes. See [docs/node-peering.md](docs/node-peering.md) for the supported topologies, the limits of a peer path and the failure behaviour.
+[简体中文](README.zh-CN.md)
 
-## Quick start
+Prompt Ferry is a self-hosted OpenAI-compatible gateway for routing AI requests to upstream providers.
 
-For an existing installation, **follow [MIGRATING.md](MIGRATING.md)** first. For a new Compose stack:
+- Manage endpoints, routes and client keys in the browser.
+- Track usage and optionally configure model pricing.
+- Connect sites over authenticated [peer links](docs/node-peering.md).
 
-1. Copy `.env.example` to `.env`. Generate `PROMPT_FERRY__MASTER_SECRET` once with `openssl rand -base64 32`, keep it private and back it up. Fill the database credentials. The host database URL and `POSTGRES_PASSWORD` contain separate copies of the password; change both together.
-2. Run `docker compose up -d`. Raw request and response bodies are stored in PostgreSQL, so no object-store bucket is needed. The Compose example binds the node and service ports to loopback and keeps both data and config volumes. Do not discard them: the data root contains the persistent node identity and old config volumes may contain backups.
-3. Visit `http://127.0.0.1:8787`. Complete first setup using the master secret over a trusted local connection or HTTPS, then log in normally. Create a managed AI client key in the UI and use that as the API bearer; the master secret is **not** an AI bearer token.
+## Start a fresh Compose stack
 
-Managed client keys authenticate inference only: the applied route snapshot binds a key to its user and route, and the key credential cannot reach the admin control surface or user usage/billing data. Administrator actions require the existing session cookie and its live administrator role, while user-owned business routes keep requiring an authenticated session. Legacy static-token and database-less edge deployments keep their existing authentication path.
-Set `PROMPT_FERRY__DATABASE_URL` to a PostgreSQL URL for a database node or leave it empty for a node without one. Set peers as a JSON array, for example `["wss://node.example:8787/_internal/node"]`, or `[]`; every entry is dialed and its path has to be the node endpoint of the peer. All peers must share the same master secret and matching peer protocol, envelope and bridge wire versions; application release versions are authenticated diagnostic metadata, not an admission requirement. Protocol 3 refuses protocol 2, so upgrade all participating nodes once for the initial rollout. Later releases can upgrade independently only while the complete compatibility tuple matches; incompatible format changes require bumping the corresponding version constant. A pinned ingress and latest executor still have a fail-fast 503 window during executor restart, with no replay. Preserve the executor data and node identity across upgrades; database nodes additionally use the versioned database admission gate (node protocol 2 in 1.46.0). Nodes using the same database share state; every database node requires shared Valkey, including a single-node deployment. Missing or unavailable Valkey refuses database-node startup with no PostgreSQL or local fallback. Peer-only nodes and offline maintenance tools do not require Valkey. No cross-group in-memory takeover or transparent retry is promised once generation starts.
+**Existing installation?** Follow [the migration guide](MIGRATING.md) before starting or upgrading services.
 
-PostgreSQL must run TimescaleDB 2.32.1 or newer with the TSL license; the Compose example pins the non-OSS `timescale/timescaledb:2.32.1-pg18` image. TimescaleDB 2.32.0 is refused: upgrade the image and the extension before starting a newer runtime. An existing 2.32.0 installation must first run `ALTER EXTENSION timescaledb UPDATE` to 2.32.1 in every database that has the extension installed, including `template1`, and only then start the new runtime; the node never upgrades the extension itself. The request family is an eight-hypertable, one-day-chunk layout with the native columnstore. The runtime does not create the extension itself: install it once with `CREATE EXTENSION IF NOT EXISTS timescaledb` as a superuser if the image entrypoint did not. A database initialized with the legacy native-partition request family is refused before any gate or schema write; export its configuration and restore it into a fresh TimescaleDB database instead of reusing it. Closed day chunks are compressed by policy roughly 24 to 48 hours after their first row, so recent rows remain uncompressed. Retention is applied by the runtime maintenance window as whole-chunk drops under independent metadata, content and raw horizons, and the current UTC day chunk always survives; a full-history admin clear drops every older chunk and reports chunk drops separately from its bounded current-day row deletes. A bounded clear decompresses the chunks it touches inside one transaction before deleting rows, so it is not subject to the per-statement decompression guard and either commits all deletes or leaves the chunks as they were.
+Check the repository root first. **If `.env` already exists, stop.** Otherwise, create it and generate two separate values:
 
-Request statistics (the summary, the series buckets and the overview) are served from a one-minute continuous aggregate over the request family. Per-request percentiles such as p95 always come from the raw rows, never from the rollup. A one-minute policy materializes and repairs the aggregate, and a clear or retention chunk drop refreshes the minutes it touched before it returns.
+```sh
+cp -n .env.example .env
+openssl rand -hex 32
+openssl rand -base64 32
+```
 
-Use a canonical public HTTPS origin for MCP OAuth callbacks (`PROMPT_FERRY__MCP_OAUTH_REDIRECT_BASE`). Browser login is shared on the same origin; different domains require separate logins. Reverse proxies must preserve the original Host for setup Origin checks. See [SECURITY.md](SECURITY.md) for trust, TLS and proxy requirements.
+1. Set `POSTGRES_PASSWORD` to the hex output. Compose builds its database URL from `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. Update the separate `PROMPT_FERRY__DATABASE_URL` for host tools to match, keeping the loopback address.
+2. Set `PROMPT_FERRY__MASTER_SECRET` to the Base64 output. Keep it private, stable and backed up. Preserve the database, Valkey and gateway data and config volumes, including the node identity.
+3. Leave `PROMPT_FERRY__PEERS=[]` for one node. Even a single database node needs PostgreSQL with TimescaleDB and shared Valkey. Compose supplies both services; a blank `PROMPT_FERRY__VALKEY_URL` uses the Compose default on first setup.
 
-## Development
+```sh
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:8787/healthz
+```
 
-Configure a stable master in the environment or a separate dotenv selected by `PROMPT_FERRY_DOTENV`, then run `bash scripts/dev.sh backend` or `bash scripts/dev.sh full`. Full mode uses plaintext on the default `127.0.0.1:8787` node bind and Vite's API proxy; use it only on a trusted development host. The scripts do not generate a master. Run backend unit checks with `bash scripts/ci/run-tests.sh`; see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Sign in and connect a client
+
+Open <http://127.0.0.1:8787> locally. Complete setup with the master secret, then sign in with your account. Configure an upstream endpoint and route, create a managed client key for that route and use the key as the inference API bearer token. **Never send the master secret as a client token.**
+
+Compose publishes ports on loopback. Before remote access, enable HTTPS and preserve the original `Host` and browser `Origin` through the proxy for setup checks. For personal MCP OAuth, set `PROMPT_FERRY__MCP_OAUTH_REDIRECT_BASE` to the canonical public HTTPS origin.
+
+See [security and TLS](SECURITY.md) and [development and contributions](CONTRIBUTING.md).

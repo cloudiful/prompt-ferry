@@ -22,6 +22,7 @@ const COOLDOWN: [u64; 4] = [300, 900, 1800, 3600];
 pub(super) struct Policy {
     failures: VecDeque<Instant>,
     polling: bool,
+    retried_http: bool,
     pause: Option<Instant>,
 }
 
@@ -85,6 +86,11 @@ impl Policy {
         }
     }
 
+    fn polling_failed(&mut self, active: Option<Duration>) {
+        self.polling = active.is_some_and(|age| !self.retried_http || age >= STABLE);
+        self.retried_http = self.polling;
+    }
+
     pub(super) async fn run(
         &mut self,
         context: &Arc<PeerLinkContext>,
@@ -132,8 +138,7 @@ impl Policy {
         let result = tokio::select! {
             biased;
             result = &mut link => result,
-            opened = opened => {
-                let Ok((connection, initial)) = opened else {return link.await;};
+            Ok((connection, initial)) = opened => {
                 tokio::select! {
                     biased;
                     result = &mut link => result,
@@ -152,10 +157,12 @@ impl Policy {
         };
         if let Some(error) = error {
             if let Some(limited) = error.downcast_ref::<poll::RateLimited>() {
-                self.pause =
-                    Instant::now().checked_add(limited.retry_after.min(Duration::from_secs(86400)));
+                self.pause = Instant::now().checked_add(limited.retry_after);
+                if self.polling && result.as_ref().is_ok_and(|end| end.active >= STABLE) {
+                    self.retried_http = false;
+                }
             } else if self.polling {
-                self.polling = false;
+                self.polling_failed(result.as_ref().ok().map(|end| end.active));
             } else if result.is_err() && recoverable(error) && !error.is::<reqwest::Error>() {
                 self.failed(target, Duration::ZERO);
             }
@@ -209,6 +216,7 @@ impl Policy {
                         promoted = rx => if promoted.is_ok() {
                             drop(http);
                             self.polling = false;
+                            self.retried_http = false;
                             info!(host=%target.host, "peer websocket restored");
                             let started = Instant::now();
                             let _ = probe.await;

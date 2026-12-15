@@ -15,6 +15,26 @@ struct Reservation {
     outcome: Mutex<Option<Outcome>>,
 }
 
+fn transient(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Io(error)) => matches!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::ConnectionRefused
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::Interrupted
+                | std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::WouldBlock
+        ),
+        Some(sqlx::Error::Database(error)) => {
+            matches!(error.code().as_deref(), Some("40001" | "40P01"))
+        }
+        _ => false,
+    }
+}
+
 impl RuntimeServices {
     pub(super) async fn admit_payment(
         &self,
@@ -85,20 +105,39 @@ impl RuntimeServices {
     }
 
     pub(super) async fn finish_payment(&self) {
+        self.settle_payment(false).await;
+    }
+
+    pub(super) async fn finalize_payment(&self) {
+        self.settle_payment(true).await;
+    }
+
+    async fn settle_payment(&self, retry: bool) {
         let (Some(reservation), Some(state)) = (self.billing.0.get(), self.admin_state()) else {
             return;
         };
         let Some(result) = reservation.outcome.lock().unwrap().clone() else {
             return;
         };
-        match settlement::finish(
-            &state.pool,
-            reservation.request,
-            reservation.user,
-            Some(&result),
-        )
-        .await
-        {
+        let finish = || {
+            settlement::finish(
+                &state.pool,
+                reservation.request,
+                reservation.user,
+                Some(&result),
+            )
+        };
+        let mut settled = finish().await;
+        if retry && settled.as_ref().is_err_and(|error| transient(error)) {
+            use tokio::time::{Duration, sleep, timeout};
+            settled = timeout(Duration::from_secs(2), async {
+                sleep(Duration::from_millis(100)).await;
+                finish().await
+            })
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("wallet settlement retry timed out")));
+        }
+        match settled {
             Ok(()) => *reservation.outcome.lock().unwrap() = None,
             Err(error) => {
                 tracing::error!(%error,request_id=%reservation.request,"wallet settlement unresolved")
