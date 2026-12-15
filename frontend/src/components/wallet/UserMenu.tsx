@@ -43,8 +43,8 @@ export function UserMenu({
   const [open, setOpen] = useState<boolean>()
   const items = (Item: typeof DropdownMenuItem | typeof ContextMenuItem) => (
     <>
-      <Item onSelect={() => navigate(`?user=${user.id}`)}>{t('bwView')}</Item>
       <Item onSelect={() => setOpen(true)}>{t('bwAdjust')}</Item>
+      <Item onSelect={() => navigate(`?user=${user.id}`)}>{t('bwView')}</Item>
     </>
   )
   const actions = (

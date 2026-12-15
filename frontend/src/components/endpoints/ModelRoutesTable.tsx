@@ -12,7 +12,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuPortal,
+  ContextMenuSeparator,
   DropdownMenu,
+  DropdownMenuSeparator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -115,8 +117,28 @@ function ModelRouteMenuItems({
   const menu = useModelRoutesMenu()
   const pending = menu.pendingActions[modelRouteActionKey(item.rule_id)]
   const counts = modelRouteTestCounts(item.test_results)
+  const Separator =
+    Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
   return (
     <>
+      <Item
+        disabled={Boolean(pending)}
+        onSelect={() =>
+          menu.onEdit(item.rule_id, menu.getTrigger(item.rule_id))
+        }
+      >
+        <Pencil aria-hidden="true" className="size-4" />
+        {menu.t('edit')}
+      </Item>
+      <Item
+        disabled={Boolean(pending)}
+        onSelect={() =>
+          menu.onPricing(item.model_pattern, menu.getTrigger(item.rule_id))
+        }
+      >
+        <Coins aria-hidden="true" className="size-4" />
+        {menu.t('bwPrices')}
+      </Item>
       <Item
         disabled={item.testing}
         onSelect={() => menu.onProbe(item.rule_id, 'desktop')}
@@ -137,24 +159,7 @@ function ModelRouteMenuItems({
           {`${menu.t('modelRouteTestDetails')} ${counts.passed}/${counts.total}`}
         </Item>
       ) : null}
-      <Item
-        disabled={Boolean(pending)}
-        onSelect={() =>
-          menu.onEdit(item.rule_id, menu.getTrigger(item.rule_id))
-        }
-      >
-        <Pencil aria-hidden="true" className="size-4" />
-        {menu.t('edit')}
-      </Item>
-      <Item
-        disabled={Boolean(pending)}
-        onSelect={() =>
-          menu.onPricing(item.model_pattern, menu.getTrigger(item.rule_id))
-        }
-      >
-        <Coins aria-hidden="true" className="size-4" />
-        {menu.t('bwPrices')}
-      </Item>
+      <Separator />
       <Item
         data-variant="destructive"
         disabled={Boolean(pending)}

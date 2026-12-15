@@ -5,7 +5,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuPortal,
+  ContextMenuSeparator,
   DropdownMenu,
+  DropdownMenuSeparator,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -71,8 +73,17 @@ export function EndpointMobileCard({
   const resultKey = testResultKey('mobile', item.endpoint_id)
 
   function renderMenuItems(Item: EndpointCardMenuItem) {
+    const Separator =
+      Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
     return (
       <>
+        <Item
+          disabled={rowPending}
+          onSelect={() => onEdit(item.endpoint_id, triggerRef.current)}
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+          {t('edit')}
+        </Item>
         <Item
           disabled={probePending}
           onSelect={() => onTest(item.endpoint_id, 'mobile')}
@@ -94,13 +105,7 @@ export function EndpointMobileCard({
             {t('tokenPlanUsage')}
           </Item>
         ) : null}
-        <Item
-          disabled={rowPending}
-          onSelect={() => onEdit(item.endpoint_id, triggerRef.current)}
-        >
-          <Pencil aria-hidden="true" className="size-4" />
-          {t('edit')}
-        </Item>
+        <Separator />
         <Item
           data-variant="destructive"
           disabled={rowPending}
