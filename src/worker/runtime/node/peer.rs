@@ -12,8 +12,12 @@ mod edge;
 mod forwarding;
 mod handshake;
 mod ownership;
+mod poll;
 mod route;
+mod security;
 mod session;
+mod socket;
+mod stream;
 mod topology;
 mod transport;
 mod wire;
@@ -251,6 +255,7 @@ pub(crate) struct PeerLinkContext {
     /// How long a link waits for the peer before it closes it.
     pub(crate) heartbeat_timeout: Duration,
     links: Mutex<HashMap<NodeId, LinkSlot>>,
+    inbound: Mutex<HashMap<String, Arc<accept::Inbound>>>,
     /// The forwarding hub of a database-less node.
     ///
     /// The hub owns the route of the node and the owners of the requests that
@@ -288,6 +293,7 @@ impl PeerLinkContext {
             replay: Arc::new(auth::ReplayCache::new()),
             heartbeat_timeout,
             links: Mutex::new(HashMap::new()),
+            inbound: Mutex::new(HashMap::new()),
             sessions: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
             active: AtomicUsize::new(0),
@@ -392,6 +398,9 @@ impl PeerLinkContext {
                 break;
             }
             notified.await;
+        }
+        for pending in self.inbound.lock().await.values() {
+            pending.close();
         }
         let sessions = std::mem::take(&mut *self.sessions.lock().await);
         for session in sessions {
