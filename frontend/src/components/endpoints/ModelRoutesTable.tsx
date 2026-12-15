@@ -22,7 +22,7 @@ import {
   type RowContextMenuTriggerProps,
 } from '@cloudiful/ui/menu'
 import type { CellContext } from '@tanstack/react-table'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import {
   TestResultPopover,
   testResultKey,

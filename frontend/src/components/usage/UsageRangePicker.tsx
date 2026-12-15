@@ -3,8 +3,7 @@ import { DayPicker, TZDate, type DateRange } from '@daypicker/react'
 import { enUS, zhCN } from '@daypicker/react/locale'
 import '@daypicker/react/style.css'
 import { Calendar } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Popover,
   PopoverContent,
@@ -129,8 +128,8 @@ export function UsageRangePicker({
     <Popover onOpenChange={openChange} open={open}>
       <PopoverTrigger asChild>
         <Button
+          className="text-sm [&_svg]:size-4"
           aria-label={t('timeRange')}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -146,10 +145,9 @@ export function UsageRangePicker({
           {USAGE_RANGE_PRESETS.map((preset) => (
             <Button
               aria-pressed={range === preset}
-              className="justify-start"
+              className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-start"
               key={preset}
               onClick={() => choosePreset(preset)}
-              size="sm"
               type="button"
               variant={range === preset ? 'secondary' : 'ghost'}
             >
@@ -186,6 +184,7 @@ export function UsageRangePicker({
             <label className="grid min-w-0 gap-1 text-sm">
               {t('startTime')}
               <Input
+                className="w-full md:text-sm"
                 type="time"
                 value={startTime}
                 onChange={(event) => {
@@ -197,6 +196,7 @@ export function UsageRangePicker({
             <label className="grid min-w-0 gap-1 text-sm">
               {t('endTime')}
               <Input
+                className="w-full md:text-sm"
                 type="time"
                 value={endTime}
                 onChange={(event) => {
@@ -213,14 +213,14 @@ export function UsageRangePicker({
           )}
           <div className="flex justify-end gap-2">
             <Button
+              className="text-sm"
               type="button"
-              size="sm"
               variant="outline"
               onClick={() => setOpen(false)}
             >
               {t('cancel')}
             </Button>
-            <Button type="button" size="sm" onClick={applyCustom}>
+            <Button className="text-sm" type="button" onClick={applyCustom}>
               {t('applyTimeRange')}
             </Button>
           </div>

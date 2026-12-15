@@ -6,7 +6,7 @@ import { defaultNavPath } from './nav'
 import { useLocale } from './i18n'
 import { useSessionStore } from './session'
 import { WorkerQueryProvider } from './query'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Skeleton } from '@cloudiful/ui/controls'
 import { FoundationPlaceholder } from '@/pages/FoundationPlaceholder'
 
 export function SessionAuthGate() {

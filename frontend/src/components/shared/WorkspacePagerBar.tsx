@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 
 type WorkspacePagerBarProps = {
@@ -35,20 +35,20 @@ export function WorkspacePagerBar({
       </span>
       <div className="flex gap-2">
         <Button
+          className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
           aria-label={t('paginationPrevious')}
           disabled={!canPrev}
           onClick={onPrev}
-          size="icon-sm"
           type="button"
           variant="outline"
         >
           <ChevronLeft aria-hidden="true" />
         </Button>
         <Button
+          className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
           aria-label={t('paginationNext')}
           disabled={!canNext}
           onClick={onNext}
-          size="icon-sm"
           type="button"
           variant="outline"
         >

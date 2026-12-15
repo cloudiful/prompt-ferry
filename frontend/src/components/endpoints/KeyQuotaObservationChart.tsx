@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button as LocalButton } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import type { QuotaKeyObservationTrendResponse } from '@/generated/admin-api'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import type { EChartsOption } from 'echarts'
@@ -165,9 +166,9 @@ export function KeyQuotaObservationChart({
       ) : failed ? (
         <p className="text-sm text-destructive">
           {t('quotaTrendError')}{' '}
-          <Button onClick={onRetry} size="sm" type="button" variant="link">
+          <LocalButton onClick={onRetry} size="sm" type="button" variant="link">
             {t('quotaTrendRetry')}
-          </Button>
+          </LocalButton>
         </p>
       ) : panels.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('quotaTrendEmpty')}</p>
@@ -192,7 +193,7 @@ export function KeyQuotaObservationChart({
                     return (
                       <Button
                         aria-pressed={isVisible}
-                        className="h-auto min-w-0 max-w-full items-start justify-start whitespace-normal px-1.5 py-0.5 text-left text-xs"
+                        className="[&_svg:not([class*='size-'])]:size-4 min-h-6 min-w-0 items-start justify-start whitespace-normal px-1.5 py-0.5 text-left text-xs"
                         key={entry.name}
                         onClick={() =>
                           toggleSeries(panel.group.key, entry.name)

@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import type { McpServer } from '@/generated/admin-api'
 import { getMcpOauthStatusOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import { useSessionStore } from '@/lib/session'
 
@@ -111,10 +111,9 @@ export function McpOAuthPanel({
             {t('oauthStatusUnavailable')}
           </p>
           <Button
-            className="justify-self-start"
+            className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
             disabled={statusQuery.isFetching}
             onClick={() => statusQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -137,9 +136,9 @@ export function McpOAuthPanel({
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={!canConnect}
           onClick={() => onConnect(server)}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -149,9 +148,9 @@ export function McpOAuthPanel({
             : t('oauthConnect')}
         </Button>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={!canDisconnect}
           onClick={() => onDisconnect(server)}
-          size="sm"
           type="button"
           variant="outline"
         >

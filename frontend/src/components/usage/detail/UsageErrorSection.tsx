@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { copyText } from '@/lib/clipboard'
 import { useLocale } from '@/lib/i18n'
 import {
@@ -57,8 +57,8 @@ export function UsageErrorSection({
         <div className="flex flex-wrap items-center gap-2">
           {detail.error_message && (
             <Button
+              className="text-sm"
               onClick={() => copy(errorText)}
-              size="sm"
               type="button"
               variant="ghost"
             >
@@ -67,8 +67,8 @@ export function UsageErrorSection({
           )}
           {upstreamBody && (
             <Button
+              className="text-sm"
               onClick={() => copy(upstreamBody)}
-              size="sm"
               type="button"
               variant="ghost"
             >

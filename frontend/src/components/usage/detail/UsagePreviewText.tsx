@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 
 const SHOW_ALL = Number.MAX_SAFE_INTEGER
 
@@ -98,8 +98,8 @@ export function UsagePreviewText({
           {preview.hasMore && <span>{truncatedLabel}</span>}
           {preview.hasMore && (
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setLevel((current) => current + 1)}
-              size="xs"
               type="button"
               variant="ghost"
             >
@@ -108,8 +108,8 @@ export function UsagePreviewText({
           )}
           {preview.hasMore && (
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setLevel(SHOW_ALL)}
-              size="xs"
               type="button"
               variant="ghost"
             >
@@ -118,8 +118,8 @@ export function UsagePreviewText({
           )}
           {expanded && (
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setLevel(1)}
-              size="xs"
               type="button"
               variant="ghost"
             >

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import type { ModelRouteTargetItemView } from '@/models/endpoints'
 import {
   enabledRouteTargets,
@@ -9,7 +9,6 @@ import {
   routeTargetPairLabel,
   routeTargetPreview,
 } from '@/models/endpoints/model-route-item'
-import { Button } from '@/components/ui/button'
 import {
   Popover,
   PopoverContent,
@@ -141,7 +140,11 @@ export function ModelRouteTargetsSummary({
               </span>
               <span className="flex items-center gap-1">
                 {readOnly ? (
-                  <Badge data-model-route-target-status={target.enabled ? 'on' : 'off'}>
+                  <Badge
+                    data-model-route-target-status={
+                      target.enabled ? 'on' : 'off'
+                    }
+                  >
                     {target.enabled ? t('active') : t('disabled')}
                   </Badge>
                 ) : (
@@ -181,8 +184,7 @@ export function ModelRouteTargetsSummary({
         <Popover onOpenChange={setOpen} open={open}>
           <PopoverTrigger asChild>
             <Button
-              className="h-7 justify-self-start px-2"
-              size="xs"
+              className="[&_svg:not([class*='size-'])]:size-4 min-h-7 gap-1 py-0 text-xs justify-self-start px-2"
               title={t('modelRouteMoreTargetsHint')}
               type="button"
               variant="outline"
@@ -236,8 +238,7 @@ export function ModelRouteTargetsSummary({
           <PopoverTrigger asChild>
             <Button
               aria-label={t('modelRouteMoreTargets', { count: hidden })}
-              className="h-7 px-2"
-              size="xs"
+              className="[&_svg:not([class*='size-'])]:size-4 min-h-7 gap-1 py-0 text-xs px-2"
               type="button"
               variant="outline"
             >

@@ -6,10 +6,8 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -60,10 +58,10 @@ function RetrySection({
 }) {
   return (
     <Button
+      className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-4"
       aria-busy={pending}
       disabled={disabled}
       onClick={onRetry}
-      size="xs"
       type="button"
       variant="outline"
     >
@@ -143,11 +141,11 @@ export function SettingsRequestsTab() {
   const refresh = (
     <HeaderActions>
       <Button
+        className="text-sm [&_svg]:size-4"
         aria-label={t('refresh')}
         disabled={settings.refreshBlocked}
         id="settings-requests-refresh"
         onClick={() => void refreshSettings('header')}
-        size="sm"
         type="button"
         variant="outline"
       >
@@ -173,10 +171,10 @@ export function SettingsRequestsTab() {
           ) : null}
           <div>
             <Button
+              className="text-sm [&_svg]:size-4"
               aria-busy={initialReadPending}
               disabled={settings.refreshing}
               onClick={() => void refreshSettings('initial')}
-              size="sm"
               type="button"
               variant="outline"
             >
@@ -212,10 +210,10 @@ export function SettingsRequestsTab() {
           </p>
           <div>
             <Button
+              className="text-sm [&_svg]:size-4"
               aria-busy={settings.refreshing && readOrigin === 'loaded'}
               disabled={settings.refreshBlocked}
               onClick={() => void refreshSettings('loaded')}
-              size="sm"
               type="button"
               variant="outline"
             >
@@ -281,7 +279,7 @@ export function SettingsRequestsTab() {
                       {t('rawRetentionDays')}
                     </Label>
                     <Input
-                      className="h-8 text-sm tabular-nums"
+                      className="w-full text-sm tabular-nums"
                       disabled={!controlsReady || retentionPending}
                       id="settings-raw-retention-days"
                       inputMode="numeric"

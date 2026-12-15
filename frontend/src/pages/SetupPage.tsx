@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation } from 'react-router'
 import { Eye, EyeOff, UserPlus } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label, Skeleton } from '@cloudiful/ui/controls'
 import {
   Card,
   CardContent,
@@ -12,9 +12,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Skeleton } from '@/components/ui/skeleton'
 import { LocaleToggle } from '@/components/auth/DisplayControls'
 import {
   setupStatusOptions,
@@ -183,7 +180,7 @@ export function SetupPage() {
                           <>
                             <Input
                               autoComplete="off"
-                              className="min-w-0 flex-1"
+                              className="w-full md:text-sm min-w-0 flex-1"
                               disabled={busy}
                               id="setup-master-secret"
                               onBlur={field.handleBlur}
@@ -207,6 +204,7 @@ export function SetupPage() {
                         )}
                       </form.Field>
                       <Button
+                        className="shrink-0 p-0 size-9 [&_svg]:size-4"
                         aria-label={t(
                           showMasterSecret ? 'hidePassword' : 'showPassword',
                         )}
@@ -214,7 +212,6 @@ export function SetupPage() {
                         onClick={() =>
                           setShowMasterSecret((visible) => !visible)
                         }
-                        size="icon"
                         type="button"
                         variant="outline"
                       >
@@ -239,6 +236,7 @@ export function SetupPage() {
                       {(field) => (
                         <>
                           <Input
+                            className="w-full md:text-sm"
                             autoComplete="username"
                             disabled={busy}
                             id="setup-login-name"
@@ -271,6 +269,7 @@ export function SetupPage() {
                       {(field) => (
                         <>
                           <Input
+                            className="w-full md:text-sm"
                             aria-describedby="setup-display-name-help"
                             autoComplete="name"
                             disabled={busy}
@@ -306,7 +305,7 @@ export function SetupPage() {
                           <>
                             <Input
                               autoComplete="new-password"
-                              className="min-w-0 flex-1"
+                              className="w-full md:text-sm min-w-0 flex-1"
                               disabled={busy}
                               id="setup-password"
                               onBlur={field.handleBlur}
@@ -330,12 +329,12 @@ export function SetupPage() {
                         )}
                       </form.Field>
                       <Button
+                        className="shrink-0 p-0 size-9 [&_svg]:size-4"
                         aria-label={t(
                           showPassword ? 'hidePassword' : 'showPassword',
                         )}
                         disabled={busy}
                         onClick={() => setShowPassword((visible) => !visible)}
-                        size="icon"
                         type="button"
                         variant="outline"
                       >
@@ -358,7 +357,11 @@ export function SetupPage() {
                     </Alert>
                   )}
 
-                  <Button className="w-full" disabled={busy} type="submit">
+                  <Button
+                    className="text-sm w-full"
+                    disabled={busy}
+                    type="submit"
+                  >
                     {pendingOrigin(SESSION_AUTH_KEY) === 'setup' ? (
                       <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
                     ) : (
@@ -409,7 +412,12 @@ function SetupStatusCard({
               <AlertDescription>{detail}</AlertDescription>
             </Alert>
           )}
-          <Button onClick={onRetry} type="button" variant="outline">
+          <Button
+            className="text-sm"
+            onClick={onRetry}
+            type="button"
+            variant="outline"
+          >
             {t('retry')}
           </Button>
         </CardContent>

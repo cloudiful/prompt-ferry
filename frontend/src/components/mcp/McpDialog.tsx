@@ -22,7 +22,7 @@ import { McpEnvironmentEditor } from '@/components/mcp/McpEnvironmentEditor'
 import { McpOAuthPanel } from '@/components/mcp/McpOAuthPanel'
 import { ProxySettingsFields } from '@/components/shared/ProxySettingsFields'
 import { Alert } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -30,8 +30,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -243,9 +241,9 @@ export function McpDialog({
               <>
                 <div className="flex min-w-0 items-center gap-2">
                   <Button
+                    className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                     aria-label={t('cancel')}
                     onClick={() => setView('main')}
-                    size="icon-sm"
                     type="button"
                     variant="ghost"
                   >
@@ -318,6 +316,7 @@ export function McpDialog({
                     <form.Field name="name">
                       {(field) => (
                         <Input
+                          className="w-full md:text-sm"
                           aria-label={t('name')}
                           autoComplete="off"
                           id={ids.name}
@@ -438,6 +437,7 @@ export function McpDialog({
                       <form.Field name="url">
                         {(field) => (
                           <Input
+                            className="w-full md:text-sm"
                             aria-label={t('endpoint')}
                             autoComplete="url"
                             id={ids.url}
@@ -455,6 +455,7 @@ export function McpDialog({
                       <form.Field name="command_argv_text">
                         {(field) => (
                           <Input
+                            className="w-full md:text-sm"
                             aria-label={t('stdioCommandHint')}
                             autoComplete="off"
                             id={ids.command}
@@ -583,6 +584,7 @@ export function McpDialog({
                           <form.Field name="basic_username">
                             {(field) => (
                               <Input
+                                className="w-full md:text-sm"
                                 aria-label={t('basicUsernamePlaceholder')}
                                 autoComplete="username"
                                 onChange={(event) =>
@@ -598,6 +600,7 @@ export function McpDialog({
                           <form.Field name="basic_password">
                             {(field) => (
                               <Input
+                                className="w-full md:text-sm"
                                 aria-label={t('basicPasswordPlaceholder')}
                                 autoComplete="new-password"
                                 onChange={(event) =>
@@ -625,18 +628,18 @@ export function McpDialog({
                         </span>
                       ) : null}
                       <Button
+                        className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                         aria-label={t('proxyUrl')}
                         aria-pressed={
                           values.proxy_url.trim() !== '' ||
                           values.has_saved_proxy_url
                         }
                         onClick={() => setView('proxy')}
-                        size="icon-sm"
                         type="button"
                         variant={
                           values.proxy_url.trim() !== '' ||
                           values.has_saved_proxy_url
-                            ? 'default'
+                            ? 'primary'
                             : 'outline'
                         }
                       >
@@ -812,8 +815,8 @@ export function McpDialog({
                     >
                       <span>{t('error')}</span>
                       <Button
+                        className="text-sm"
                         onClick={onRefreshCatalog}
-                        size="sm"
                         type="button"
                         variant="outline"
                       >
@@ -864,6 +867,7 @@ export function McpDialog({
               </p>
             ) : null}
             <Button
+              className="text-sm"
               disabled={savePending}
               onClick={close}
               type="button"
@@ -871,7 +875,11 @@ export function McpDialog({
             >
               {t('cancel')}
             </Button>
-            <Button disabled={savePending || !proxyValid} type="submit">
+            <Button
+              className="text-sm [&_svg]:size-4"
+              disabled={savePending || !proxyValid}
+              type="submit"
+            >
               {savePending ? (
                 <LoaderCircle aria-hidden="true" className="animate-spin" />
               ) : null}

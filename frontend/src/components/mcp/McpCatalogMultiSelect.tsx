@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import type { McpCatalogItem } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -73,10 +72,9 @@ export function McpCatalogMultiSelect({
               </span>
               <Button
                 aria-label={`${t('delete')} ${name}`}
-                className="size-5"
+                className="[&_svg:not([class*='size-'])]:size-4 p-0 size-5 min-h-5 min-w-5"
                 disabled={disabled || loading}
                 onClick={() => remove(name)}
-                size="icon-xs"
                 type="button"
                 variant="ghost"
               >
@@ -90,7 +88,7 @@ export function McpCatalogMultiSelect({
         <PopoverTrigger asChild>
           <Button
             aria-label={placeholder}
-            className="w-full min-w-0 justify-between"
+            className="[&_svg:not([class*='size-'])]:size-4 text-sm w-full min-w-0 justify-between"
             disabled={disabled || loading}
             type="button"
             variant="outline"
@@ -117,7 +115,7 @@ export function McpCatalogMultiSelect({
             <Input
               aria-label={`${t('filter')} ${placeholder}`}
               autoComplete="off"
-              className="mb-2"
+              className="w-full md:text-sm mb-2"
               onChange={(event) => setSearch(event.currentTarget.value)}
               placeholder={t('filter')}
               value={search}

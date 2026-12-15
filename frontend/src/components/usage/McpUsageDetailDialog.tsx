@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { copyText } from '@/lib/clipboard'
 import { useLocale } from '@/lib/i18n'
@@ -59,11 +59,10 @@ export function McpUsageDetailDialog({
                 {hasRequest ? (
                   <>
                     <Button
-                      className="justify-self-start"
+                      className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
                       onClick={() =>
                         copy(usageJsonText(detail.request_raw_json))
                       }
-                      size="sm"
                       type="button"
                       variant="ghost"
                     >
@@ -85,9 +84,8 @@ export function McpUsageDetailDialog({
                 {hasResponse ? (
                   <>
                     <Button
-                      className="justify-self-start"
+                      className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
                       onClick={() => copy(usageJsonText(responseValue))}
-                      size="sm"
                       type="button"
                       variant="ghost"
                     >

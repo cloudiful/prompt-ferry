@@ -5,7 +5,7 @@ import {
   DataTable,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import type { Estimate, ModelRow } from '@/generated/admin-api'
 import { quotaInferenceOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { useLocale } from '@/lib/i18n'
@@ -229,9 +229,10 @@ export function QuotaInferencePanel({
           <div className="flex items-center gap-2 text-destructive">
             <span>{t('inferenceError')}</span>
             <Button
+              className="text-sm"
+              type="submit"
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
-              size="sm"
               variant="outline"
             >
               {query.isFetching ? (

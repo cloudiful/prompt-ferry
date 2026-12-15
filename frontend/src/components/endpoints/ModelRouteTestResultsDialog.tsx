@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
 import type { ModelRouteTestTargetResult } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -70,6 +70,7 @@ export function ModelRouteTestResultsDialog({
         </ol>
         <DialogFooter>
           <Button
+            className="text-sm"
             onClick={() => onOpenChange(false)}
             type="button"
             variant="outline"

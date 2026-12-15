@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -210,10 +210,7 @@ export function TokenPlanUsageDialog({
           ) : (
             <>
               {snapshot.state === 'stale' ? (
-                <Badge
-                  className="w-fit text-amber-700 dark:text-amber-300"
-                  variant="outline"
-                >
+                <Badge className="w-fit text-amber-700 dark:text-amber-300">
                   {t('quotaCachedObservation')}
                 </Badge>
               ) : null}
@@ -243,10 +240,7 @@ export function TokenPlanUsageDialog({
                         </span>
                         <TokenPlanKeyQuotaStatus status={status} />
                         {key.openrouter_balance?.is_free_tier ? (
-                          <Badge
-                            title={t('tokenPlanFreeTierHint')}
-                            variant="secondary"
-                          >
+                          <Badge title={t('tokenPlanFreeTierHint')}>
                             {t('tokenPlanFreeTier')}
                           </Badge>
                         ) : null}

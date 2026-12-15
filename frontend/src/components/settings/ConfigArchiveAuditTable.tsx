@@ -1,6 +1,6 @@
 import { Clock, RefreshCw } from 'lucide-react'
 import type { ConfigAuditEntry } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   DataTable,
   type DataTableColumnDef,
@@ -163,10 +163,10 @@ export function ConfigArchiveAuditTable({
           </span>
         ) : null}
         <Button
+          className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-4"
           disabled={loading}
           id="settings-config-archive-audit-refresh"
           onClick={onRefresh}
-          size="xs"
           type="button"
           variant="outline"
         >
@@ -184,9 +184,9 @@ export function ConfigArchiveAuditTable({
             {error || t('error')}
           </span>
           <Button
+            className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-4"
             id="settings-config-archive-audit-retry"
             onClick={onRefresh}
-            size="xs"
             type="button"
             variant="outline"
           >

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle, Check, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Popover,
   PopoverAnchor,
@@ -64,7 +64,12 @@ export function TestResultPopover({
         : 'text-destructive'
   const detail =
     detailLabel && onSelect ? (
-      <Button onClick={onSelect} size="xs" type="button" variant="outline">
+      <Button
+        className="min-h-6 gap-1 px-2 py-0 text-xs"
+        onClick={onSelect}
+        type="button"
+        variant="outline"
+      >
         {detailLabel}
       </Button>
     ) : null

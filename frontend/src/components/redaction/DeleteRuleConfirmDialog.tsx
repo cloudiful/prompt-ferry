@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -31,13 +31,19 @@ export function DeleteRuleConfirmDialog({
         </DialogHeader>
         <DialogFooter>
           <Button
+            className="text-sm"
             onClick={() => onOpenChange(false)}
             type="button"
             variant="outline"
           >
             {t('deleteRuleCancel')}
           </Button>
-          <Button onClick={onConfirm} type="button" variant="destructive">
+          <Button
+            className="text-sm"
+            onClick={onConfirm}
+            type="button"
+            variant="destructive"
+          >
             {t('deleteRuleConfirmSubmit')}
           </Button>
         </DialogFooter>

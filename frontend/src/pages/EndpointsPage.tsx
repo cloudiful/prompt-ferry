@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { CatalogQuota } from '@/components/endpoints/CatalogQuota'
 import { EndpointDialog } from '@/components/endpoints/EndpointDialog'
@@ -563,10 +563,10 @@ export function EndpointsPage() {
     >
       <HeaderActions>
         <Button
+          className="text-sm"
           aria-label={t('refresh')}
           disabled={refreshing}
           onClick={() => void refresh()}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -580,8 +580,8 @@ export function EndpointsPage() {
         </Button>
         {readOnly ? null : (
           <Button
+            className="text-sm"
             onClick={openCreateDialog}
-            size="sm"
             type="button"
             disabled={asyncAction.isPending(endpointActionKey(null))}
           >

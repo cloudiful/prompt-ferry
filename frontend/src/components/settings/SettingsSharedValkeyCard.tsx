@@ -5,9 +5,7 @@ import {
   Save,
   TriangleAlert,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
@@ -49,11 +47,11 @@ export function SettingsSharedValkeyCard() {
           {t('sharedValkeyHint')}
         </p>
         <Button
+          className="text-sm [&_svg]:size-4"
           aria-label={t('refresh')}
           disabled={savePending}
           id="settings-shared-valkey-refresh"
           onClick={refresh}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -140,7 +138,7 @@ export function SettingsSharedValkeyCard() {
             </Label>
             <Input
               autoComplete="off"
-              className="h-8 font-mono text-xs"
+              className="w-full font-mono text-xs"
               disabled={disabled}
               id="settings-shared-valkey-url"
               name="settings-shared-valkey-url"
@@ -161,7 +159,7 @@ export function SettingsSharedValkeyCard() {
               {t('sharedValkeyTtl')}
             </Label>
             <Input
-              className="h-8 text-sm"
+              className="w-full text-sm"
               disabled={disabled}
               id="settings-shared-valkey-ttl"
               min={60}
@@ -184,10 +182,10 @@ export function SettingsSharedValkeyCard() {
 
         <div className="flex min-w-0 items-center justify-between gap-3">
           <Button
+            className="text-sm"
             aria-busy={savePending}
             disabled={disabled}
             id="settings-shared-valkey-save"
-            size="sm"
             type="submit"
           >
             {savePending ? (

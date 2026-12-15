@@ -12,7 +12,7 @@ import {
 import { ScheduleWindowsFields } from '@/components/shared/ScheduleWindowsFields'
 import { ServiceTierOverrideField } from '@/components/shared/ServiceTierOverrideField'
 import { SettingsFieldRow } from '@/components/shared/SettingsFieldRow'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -275,9 +275,9 @@ export function EndpointDialog({
                     <span />
                   )}
                   <Button
+                    className="text-sm [&_svg]:size-4"
                     aria-pressed={hasSettings}
                     onClick={() => setView('settings')}
-                    size="sm"
                     type="button"
                     variant={hasSettings ? 'secondary' : 'outline'}
                   >
@@ -290,9 +290,8 @@ export function EndpointDialog({
               <>
                 <Button
                   aria-label={t('cancel')}
-                  className="justify-self-start"
+                  className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
                   onClick={() => setView('main')}
-                  size="sm"
                   type="button"
                   variant="ghost"
                 >
@@ -342,6 +341,7 @@ export function EndpointDialog({
           </fieldset>
           <DialogFooter>
             <Button
+              className="text-sm"
               disabled={pending}
               onClick={() => onOpenChange(false)}
               type="button"
@@ -349,7 +349,7 @@ export function EndpointDialog({
             >
               {t('cancel')}
             </Button>
-            <Button disabled={!canSave} type="submit">
+            <Button className="text-sm" disabled={!canSave} type="submit">
               {pending ? (
                 <LoaderCircle
                   aria-hidden="true"

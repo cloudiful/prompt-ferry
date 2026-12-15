@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Info } from 'lucide-react'
 import type { RequestRecordOverviewBreakdownRow } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -271,8 +271,7 @@ export function BreakdownDetailPopover({
         <DialogTrigger asChild>
           <Button
             aria-label={title}
-            className="text-muted-foreground"
-            size="icon-xs"
+            className="[&_svg:not([class*='size-'])]:size-4 p-0 size-6 min-h-6 min-w-6 text-muted-foreground"
             type="button"
             variant="ghost"
           >
@@ -365,12 +364,12 @@ export function BreakdownDetailPopover({
                         })}
                   </span>
                   <Button
+                    className="min-h-6 gap-1 px-2 py-0 text-xs"
                     aria-expanded={reveal}
                     onClick={(event) => {
                       event.stopPropagation()
                       setReveal((current) => !current)
                     }}
-                    size="xs"
                     type="button"
                     variant="ghost"
                   >

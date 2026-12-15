@@ -1,6 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { useLocale, type MessageValues } from '@/lib/i18n'
 import type { MessageKey } from '@/i18n'
 import type {} from '@/types/i18n'
@@ -65,6 +64,7 @@ export function ScheduleWindowsFields({
             <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
               <span>{t('scheduleStart')}</span>
               <Input
+                className="w-full md:text-sm"
                 onChange={(event) =>
                   updateRow(index, { start: event.currentTarget.value })
                 }
@@ -75,6 +75,7 @@ export function ScheduleWindowsFields({
             <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
               <span>{t('scheduleEnd')}</span>
               <Input
+                className="w-full md:text-sm"
                 inputMode="numeric"
                 maxLength={5}
                 onChange={(event) =>
@@ -87,6 +88,7 @@ export function ScheduleWindowsFields({
               />
             </label>
             <Button
+              className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
               aria-label={t('delete')}
               onClick={() =>
                 onChange(
@@ -94,7 +96,6 @@ export function ScheduleWindowsFields({
                   true,
                 )
               }
-              size="icon-sm"
               type="button"
               variant="ghost"
             >
@@ -106,24 +107,24 @@ export function ScheduleWindowsFields({
           ) : null}
           <div className="flex flex-wrap gap-1">
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setRowDays(index, [1, 2, 3, 4, 5])}
-              size="xs"
               type="button"
               variant="ghost"
             >
               {t('weekdays')}
             </Button>
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setRowDays(index, [6, 7])}
-              size="xs"
               type="button"
               variant="ghost"
             >
               {t('weekend')}
             </Button>
             <Button
+              className="min-h-6 gap-1 px-2 py-0 text-xs"
               onClick={() => setRowDays(index, ALL_DAYS)}
-              size="xs"
               type="button"
               variant="ghost"
             >
@@ -131,10 +132,10 @@ export function ScheduleWindowsFields({
             </Button>
             {ALL_DAYS.map((day) => (
               <Button
+                className="min-h-6 gap-1 px-2 py-0 text-xs"
                 aria-pressed={rowDays(index).includes(day)}
                 key={day}
                 onClick={() => toggleRowDay(index, day)}
-                size="xs"
                 type="button"
                 variant={rowDays(index).includes(day) ? 'secondary' : 'outline'}
               >
@@ -145,9 +146,8 @@ export function ScheduleWindowsFields({
         </div>
       ))}
       <Button
-        className="justify-self-start"
+        className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
         onClick={() => onChange([...windows, { start: '', end: '' }], true)}
-        size="sm"
         type="button"
         variant="outline"
       >

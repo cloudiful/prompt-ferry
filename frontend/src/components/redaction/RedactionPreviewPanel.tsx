@@ -8,8 +8,7 @@ import type {
   RedactionFindingSchema,
   RedactionPreviewSchema,
 } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
+import { Button, Badge, Textarea } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -25,7 +24,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
 import { copyText } from '@/lib/clipboard'
 import { useLocale } from '@/lib/i18n'
 import {
@@ -239,7 +237,11 @@ export function RedactionPreviewPanel({
               )}
             </form.Field>
           </label>
-          <Button disabled={previewing} type="submit">
+          <Button
+            className="text-sm [&_svg]:size-4"
+            disabled={previewing}
+            type="submit"
+          >
             {previewing ? (
               <LoaderCircle aria-hidden="true" className="animate-spin" />
             ) : (
@@ -252,7 +254,7 @@ export function RedactionPreviewPanel({
         {previewResult && (
           <div className="flex flex-wrap gap-2">
             {workspace.preview_stats.map((stat) => (
-              <Badge key={stat.label} variant="outline">
+              <Badge key={stat.label}>
                 {stat.label} {stat.value}
               </Badge>
             ))}
@@ -317,6 +319,7 @@ export function RedactionPreviewPanel({
               <form.Field name="text">
                 {(field) => (
                   <Textarea
+                    className="w-full min-h-24 md:text-sm"
                     aria-label={t('redactionInput')}
                     id="redaction-preview-input"
                     name="redaction-preview-input"
@@ -340,9 +343,9 @@ export function RedactionPreviewPanel({
               </span>
               {previewResult && (
                 <Button
+                  className="text-sm [&_svg]:size-4"
                   aria-label={t('copyOutput')}
                   onClick={() => void copyOutput()}
-                  size="sm"
                   type="button"
                   variant="ghost"
                 >

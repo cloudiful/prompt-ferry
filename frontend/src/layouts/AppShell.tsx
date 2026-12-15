@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { AppShell as SharedAppShell, type NavItem } from '@cloudiful/ui'
 import { LogOut } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActionsContext } from '@/components/layout/HeaderActions'
 import { defaultNavPath, routeForPath, visibleNavSections } from '@/lib/nav'
 import { useAsyncAction } from '@/lib/use-async-action'
@@ -25,7 +25,7 @@ function WorkerLogoutButton({
   return (
     <Button
       aria-label={t('logout')}
-      className="pf-logout w-full justify-start"
+      className="[&_svg:not([class*='size-'])]:size-4 text-sm pf-logout w-full justify-start"
       disabled={disabled}
       onClick={onLogout}
       title={t('logout')}

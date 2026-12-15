@@ -1,4 +1,4 @@
-import { Input } from '@/components/ui/input'
+import { Input } from '@cloudiful/ui/controls'
 import { SettingsFieldRow } from '@/components/shared/SettingsFieldRow'
 import { useLocale } from '@/lib/i18n'
 import { normalizeServiceTier } from '@/admin-mappers/forms/endpoint'
@@ -21,6 +21,7 @@ export function ServiceTierOverrideField({
       htmlFor="endpoint-service-tier"
     >
       <Input
+        className="w-full md:text-sm"
         id="endpoint-service-tier"
         onChange={(event) =>
           onChange(normalizeServiceTier(event.currentTarget.value))

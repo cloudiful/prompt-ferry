@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -208,6 +208,7 @@ export function UsageSessionRoutingSection({
               </SelectContent>
             </Select>
             <Button
+              className="text-sm"
               disabled={pending || loading || !endpointId}
               onClick={() =>
                 onSave(
@@ -217,7 +218,6 @@ export function UsageSessionRoutingSection({
                     : endpointKeyId,
                 )
               }
-              size="sm"
               type="button"
             >
               {showSave && (
@@ -229,9 +229,9 @@ export function UsageSessionRoutingSection({
               {t('setOverride')}
             </Button>
             <Button
+              className="text-sm"
               disabled={pending || loading || !override}
               onClick={onClear}
-              size="sm"
               type="button"
               variant="outline"
             >
@@ -244,9 +244,9 @@ export function UsageSessionRoutingSection({
               {t('clearOverride')}
             </Button>
             <Button
+              className="text-sm"
               disabled={pending || loading}
               onClick={onReset}
-              size="sm"
               type="button"
               variant="outline"
             >
