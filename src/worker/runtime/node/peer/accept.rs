@@ -14,11 +14,16 @@ use axum::response::{IntoResponse, Response};
 use tracing::warn;
 
 use super::auth;
+use super::security::{ACTION, Key, RESUME, SESSION, WIRE_LIMIT};
+use super::stream::Stream;
 use super::topology::{NodeRole, check_pairing};
 use super::transport::axum_peer_transport;
 use super::{PeerLinkContext, run_link};
-use crate::bridge::wire::BRIDGE_WS_MAX_FRAME_BYTES;
 use crate::worker::runtime::node::identity::NodeId;
+use axum::http::{Method, request::Parts};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::time::Duration;
+use tokio::sync::{Mutex, watch};
 
 /// Hand out the challenge of this node.
 ///
@@ -72,7 +77,29 @@ pub(crate) async fn peer_upgrade(
     context: Arc<PeerLinkContext>,
     request: axum::extract::Request,
 ) -> Response {
-    let (mut parts, _body) = request.into_parts();
+    let (mut parts, body) = request.into_parts();
+    if let Some(session) = parts.headers.get(SESSION) {
+        let Ok(id) = session.to_str() else {
+            return StatusCode::GONE.into_response();
+        };
+        let inbound = context.inbound.lock().await.get(id).cloned();
+        let Some(inbound) = inbound else {
+            return StatusCode::GONE.into_response();
+        };
+        return inbound
+            .resume(parts, body)
+            .await
+            .unwrap_or_else(IntoResponse::into_response);
+    }
+    if parts.method != Method::GET
+        && !(parts.method == Method::POST
+            && parts
+                .headers
+                .get(ACTION)
+                .is_some_and(|action| action == "open"))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let permit = match context.preauth.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
@@ -196,53 +223,65 @@ pub(crate) async fn peer_upgrade(
     // The upgrade itself is the last step: the proof of the peer is already
     // verified, so the websocket only carries the frames of an authenticated
     // peer.
-    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(upgrade) => upgrade,
-        Err(rejection) => {
-            drop(permit);
-            return rejection.into_response();
-        }
+    let key = Key::new(&verified.ticket, &remote_hello);
+    let (stream, reader, writer) = Stream::new();
+    let inbound = Arc::new(Inbound {
+        key,
+        stream,
+        generation: watch::channel(Some(0)).0,
+        socket: Mutex::new(()),
+        poll: Mutex::new(()),
+        push: Mutex::new(()),
+    });
+    let response = if parts.method == Method::GET {
+        let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+            Ok(upgrade) => upgrade,
+            Err(rejection) => return rejection.into_response(),
+        };
+        inbound.upgrade(upgrade, b"initial", false)
+    } else {
+        StatusCode::OK.into_response()
     };
-    let response = upgrade
-        .max_frame_size(BRIDGE_WS_MAX_FRAME_BYTES + super::wire::PEER_ENVELOPE_MAX_HEADER_BYTES)
-        .max_message_size(super::transport::peer_max_message_bytes())
-        .on_upgrade(move |socket| async move {
-            let (reader, writer) = axum_peer_transport(socket);
-            // The session is owned by the node, so the shutdown path can close
-            // it before the resources of the node are released. The upgrade
-            // callback waits for the session, because the connection lives as
-            // long as the session does.
-            let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-            let session_context = context.clone();
-            let session = tokio::spawn(async move {
-                tracing::info!(node_id = %remote.as_uuid(), direction = "inbound", "the peer link is established");
-                let started = std::time::Instant::now();
-                let result = run_link(
-                    &session_context,
-                    reader,
-                    writer,
-                    remote_hello,
-                    false,
-                    Some(permit),
-                )
-                .await;
-                let duration_ms = started.elapsed().as_millis() as u64;
-                match result {
-                    Err(err) => warn!(
-                        node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
-                        outcome = "error", category = super::dial::peer_error_category(&err),
-                        "the peer link ended"
-                    ),
-                    Ok(()) => tracing::info!(
-                        node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
-                        outcome = "clean", "the peer link ended"
-                    ),
-                }
-                let _ = done_tx.send(());
-            });
-            context.register_session(session).await;
-            let _ = done_rx.await;
-        });
+    {
+        let mut sessions = context.inbound.lock().await;
+        if context.is_stopping() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        sessions.insert(inbound.key.id().to_owned(), inbound.clone());
+    }
+    // The session is owned by the node, so the shutdown path can close
+    // it before the resources of the node are released. The upgrade
+    // callback waits for the session, because the connection lives as
+    // long as the session does.
+
+    let session_context = context.clone();
+    let session = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let result = async {
+            tokio::time::timeout(Duration::from_secs(12), inbound.stream.confirmed()).await??;
+            tracing::info!(node_id = %remote.as_uuid(), direction = "inbound", "the peer link is established");
+            run_link(&session_context, reader, writer, remote_hello, false, Some(permit)).await
+        }.await;
+        let duration_ms = started.elapsed().as_millis() as u64;
+        match result {
+            Err(err) => warn!(
+                node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
+                outcome = "error", category = super::dial::peer_error_category(&err),
+                "the peer link ended"
+            ),
+            Ok(()) => tracing::info!(
+                node_id = %remote.as_uuid(), direction = "inbound", duration_ms,
+                outcome = "clean", "the peer link ended"
+            ),
+        }
+        inbound.close();
+        session_context
+            .inbound
+            .lock()
+            .await
+            .remove(inbound.key.id());
+    });
+    context.register_session(session).await;
     // The confirmation travels in the response of the upgrade, so the dialer
     // can check that the node that answered is the node that owns the master
     // secret and that it answered this very handshake.
@@ -261,6 +300,118 @@ fn attach_confirmation(mut response: Response, confirmation: &str) -> Response {
         );
     }
     response
+}
+
+pub(super) struct Inbound {
+    key: Key,
+    stream: Arc<Stream>,
+    generation: watch::Sender<Option<u64>>,
+    socket: Mutex<()>,
+    poll: Mutex<()>,
+    push: Mutex<()>,
+}
+
+impl Inbound {
+    pub(super) fn close(&self) {
+        self.generation.send_replace(None);
+        self.stream.close();
+    }
+
+    fn upgrade(
+        self: &Arc<Self>,
+        upgrade: WebSocketUpgrade,
+        challenge: &[u8],
+        probe: bool,
+    ) -> Response {
+        let mut current = None;
+        self.generation.send_modify(|generation| {
+            current = generation.map(|n| n.wrapping_add(1));
+            *generation = current;
+        });
+        let mut changes = self.generation.subscribe();
+        let socket_key = self.key.socket(challenge);
+        let inbound = self.clone();
+        upgrade.max_frame_size(WIRE_LIMIT)
+            .max_message_size(WIRE_LIMIT)
+            .on_upgrade(move |socket| async move {
+                if current.is_none() || *changes.borrow_and_update() != current { return; }
+                tokio::select! {
+                    biased;
+                    _ = changes.changed() => (),
+                    _ = async {
+                        let _guard = inbound.socket.lock().await;
+                        let (reader, writer) = axum_peer_transport(socket);
+                        if let Err(error) = super::socket::drive(reader,writer,&inbound.stream,&socket_key,false,probe,None).await {
+                            warn!(probe, category = super::dial::peer_error_category(&error), "inbound peer websocket interrupted");
+                        }
+                    } => (),
+                }
+            })
+    }
+
+    async fn resume(
+        self: Arc<Self>,
+        mut parts: Parts,
+        body: axum::body::Body,
+    ) -> Result<Response, StatusCode> {
+        if parts.method == Method::GET {
+            let header = parts.headers.get(RESUME).ok_or(StatusCode::UNAUTHORIZED)?;
+            let decoded = STANDARD
+                .decode(header.as_bytes())
+                .map_err(|_| StatusCode::UNAUTHORIZED)?;
+            let probe = match self.key.open(7, &decoded).as_deref() {
+                Ok([0]) => false,
+                Ok([1]) => true,
+                _ => return Err(StatusCode::UNAUTHORIZED),
+            };
+            let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+                Ok(upgrade) => upgrade,
+                Err(rejection) => return Ok(rejection.into_response()),
+            };
+            let confirmation = STANDARD
+                .encode(self.key.wrap(8, &decoded))
+                .parse()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let mut response = self.upgrade(upgrade, &decoded, probe);
+            response.headers_mut().insert(RESUME, confirmation);
+            return Ok(response);
+        }
+        if parts.method != Method::POST {
+            return Err(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        let (kind, gate) = match parts.headers.get(ACTION).map(|h| h.as_bytes()) {
+            Some(b"poll") => (1, &self.poll),
+            Some(b"push") => (2, &self.push),
+            _ => return Err(StatusCode::BAD_REQUEST),
+        };
+        let _guard = gate.try_lock().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let body = axum::body::to_bytes(body, WIRE_LIMIT)
+                .await
+                .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            let packet = self
+                .key
+                .open(kind, &body)
+                .map_err(|_| StatusCode::UNAUTHORIZED)?;
+            self.stream
+                .ingest(&packet)
+                .await
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            let reply = if kind == 1 {
+                let (packet, _) = self
+                    .stream
+                    .packet(None, Duration::from_secs(5))
+                    .await
+                    .map_err(|_| StatusCode::GONE)?;
+                self.key.wrap(3, &packet)
+            } else {
+                self.key.wrap(4, &self.stream.ack().await)
+            };
+            Ok(reply.into_response())
+        })
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    }
 }
 
 #[cfg(test)]

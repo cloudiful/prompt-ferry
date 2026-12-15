@@ -360,10 +360,13 @@ impl NodeDbRuntime {
         let app = app
             .route(
                 NODE_ENDPOINT_PATH,
-                axum::routing::get(move |request: axum::extract::Request| {
-                    let context = upgrade_context.clone();
-                    async move { peer_upgrade(context, request).await }
-                }),
+                axum::routing::on(
+                    axum::routing::MethodFilter::GET.or(axum::routing::MethodFilter::POST),
+                    move |request: axum::extract::Request| {
+                        let context = upgrade_context.clone();
+                        async move { peer_upgrade(context, request).await }
+                    },
+                ),
             )
             .route(
                 peer::CHALLENGE_PATH,

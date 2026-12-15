@@ -7,16 +7,21 @@
 //! jitter, so a peer that is not up yet does not turn into a busy loop, and a
 //! fleet of nodes does not dial in lockstep.
 
+mod adaptive;
+
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::{poll, security::Key, socket, stream::Stream};
 use anyhow::{Context, anyhow};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures::StreamExt;
 use rand::RngExt;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
-use tokio_rustls::{TlsConnector, client::TlsStream};
+use tokio_rustls::TlsConnector;
+use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tracing::{info, warn};
@@ -176,6 +181,7 @@ pub(crate) async fn run_peer_dialer(
     tls: Option<Arc<rustls::ClientConfig>>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut policy = adaptive::Policy::default();
     let mut attempt: u32 = 0;
     let mut recovering_since = std::time::Instant::now();
     loop {
@@ -185,28 +191,18 @@ pub(crate) async fn run_peer_dialer(
         // The establishment of the link is bounded; the admitted session runs
         // outside that deadline and is closed by the cooperative stop of the
         // node, so a healthy link is never dropped by a timeout.
-        let outcome = if target.secure {
-            Box::pin(establish_and_run_peer(
-                &context,
-                establish_peer_secure(&context, &target, tls.as_ref()),
-                DIAL_ATTEMPT_TIMEOUT,
-                Some((&target, recovering_since)),
-                &mut shutdown,
-            ))
-            .await
-        } else {
-            Box::pin(establish_and_run_peer(
-                &context,
-                establish_peer_plain(&context, &target),
-                DIAL_ATTEMPT_TIMEOUT,
-                Some((&target, recovering_since)),
-                &mut shutdown,
-            ))
-            .await
-        };
+        let outcome = Box::pin(policy.run(
+            &context,
+            &target,
+            tls.as_ref(),
+            recovering_since,
+            &mut shutdown,
+        ))
+        .await;
         let stopping = *shutdown.borrow() || shutdown.has_changed().is_err();
         let active = outcome.as_ref().map_or(Duration::ZERO, |end| end.active);
         let (next, delay) = next_retry(attempt, active);
+        let delay = delay.max(policy.remaining_pause());
         let retry_ms = (!stopping).then_some(delay.as_millis() as u64);
         let retry_attempt = (!stopping).then_some(next);
         match outcome {
@@ -369,12 +365,12 @@ struct PeerProof {
 async fn prepare_peer(
     context: &Arc<PeerLinkContext>,
     target: &PeerTarget,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    client: &reqwest::Client,
 ) -> anyhow::Result<PeerProof> {
     // The peer proves that it shares the master secret before the websocket
     // starts: the challenge carries its sealed hello, so the master secret
     // never travels.
-    let challenge = fetch_challenge(target, tls).await?;
+    let challenge = fetch_challenge(target, client).await?;
     let local_hello = context.identity.hello();
     let sealed_ticket = challenge.ticket.clone();
     let (proof, ticket) = auth::build_proof(
@@ -421,25 +417,10 @@ fn upgrade_request(
 /// The establishment owns the transport and the validated metadata of the
 /// peer, and nothing else: the topology of the link is admitted by the caller
 /// after the establishment succeeded.
-async fn establish_peer_plain(
-    context: &Arc<PeerLinkContext>,
-    target: &PeerTarget,
-) -> anyhow::Result<
-    EstablishedPeer<TungstenitePeerReader<TcpStream>, TungstenitePeerWriter<TcpStream>>,
-> {
-    let prepared = prepare_peer(context, target, None).await?;
-    let request = upgrade_request(target, &prepared.sealed_ticket, &prepared.proof)?;
-    let stream = TcpStream::connect((target.host.as_str(), target.port))
+async fn establish_peer_plain(target: &PeerTarget) -> anyhow::Result<TcpStream> {
+    TcpStream::connect((target.host.as_str(), target.port))
         .await
-        .context("the peer connection failed")?;
-    upgrade_and_verify(
-        context,
-        request,
-        stream,
-        &prepared.local_hello,
-        &prepared.ticket,
-    )
-    .await
+        .context("the peer connection failed")
 }
 
 /// Establish the peer link over a TLS connection.
@@ -447,37 +428,19 @@ async fn establish_peer_plain(
 /// The challenge and the websocket use the same client identity and the same
 /// trust anchor, so the peer is reached exactly like the websocket link.
 async fn establish_peer_secure(
-    context: &Arc<PeerLinkContext>,
     target: &PeerTarget,
     tls: Option<&Arc<rustls::ClientConfig>>,
-) -> anyhow::Result<
-    EstablishedPeer<
-        TungstenitePeerReader<TlsStream<TcpStream>>,
-        TungstenitePeerWriter<TlsStream<TcpStream>>,
-    >,
-> {
+) -> anyhow::Result<tokio_rustls::client::TlsStream<TcpStream>> {
     let tls = tls.ok_or_else(|| {
         anyhow!("the peer link is secured but no client trust anchor is configured")
     })?;
-    let prepared = prepare_peer(context, target, Some(tls)).await?;
-    let request = upgrade_request(target, &prepared.sealed_ticket, &prepared.proof)?;
-    let stream = TcpStream::connect((target.host.as_str(), target.port))
-        .await
-        .context("the peer connection failed")?;
+    let stream = establish_peer_plain(target).await?;
     let server_name = ServerName::try_from(target.host.clone())
         .map_err(|_| anyhow!("the peer host is not a valid TLS server name"))?;
-    let stream = TlsConnector::from(tls.clone())
+    TlsConnector::from(tls.clone())
         .connect(server_name, stream)
         .await
-        .context("the peer TLS handshake failed")?;
-    upgrade_and_verify(
-        context,
-        request,
-        stream,
-        &prepared.local_hello,
-        &prepared.ticket,
-    )
-    .await
+        .context("the peer TLS handshake failed")
 }
 
 /// Upgrade the connection and verify the confirmation of the peer.
@@ -485,35 +448,29 @@ async fn establish_peer_secure(
 /// The confirmation is checked in the response of the actual upgrade, before
 /// the topology of the peer is admitted and before a single business frame is
 /// sent.
-async fn upgrade_and_verify<S>(
-    context: &Arc<PeerLinkContext>,
+async fn upgrade_and_verify(
+    target: &PeerTarget,
+    tls: Option<&Arc<rustls::ClientConfig>>,
     request: tokio_tungstenite::tungstenite::http::Request<()>,
-    stream: S,
-    local_hello: &Hello,
-    ticket: &auth::ChallengeTicket,
-) -> anyhow::Result<EstablishedPeer<TungstenitePeerReader<S>, TungstenitePeerWriter<S>>>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let config = super::transport::peer_socket_config();
-    let (socket, response) =
-        tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-            .await
-            .context("the peer websocket handshake failed")?;
+    verify: impl FnOnce(&axum::http::HeaderMap) -> anyhow::Result<()>,
+) -> anyhow::Result<adaptive::Socket> {
+    let stream = if target.secure {
+        MaybeTlsStream::Rustls(establish_peer_secure(target, tls).await?)
+    } else {
+        MaybeTlsStream::Plain(establish_peer_plain(target).await?)
+    };
+    let mut config = super::transport::peer_socket_config();
+    config.max_message_size = Some(super::security::WIRE_LIMIT);
+    config.max_frame_size = config.max_message_size;
+    let upgrade = tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await;
+    if let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = &upgrade {
+        adaptive::check_rate(response.status(), response.headers())?;
+    }
+    let (socket, response) = upgrade.context("the peer websocket handshake failed")?;
     // The socket is dropped when the confirmation is missing or wrong, so an
     // unverified peer never carries a business frame.
-    verify_upgrade_confirmation(
-        response.headers(),
-        &context.identity.manager,
-        local_hello,
-        ticket,
-    )?;
-    let (reader, writer) = tungstenite_peer_transport(socket);
-    Ok(EstablishedPeer {
-        reader,
-        writer,
-        remote_hello: ticket.server_hello.clone(),
-    })
+    verify(response.headers())?;
+    Ok(tungstenite_peer_transport(socket))
 }
 
 /// Fetch the challenge of a peer.
@@ -523,12 +480,9 @@ where
 /// The body of the answer is bounded, the whole request has a timeout, and
 /// redirects are refused: the request never leaves the origin of the peer, so
 /// the client identity is never offered to another host.
-async fn fetch_challenge(
-    target: &PeerTarget,
-    tls: Option<&Arc<rustls::ClientConfig>>,
-) -> anyhow::Result<Challenge> {
-    let url = target.challenge_url()?;
+fn http_client(tls: Option<&Arc<rustls::ClientConfig>>) -> anyhow::Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
+        .no_gzip()
         .timeout(CHALLENGE_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy();
@@ -537,14 +491,20 @@ async fn fetch_challenge(
         // client certificate of this node and the trust anchor of the peer.
         builder = builder.tls_backend_preconfigured((**tls).clone());
     }
-    let client = builder
-        .build()
-        .map_err(|err| anyhow!("failed to build the peer challenge client: {err}"))?;
+    Ok(builder.build()?)
+}
+
+async fn fetch_challenge(
+    target: &PeerTarget,
+    client: &reqwest::Client,
+) -> anyhow::Result<Challenge> {
+    let url = target.challenge_url()?;
     let response = client
         .get(&url)
         .send()
         .await
         .context("the peer challenge request failed")?;
+    adaptive::check_rate(response.status(), response.headers())?;
     if !challenge_status_ok(response.status()) {
         anyhow::bail!(
             "the peer refused the challenge request with status {}",
