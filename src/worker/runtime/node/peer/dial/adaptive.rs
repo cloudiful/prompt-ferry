@@ -40,7 +40,7 @@ pub(super) fn check_rate(status: StatusCode, headers: &HeaderMap) -> anyhow::Res
         .and_then(poll::retry_after);
     if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() && delay.is_some() {
         return Err(poll::RateLimited {
-            retry_after: delay.unwrap_or(Duration::from_secs(30)),
+            retry_after: poll::with_jitter(delay.unwrap_or(Duration::from_secs(30))),
         }
         .into());
     }

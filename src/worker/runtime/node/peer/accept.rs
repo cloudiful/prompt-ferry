@@ -400,7 +400,7 @@ impl Inbound {
             let reply = if kind == 1 {
                 let (packet, _) = self
                     .stream
-                    .packet(None, Duration::from_secs(5))
+                    .packet(None, Duration::from_secs(10))
                     .await
                     .map_err(|_| StatusCode::GONE)?;
                 self.key.wrap(3, &packet)

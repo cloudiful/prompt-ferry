@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Result, bail, ensure};
+use rand::RngExt;
 use reqwest::{Client, StatusCode, header};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -10,7 +11,22 @@ use super::security::{ACTION, Key, SESSION, WIRE_LIMIT};
 use super::stream::Stream;
 
 const STALL: Duration = Duration::from_secs(45);
-const PACE: Duration = Duration::from_millis(250);
+const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+
+pub(super) fn with_jitter(delay: Duration) -> Duration {
+    let max_ms = (delay.as_millis() / 5).min(200) as u64;
+    delay.saturating_add(Duration::from_millis(rand::rng().random_range(0..=max_ms)))
+}
+
+fn packet_pace(packet: &[u8]) -> Duration {
+    if packet.len() >= 32 * 1024 {
+        Duration::from_millis(40)
+    } else if super::stream::has_data(packet) {
+        Duration::from_millis(100)
+    } else {
+        with_jitter(Duration::from_secs(1))
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct RateLimited {
@@ -80,7 +96,7 @@ impl Session<'_> {
     }
 
     async fn exchange(&self, action: &str, push: bool) -> Result<()> {
-        let mut backoff = PACE;
+        let mut backoff = INITIAL_BACKOFF;
         loop {
             let (payload, end) = if push {
                 let (packet, end) = self.stream.packet(None, Duration::ZERO).await?;
@@ -108,18 +124,14 @@ impl Session<'_> {
                     self.stream.ingest(&packet).await?;
                     self.stream.transport.polled();
                     if push && packet[..8] < end.to_be_bytes()[..] {
-                        warn!(action, ?backoff, "peer HTTP push not acknowledged");
-                        (backoff, false)
+                        let delay = with_jitter(backoff);
+                        warn!(action, ?delay, "peer HTTP push not acknowledged");
+                        (delay, false)
                     } else {
-                        if backoff != PACE {
+                        if backoff != INITIAL_BACKOFF {
                             info!(action, "peer HTTP exchange recovered");
                         }
-                        let bytes = if push { payload.len() } else { packet.len() };
-                        let pace = if bytes >= 32 * 1024 {
-                            Duration::from_millis(40)
-                        } else {
-                            PACE
-                        };
+                        let pace = packet_pace(if push { &payload } else { &packet });
                         sleep_until(start + pace).await;
                         return Ok(());
                     }
@@ -132,6 +144,7 @@ impl Session<'_> {
                             Duration::ZERO
                         }
                     }));
+                    let delay = with_jitter(delay);
                     warn!(
                         action,
                         status = status.as_u16(),
@@ -144,8 +157,9 @@ impl Session<'_> {
                     )
                 }
                 Err(error) if error.is::<reqwest::Error>() => {
-                    warn!(action, ?backoff, "retrying peer HTTP transport failure");
-                    (backoff, false)
+                    let delay = with_jitter(backoff);
+                    warn!(action, ?delay, "retrying peer HTTP transport failure");
+                    (delay, false)
                 }
                 Err(error) => return Err(error),
             };
@@ -170,7 +184,11 @@ impl Session<'_> {
             .header(SESSION, self.key.id())
             .header(ACTION, action)
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .timeout(Duration::from_secs(12))
+            .timeout(if action == "poll" {
+                Duration::from_secs(17)
+            } else {
+                Duration::from_secs(12)
+            })
             .body(body)
             .send()
             .await?;
