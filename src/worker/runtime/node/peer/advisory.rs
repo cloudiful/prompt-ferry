@@ -15,6 +15,7 @@ pub(super) const PREFIX: &[u8] = b"\xffpf64-advisory-v1\0";
 const LIMIT: usize = 16 * 1024;
 
 pub(super) struct Edge {
+    configured_transport: crate::config::PeerTransport,
     pub(super) metrics: Arc<PeerMetrics>,
     machine: Option<NodeMachine>,
     version: Option<String>,
@@ -30,6 +31,7 @@ fn version_ok(v: &str) -> bool {
 impl Edge {
     pub(super) fn new(hello: &Hello) -> Self {
         Self {
+            configured_transport: hello.transport,
             metrics: Arc::new(PeerMetrics::new(Vec::new())),
             machine: hello.machine.clone(),
             version: version_ok(&hello.runtime_version).then(|| hello.runtime_version.clone()),
@@ -41,6 +43,7 @@ impl Edge {
         NodeLinkSample {
             runtime_version: self.version.clone(),
             transport: transport.map(str::to_owned),
+            configured_transport: Some(self.configured_transport),
             frames_in: h.frames_in,
             frames_out: h.frames_out,
             bytes_in: h.bytes_in,

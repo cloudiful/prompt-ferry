@@ -72,5 +72,5 @@ resolve() {
 export_dev_env() {
   export PROMPT_FERRY__LOG_LEVEL="$(resolve PROMPT_FERRY__LOG_LEVEL info)"
   export PROMPT_FERRY__BIND="$(resolve PROMPT_FERRY__BIND 127.0.0.1:8787)"
-  export PROMPT_FERRY__PEER_URLS="$(resolve PROMPT_FERRY__PEER_URLS '[]')"
+  export PROMPT_FERRY__PEERS="$(resolve PROMPT_FERRY__PEERS '[]')"
 }

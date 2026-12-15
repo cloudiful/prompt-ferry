@@ -5744,6 +5744,10 @@ components:
           type: integer
           format: int64
           minimum: 0
+        configured_transport:
+          oneOf:
+          - $ref: '#/components/schemas/PeerTransport'
+          - type: 'null'
         connected_duration_ms:
           type: integer
           format: int64
@@ -5845,6 +5849,10 @@ components:
           type: integer
           format: int64
           minimum: 0
+        configured_transport:
+          oneOf:
+          - $ref: '#/components/schemas/PeerTransport'
+          - type: 'null'
         connected_duration_ms:
           type: integer
           format: int64
@@ -6270,6 +6278,12 @@ components:
           - integer
           - 'null'
           format: int32
+    PeerTransport:
+      type: string
+      enum:
+      - auto
+      - websocket
+      - http_polling
     PriceVersion:
       type: object
       required:

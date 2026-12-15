@@ -35,9 +35,9 @@ use crate::worker::runtime::node::identity::NodeId;
 /// configured yet.
 pub(crate) async fn run_edge_node(config: NodeConfig, node_id: NodeId) -> anyhow::Result<()> {
     let targets = config
-        .peer_urls
+        .peers
         .iter()
-        .map(|peer_url| PeerTarget::parse(peer_url))
+        .map(PeerTarget::from_config)
         .collect::<anyhow::Result<Vec<_>>>()?;
     let manager = config.secret_manager()?;
     let identity = NodeIdentity {

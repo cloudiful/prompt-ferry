@@ -485,7 +485,10 @@ impl PeerLinkContext {
                     runtime_version: hello.runtime_version.clone(),
                     protocol_version: hello.protocol_version.to_string(),
                     connected_at: Some(chrono::Utc::now()),
-                    health: Default::default(),
+                    health: crate::worker_admin_types::NodePeerHealth {
+                        configured_transport: Some(hello.transport),
+                        ..Default::default()
+                    },
                 },
             );
         }

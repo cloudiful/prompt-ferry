@@ -210,9 +210,20 @@ function Metrics({ link }: { link: Link }) {
   const directQueue = link.to.has_database && !link.observed
   return (
     <>
-      {(link.state === 'past' || link.state === 'offline') && (
-        <Fact label={t('nodeTransport')}>{transport(link)}</Fact>
-      )}
+      <Fact label={t('nodeConfiguredTransport')}>
+        {h?.configured_transport === 'auto'
+          ? t('nodeAuto')
+          : h?.configured_transport === 'websocket'
+            ? 'WebSocket'
+            : h?.configured_transport === 'http_polling'
+              ? t('nodePolling')
+              : t('nodeUnknown')}
+      </Fact>
+      <Fact label={t('nodeTransport')}>
+        {h?.transport === 'http_polling' && h.configured_transport === 'auto'
+          ? t('nodePollingFallback')
+          : transport(link)}
+      </Fact>
       {link.forwarded && (
         <Fact label={t('nodeObserved')}>{timestamp(link.forwarded)}</Fact>
       )}

@@ -1250,6 +1250,7 @@ export type NodeCoordinationState = {
 export type NodeLinkSample = {
     bytes_in: number;
     bytes_out: number;
+    configured_transport?: PeerTransport | null;
     connected_duration_ms: number;
     frames_in: number;
     frames_out: number;
@@ -1278,6 +1279,7 @@ export type NodeMachine = {
 export type NodePeerHealth = {
     bytes_in: number;
     bytes_out: number;
+    configured_transport?: PeerTransport | null;
     connected_duration_ms: number;
     disconnect_count: number;
     frames_in: number;
@@ -1451,6 +1453,8 @@ export type OpencodeGoWindowUsage = {
     resets_at?: string | null;
     status?: number | null;
 };
+
+export type PeerTransport = 'auto' | 'websocket' | 'http_polling';
 
 export type PriceVersion = {
     rate: ModelRate;

@@ -42,6 +42,7 @@ pub struct NodePeerSummary {
 #[derive(Clone, Default, Serialize, serde::Deserialize, ToSchema)]
 pub struct NodePeerHealth {
     pub transport: Option<String>,
+    pub configured_transport: Option<crate::config::PeerTransport>,
     pub frames_in: u64,
     pub frames_out: u64,
     pub bytes_in: u64,
@@ -70,6 +71,7 @@ pub struct NodeReportedLink {
 pub struct NodeLinkSample {
     pub runtime_version: Option<String>,
     pub transport: Option<String>,
+    pub configured_transport: Option<crate::config::PeerTransport>,
     pub frames_in: u64,
     pub frames_out: u64,
     pub bytes_in: u64,

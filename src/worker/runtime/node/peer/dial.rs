@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tracing::{info, warn};
 
-use crate::config::normalize_peer_url;
+use crate::config::{PeerConfig, PeerTransport, normalize_peer_url};
 use crate::relay_secrets::RelaySecretManager;
 
 use super::auth::{self, Challenge};
@@ -63,6 +63,7 @@ const DIAL_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(20);
 /// independently of the TLS mode of the local listener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PeerTarget {
+    transport: PeerTransport,
     /// The normalized peer URL.
     pub(crate) url: String,
     /// The host of the peer.
@@ -76,6 +77,13 @@ pub(crate) struct PeerTarget {
 }
 
 impl PeerTarget {
+    pub(crate) fn from_config(peer: &PeerConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            transport: peer.transport,
+            ..Self::parse(&peer.url)?
+        })
+    }
+
     /// Build the target of a peer URL.
     pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
         let canonical = normalize_peer_url(value)?;
@@ -89,6 +97,7 @@ impl PeerTarget {
         let port = parsed.port().unwrap_or(if secure { 443 } else { 80 });
         let path = parsed.path().to_string();
         Ok(Self {
+            transport: PeerTransport::Auto,
             url: canonical,
             host,
             port,
@@ -371,7 +380,8 @@ async fn prepare_peer(
     // starts: the challenge carries its sealed hello, so the master secret
     // never travels.
     let challenge = fetch_challenge(target, client).await?;
-    let local_hello = context.identity.hello();
+    let mut local_hello = context.identity.hello();
+    local_hello.transport = target.transport;
     let sealed_ticket = challenge.ticket.clone();
     let (proof, ticket) = auth::build_proof(
         &context.identity.manager,

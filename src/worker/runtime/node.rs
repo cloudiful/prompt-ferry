@@ -131,9 +131,9 @@ impl NodeDbRuntime {
             .build()
             .context("failed to build upstream HTTP client")?;
 
-        let mut prepared_peers = Vec::with_capacity(self.config.peer_urls.len());
-        for peer_url in &self.config.peer_urls {
-            let target = PeerTarget::parse(peer_url)?;
+        let mut prepared_peers = Vec::with_capacity(self.config.peers.len());
+        for peer in &self.config.peers {
+            let target = PeerTarget::from_config(peer)?;
             let peer_tls = if target.secure {
                 Some(tls::node_client_config(&self.config)?)
             } else {

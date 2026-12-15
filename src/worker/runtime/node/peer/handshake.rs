@@ -37,6 +37,7 @@ const CHALLENGE_BYTES: usize = 32;
 /// The hello of a node: who it is, what it can do and a fresh challenge.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hello {
+    pub transport: crate::config::PeerTransport,
     #[serde(skip)]
     pub machine: Option<crate::worker_admin_types::NodeMachine>,
     #[serde(skip)]
@@ -62,6 +63,7 @@ pub struct Hello {
 impl PartialEq for Hello {
     fn eq(&self, other: &Self) -> bool {
         self.node_id == other.node_id
+            && self.transport == other.transport
             && self.has_database == other.has_database
             && self.runtime_version == other.runtime_version
             && self.protocol_version == other.protocol_version
@@ -94,6 +96,7 @@ impl Hello {
         Self {
             node_id,
             has_database,
+            transport: Default::default(),
             runtime_version: runtime_version.into(),
             protocol_version,
             envelope_version: PEER_ENVELOPE_VERSION,
