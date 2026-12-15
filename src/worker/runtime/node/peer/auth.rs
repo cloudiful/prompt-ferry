@@ -106,6 +106,14 @@ pub struct VerifiedPeer {
 struct Ticket {
     /// The hello of the node that issued the ticket.
     hello: Hello,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::super::machine::deserialize"
+    )]
+    machine: Option<crate::worker_admin_types::NodeMachine>,
+    #[serde(default)]
+    advisory_v1: bool,
     /// The startup epoch of the node that issued the ticket.
     epoch: String,
     /// The one-time nonce of the ticket.
@@ -121,6 +129,14 @@ struct Ticket {
 struct Proof {
     /// The hello of the peer that proved the master secret.
     hello: Hello,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::super::machine::deserialize"
+    )]
+    machine: Option<crate::worker_admin_types::NodeMachine>,
+    #[serde(default)]
+    advisory_v1: bool,
     /// The transcript of both hellos.
     transcript: String,
 }
@@ -209,6 +225,8 @@ pub fn issue_challenge(
     let mut nonce = [0_u8; 16];
     rand::rng().fill_bytes(&mut nonce);
     let ticket = Ticket {
+        machine: hello.machine.clone(),
+        advisory_v1: true,
         hello: hello.clone(),
         epoch: epoch.to_string(),
         nonce: STANDARD.encode(nonce),
@@ -237,8 +255,10 @@ pub fn open_challenge(
     if ticket.hello != challenge.server_hello {
         anyhow::bail!("the peer challenge does not match its ticket");
     }
+    let mut server_hello = ticket.hello.with_machine(ticket.machine);
+    server_hello.advisory_session = ticket.advisory_v1.then(|| ticket.nonce.clone());
     Ok(ChallengeTicket {
-        server_hello: ticket.hello,
+        server_hello,
         nonce: ticket.nonce,
         epoch: ticket.epoch,
         expires_at_ms: ticket.expires_at_ms,
@@ -261,6 +281,8 @@ pub fn build_proof(
     let ticket = open_challenge(manager, challenge, now)?;
     check_hello(&ticket.server_hello, local_hello)?;
     let proof = Proof {
+        machine: local_hello.machine.clone(),
+        advisory_v1: true,
         hello: local_hello.clone(),
         transcript: canonical_transcript(local_hello, &ticket.server_hello),
     };
@@ -298,8 +320,10 @@ pub fn verify_peer(
     }
     check_hello(&proof.hello, local_hello)?;
     replay.consume(&ticket.nonce, ticket.expires_at_ms)?;
+    let mut hello = proof.hello.with_machine(proof.machine);
+    hello.advisory_session = proof.advisory_v1.then(|| ticket.nonce.clone());
     Ok(VerifiedPeer {
-        hello: proof.hello,
+        hello,
         ticket: ChallengeTicket {
             server_hello: ticket.hello,
             nonce: ticket.nonce,
@@ -429,7 +453,10 @@ fn check_hello(remote: &Hello, local: &Hello) -> anyhow::Result<()> {
 }
 
 /// Seal a payload under the master secret.
-fn seal<T: Serialize>(manager: &RelaySecretManager, payload: &T) -> anyhow::Result<String> {
+pub(super) fn seal<T: Serialize>(
+    manager: &RelaySecretManager,
+    payload: &T,
+) -> anyhow::Result<String> {
     let plaintext = serde_json::to_string(payload)
         .map_err(|_| anyhow::anyhow!("failed to encode the payload"))?;
     let envelope = manager
@@ -444,7 +471,7 @@ fn seal<T: Serialize>(manager: &RelaySecretManager, payload: &T) -> anyhow::Resu
 }
 
 /// Open a payload that was sealed under the master secret.
-fn open<T: DeserializeOwned>(
+pub(super) fn open<T: DeserializeOwned>(
     manager: &RelaySecretManager,
     encoded: &str,
 ) -> anyhow::Result<(T, EncryptedSecretEnvelope)> {
@@ -514,6 +541,8 @@ mod tests {
         let proof = super::seal(
             &manager(9),
             &super::Proof {
+                machine: None,
+                advisory_v1: false,
                 hello: client,
                 transcript: super::canonical_transcript(&hello(2, false), &server),
             },
@@ -631,6 +660,8 @@ mod tests {
         let proof = super::seal(
             &manager(7),
             &super::Proof {
+                machine: None,
+                advisory_v1: false,
                 hello: server.clone(),
                 transcript: super::canonical_transcript(&server, &server),
             },
@@ -739,6 +770,8 @@ mod tests {
                 let proof = super::seal(
                     &manager(7),
                     &super::Proof {
+                        machine: None,
+                        advisory_v1: false,
                         transcript: super::canonical_transcript(&incompatible, &server),
                         hello: incompatible,
                     },
@@ -787,6 +820,8 @@ mod tests {
                 let proof = super::seal(
                     &manager(7),
                     &super::Proof {
+                        machine: None,
+                        advisory_v1: false,
                         hello: client.clone(),
                         transcript: super::canonical_transcript(&altered_client, &altered_server),
                     },
@@ -881,6 +916,8 @@ mod tests {
         let epoch = startup_epoch();
         let now = now_ms();
         let ticket = super::Ticket {
+            machine: None,
+            advisory_v1: false,
             hello: server,
             epoch: epoch.clone(),
             nonce: "nonce".to_string(),
@@ -892,6 +929,8 @@ mod tests {
             "a ticket cannot claim to live longer than the challenge lifetime"
         );
         let future = super::Ticket {
+            machine: None,
+            advisory_v1: false,
             hello: hello(1, true),
             epoch: epoch.clone(),
             nonce: "nonce".to_string(),

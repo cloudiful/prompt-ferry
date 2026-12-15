@@ -35,8 +35,12 @@ pub const CONFIRMATION_TRANSCRIPT_VERSION: &str = "pf64-peer-confirmation-v1";
 const CHALLENGE_BYTES: usize = 32;
 
 /// The hello of a node: who it is, what it can do and a fresh challenge.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hello {
+    #[serde(skip)]
+    pub machine: Option<crate::worker_admin_types::NodeMachine>,
+    #[serde(skip)]
+    pub advisory_session: Option<String>,
     /// The persistent identity of the node.
     pub node_id: Uuid,
     /// Whether the node is the database node of its star.
@@ -55,7 +59,29 @@ pub struct Hello {
     pub challenge: String,
 }
 
+impl PartialEq for Hello {
+    fn eq(&self, other: &Self) -> bool {
+        self.node_id == other.node_id
+            && self.has_database == other.has_database
+            && self.runtime_version == other.runtime_version
+            && self.protocol_version == other.protocol_version
+            && self.envelope_version == other.envelope_version
+            && self.bridge_wire_version == other.bridge_wire_version
+            && self.challenge == other.challenge
+    }
+}
+
+impl Eq for Hello {}
+
 impl Hello {
+    pub(super) fn with_machine(
+        mut self,
+        machine: Option<crate::worker_admin_types::NodeMachine>,
+    ) -> Self {
+        self.machine = machine;
+        self
+    }
+
     /// Build a hello with a fresh random challenge.
     pub fn new(
         node_id: Uuid,
@@ -73,6 +99,8 @@ impl Hello {
             envelope_version: PEER_ENVELOPE_VERSION,
             bridge_wire_version: BRIDGE_WIRE_VERSION,
             challenge: STANDARD.encode(challenge),
+            machine: None,
+            advisory_session: None,
         }
     }
 }

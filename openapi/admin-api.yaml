@@ -5482,6 +5482,105 @@ components:
         total:
           type: integer
           format: int64
+    NodeMachine:
+      type: object
+      properties:
+        hostname:
+          type:
+          - string
+          - 'null'
+        os:
+          type:
+          - string
+          - 'null'
+        os_version:
+          type:
+          - string
+          - 'null'
+    NodePeerHealth:
+      type: object
+      required:
+      - frames_in
+      - frames_out
+      - bytes_in
+      - bytes_out
+      - connected_duration_ms
+      - disconnect_count
+      - indirect_origins
+      properties:
+        bytes_in:
+          type: integer
+          format: int64
+          minimum: 0
+        bytes_out:
+          type: integer
+          format: int64
+          minimum: 0
+        connected_duration_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        disconnect_count:
+          type: integer
+          format: int64
+          minimum: 0
+        frames_in:
+          type: integer
+          format: int64
+          minimum: 0
+        frames_out:
+          type: integer
+          format: int64
+          minimum: 0
+        indirect_origins:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePeerOrigin'
+        last_disconnected_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        last_received_age_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        reconnect_gap_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        rtt_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        send_queue_used:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+    NodePeerOrigin:
+      type: object
+      required:
+      - node_id
+      - last_seen_at
+      properties:
+        last_seen_at:
+          type: string
+          format: date-time
+        machine:
+          oneOf:
+          - $ref: '#/components/schemas/NodeMachine'
+          - type: 'null'
+        node_id:
+          type: string
+          format: uuid
     NodePeerSummary:
       type: object
       required:
@@ -5489,6 +5588,7 @@ components:
       - has_database
       - runtime_version
       - protocol_version
+      - health
       properties:
         connected_at:
           type:
@@ -5497,6 +5597,12 @@ components:
           format: date-time
         has_database:
           type: boolean
+        health:
+          $ref: '#/components/schemas/NodePeerHealth'
+        machine:
+          oneOf:
+          - $ref: '#/components/schemas/NodeMachine'
+          - type: 'null'
         node_id:
           type: string
           format: uuid
@@ -5513,12 +5619,21 @@ components:
       - runtime_version
       - protocol_version
       - peers
+      - disconnected_peers
       properties:
+        disconnected_peers:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodePeerSummary'
         group_id:
           type: string
           format: uuid
         has_database:
           type: boolean
+        machine:
+          oneOf:
+          - $ref: '#/components/schemas/NodeMachine'
+          - type: 'null'
         node_id:
           type: string
           format: uuid

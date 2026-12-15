@@ -25,10 +25,21 @@ pub(super) async fn node_status(State(state): State<AdminState>, headers: Header
     };
     let status = status.lock().unwrap_or_else(|e| e.into_inner());
     let mut response = status.own.clone();
-    response.peers = status
-        .peers
-        .values()
-        .map(|(_, peer)| peer.clone())
+    let active = status.peers.values().cloned().collect::<Vec<_>>();
+    let inactive = status.inactive.clone();
+    drop(status);
+    response.peers = active
+        .into_iter()
+        .map(|(_, peer, metrics)| metrics.snapshot(peer))
+        .collect();
+    response.disconnected_peers = inactive
+        .into_iter()
+        .map(|(ended, mut peer)| {
+            if let Some(age) = &mut peer.health.last_received_age_ms {
+                *age += ended.elapsed().as_millis() as u64;
+            }
+            peer
+        })
         .collect();
     response.peers.sort_by_key(|peer| peer.node_id);
     Json(response).into_response()

@@ -1,25 +1,69 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result};
-use serde_json::Value;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 
-use crate::{db::StreamDeltaBatchingSettings, openai_compat::sse_event};
+use crate::db::StreamDeltaBatchingSettings;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct BatchingKey {
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TextDelta {
+    #[serde(rename = "type")]
     event_type: String,
     item_id: String,
-    output_index: i64,
-    content_index: i64,
+    output_index: u64,
+    content_index: u64,
+    delta: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    sequence_number: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    logprobs: Option<[(); 0]>,
 }
 
-#[derive(Debug, Clone)]
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(PartialEq)]
+struct Framing {
+    prefix: String,
+    ending: &'static str,
+}
+
 struct PendingEvent {
-    key: BatchingKey,
-    payload: Value,
-    delta: String,
-    last_sequence_number: Option<i64>,
-    started_at: Instant,
+    framing: Framing,
+    payload: TextDelta,
+    original: Option<Vec<u8>>,
+    chars: usize,
+    deadline: Instant,
+}
+
+impl PendingEvent {
+    fn accepts(&self, framing: &Framing, next: &TextDelta) -> bool {
+        let prev = &self.payload;
+        self.framing == *framing
+            && prev.event_type == next.event_type
+            && prev.item_id == next.item_id
+            && prev.output_index == next.output_index
+            && prev.content_index == next.content_index
+            && prev.logprobs == next.logprobs
+            && match (prev.sequence_number, next.sequence_number) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a < b,
+                _ => false,
+            }
+    }
 }
 
 pub struct StreamDeltaBatcher {
@@ -39,8 +83,8 @@ impl StreamDeltaBatcher {
         self.settings.enabled
     }
 
-    pub fn flush_window_ms(&self) -> u64 {
-        self.settings.flush_window_ms
+    pub fn deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|pending| pending.deadline)
     }
 
     pub fn flush_due(&mut self) -> Result<Vec<Vec<u8>>> {
@@ -50,7 +94,7 @@ impl StreamDeltaBatcher {
         if self
             .pending
             .as_ref()
-            .is_some_and(|pending| pending.started_at.elapsed() >= self.flush_window())
+            .is_some_and(|pending| pending.deadline <= Instant::now())
         {
             return self.flush_pending();
         }
@@ -63,65 +107,38 @@ impl StreamDeltaBatcher {
         }
 
         let mut output = self.flush_due()?;
-        let Some(event) = parse_sse_json_event(&chunk)? else {
+        let Some((framing, payload)) = parse_delta(&chunk) else {
             output.extend(self.flush_pending()?);
             output.push(chunk);
             return Ok(output);
         };
-
-        let Some((key, delta, sequence_number)) = extract_mergeable_text_delta(&event) else {
+        let chars = payload.delta.chars().count();
+        let boundary = (self.settings.flush_on_line_break && payload.delta.contains('\n'))
+            || (self.settings.flush_on_sentence_end && ends_with_sentence_boundary(&payload.delta));
+        if let Some(pending) = self.pending.as_mut()
+            && pending.accepts(&framing, &payload)
+        {
+            pending.payload.delta.push_str(&payload.delta);
+            pending.payload.sequence_number = payload.sequence_number;
+            pending.chars += chars;
+            pending.original = None;
+        } else {
             output.extend(self.flush_pending()?);
-            output.push(chunk);
-            return Ok(output);
-        };
-
-        match self.pending.as_mut() {
-            Some(pending) if pending.key == key => {
-                pending.delta.push_str(&delta);
-                if let Some(seq) = sequence_number {
-                    pending.last_sequence_number = Some(seq);
-                    if let Some(obj) = pending.payload.as_object_mut() {
-                        obj.insert("sequence_number".to_string(), serde_json::json!(seq));
-                    }
-                }
-                pending.payload["delta"] = Value::String(pending.delta.clone());
-                if should_flush_pending(&self.settings, &pending.delta) {
-                    output.extend(self.flush_pending()?);
-                }
-            }
-            Some(_) => {
-                output.extend(self.flush_pending()?);
-                self.pending = Some(PendingEvent {
-                    key,
-                    payload: event,
-                    delta,
-                    last_sequence_number: sequence_number,
-                    started_at: Instant::now(),
-                });
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| should_flush_pending(&self.settings, &pending.delta))
-                {
-                    output.extend(self.flush_pending()?);
-                }
-            }
-            None => {
-                self.pending = Some(PendingEvent {
-                    key,
-                    payload: event,
-                    delta,
-                    last_sequence_number: sequence_number,
-                    started_at: Instant::now(),
-                });
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| should_flush_pending(&self.settings, &pending.delta))
-                {
-                    output.extend(self.flush_pending()?);
-                }
-            }
+            self.pending = Some(PendingEvent {
+                framing,
+                payload,
+                chars,
+                original: Some(chunk),
+                deadline: Instant::now() + self.flush_window(),
+            });
+        }
+        if boundary
+            || self.pending.as_ref().is_some_and(|p| {
+                p.chars >= self.settings.max_buffer_chars
+                    || p.payload.delta.len() >= self.settings.max_buffer_bytes
+            })
+        {
+            output.extend(self.flush_pending()?);
         }
         Ok(output)
     }
@@ -131,17 +148,16 @@ impl StreamDeltaBatcher {
     }
 
     fn flush_pending(&mut self) -> Result<Vec<Vec<u8>>> {
-        let Some(mut pending) = self.pending.take() else {
+        let Some(pending) = self.pending.take() else {
             return Ok(Vec::new());
         };
-        if let Some(seq) = pending.last_sequence_number
-            && let Some(obj) = pending.payload.as_object_mut()
-        {
-            obj.insert("sequence_number".to_string(), serde_json::json!(seq));
+        if let Some(original) = pending.original {
+            return Ok(vec![original]);
         }
-        Ok(vec![
-            sse_event(&pending.payload).map_err(|err| anyhow::anyhow!(err.message))?,
-        ])
+        let mut bytes = pending.framing.prefix.into_bytes();
+        serde_json::to_writer(&mut bytes, &pending.payload)?;
+        bytes.extend_from_slice(pending.framing.ending.as_bytes());
+        Ok(vec![bytes])
     }
 
     fn flush_window(&self) -> Duration {
@@ -149,6 +165,52 @@ impl StreamDeltaBatcher {
     }
 }
 
+fn parse_delta(chunk: &[u8]) -> Option<(Framing, TextDelta)> {
+    let text = std::str::from_utf8(chunk).ok()?;
+    let (newline, ending) = if text.ends_with("\r\n\r\n") {
+        ("\r\n", "\r\n\r\n")
+    } else {
+        ("\n", "\n\n")
+    };
+    let record = text.strip_suffix(ending)?;
+    let (name, data) = if let Some(named) = record.strip_prefix("event:") {
+        let (name, data) = named.split_once(newline)?;
+        (Some(name.strip_prefix(' ').unwrap_or(name)), data)
+    } else {
+        (None, record)
+    };
+    let data = data.strip_prefix("data:")?;
+    let json = data.strip_prefix(' ').unwrap_or(data);
+    if !json.starts_with('{') || json.contains(['\r', '\n']) {
+        return None;
+    }
+    let payload: TextDelta = serde_json::from_str(json).ok()?;
+    if !matches!(
+        payload.event_type.as_str(),
+        "response.output_text.delta" | "response.reasoning_text.delta"
+    ) || name.is_some_and(|n| n != payload.event_type)
+        || payload.item_id.is_empty()
+        || payload.delta.is_empty()
+    {
+        return None;
+    }
+    Some((
+        Framing {
+            prefix: record.strip_suffix(json)?.to_owned(),
+            ending,
+        },
+        payload,
+    ))
+}
+
+#[cfg(test)]
+use crate::openai_compat::sse_event;
+#[cfg(test)]
+use anyhow::Context;
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
 fn parse_sse_json_event(chunk: &[u8]) -> Result<Option<Value>> {
     let text = std::str::from_utf8(chunk).context("stream chunk is not valid utf-8")?;
     let trimmed = text.trim();
@@ -161,46 +223,6 @@ fn parse_sse_json_event(chunk: &[u8]) -> Result<Option<Value>> {
     Ok(Some(
         serde_json::from_str(payload).context("invalid responses sse json event")?,
     ))
-}
-
-fn extract_mergeable_text_delta(event: &Value) -> Option<(BatchingKey, String, Option<i64>)> {
-    let event_type = event.get("type")?.as_str()?;
-    if !matches!(
-        event_type,
-        "response.output_text.delta" | "response.reasoning_text.delta"
-    ) {
-        return None;
-    }
-    let item_id = event.get("item_id")?.as_str()?.to_string();
-    let output_index = event.get("output_index")?.as_i64()?;
-    let content_index = event.get("content_index")?.as_i64()?;
-    let delta = event.get("delta")?.as_str()?.to_string();
-    let sequence_number = event
-        .get("sequence_number")
-        .and_then(|value| value.as_i64());
-    Some((
-        BatchingKey {
-            event_type: event_type.to_string(),
-            item_id,
-            output_index,
-            content_index,
-        },
-        delta,
-        sequence_number,
-    ))
-}
-
-fn should_flush_pending(settings: &StreamDeltaBatchingSettings, delta: &str) -> bool {
-    if delta.chars().count() >= settings.max_buffer_chars {
-        return true;
-    }
-    if delta.len() >= settings.max_buffer_bytes {
-        return true;
-    }
-    if settings.flush_on_line_break && delta.contains('\n') {
-        return true;
-    }
-    settings.flush_on_sentence_end && ends_with_sentence_boundary(delta)
 }
 
 fn ends_with_sentence_boundary(text: &str) -> bool {

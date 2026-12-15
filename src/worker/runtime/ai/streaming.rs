@@ -24,7 +24,7 @@ use crate::{
 use anyhow::anyhow;
 use futures::StreamExt;
 use std::time::Instant;
-use tokio::time::{self, MissedTickBehavior};
+use tokio::time;
 use tracing::{debug, error, info, warn};
 
 use super::forward::ResponseForwardContext;
@@ -408,21 +408,15 @@ pub(super) async fn forward_streaming_response(
         })
         .unwrap_or_default();
     let mut stream_delta_batcher = StreamDeltaBatcher::new(stream_delta_batching);
-    let mut flush_interval = stream_delta_batcher.is_enabled().then(|| {
-        time::interval(std::time::Duration::from_millis(
-            stream_delta_batcher.flush_window_ms(),
-        ))
-    });
-    if let Some(interval) = flush_interval.as_mut() {
-        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    }
     loop {
+        let deadline = stream_delta_batcher.deadline();
         tokio::select! {
+            biased;
             _ = async {
-                if let Some(interval) = flush_interval.as_mut() {
-                    interval.tick().await;
+                if let Some(deadline) = deadline {
+                    time::sleep_until(deadline).await;
                 }
-            }, if flush_interval.is_some() => {
+            }, if deadline.is_some() => {
                 emit_output_chunks(&request.request_id,
                     stream_delta_batcher.flush_due()?,
                     &services.out_tx,

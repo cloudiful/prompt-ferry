@@ -6,6 +6,7 @@
 //! smaller node id initiated is the one that stays.
 
 mod accept;
+mod advisory;
 mod auth;
 mod dial;
 mod edge;
@@ -198,6 +199,7 @@ pub(crate) enum PeerRoleContext {
 /// The identity and the capabilities of this node.
 #[derive(Clone)]
 pub(crate) struct NodeIdentity {
+    pub machine: Option<crate::worker_admin_types::NodeMachine>,
     /// The persistent identity of this node.
     pub node_id: NodeId,
     /// The role of this node inside its star.
@@ -215,11 +217,13 @@ impl NodeIdentity {
             env!("CARGO_PKG_VERSION"),
             PEER_PROTOCOL_VERSION,
         )
+        .with_machine(self.machine.clone())
     }
 }
 
 /// The links this node owns, one per peer.
 struct LinkSlot {
+    neighbor: Option<crate::worker_admin_types::NodeMachine>,
     /// The generation of the link.
     generation: u64,
     /// The stop signal of the link.
@@ -458,6 +462,11 @@ impl PeerLinkContext {
         links.insert(
             remote,
             LinkSlot {
+                neighbor: if hello.has_database {
+                    None
+                } else {
+                    hello.machine.clone()
+                },
                 generation,
                 stop: Some(stop),
                 token: token.clone(),
@@ -470,11 +479,13 @@ impl PeerLinkContext {
             state.admit(
                 generation,
                 crate::worker_admin_types::NodePeerSummary {
+                    machine: hello.machine.clone(),
                     node_id: hello.node_id,
                     has_database: hello.has_database,
                     runtime_version: hello.runtime_version.clone(),
                     protocol_version: hello.protocol_version.to_string(),
                     connected_at: Some(chrono::Utc::now()),
+                    health: Default::default(),
                 },
             );
         }
@@ -535,14 +546,39 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
     drop(permit);
     let outcome = match &context.role {
         PeerRoleContext::Database(database) => {
-            run_db_peer_session(reader, writer, database.clone(), remote, generation, stop).await
+            let receiver = remote_hello
+                .advisory_session
+                .map(|session| advisory::Receiver::new(context.identity.manager.clone(), session));
+            run_db_peer_session(
+                receiver,
+                reader,
+                writer,
+                database.clone(),
+                remote,
+                generation,
+                stop,
+            )
+            .await
         }
         PeerRoleContext::Edge(_) => {
             let hub = context
                 .hub()
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("the node has no forwarding hub"))?;
-            run_node_peer_session(reader, writer, hub, token, context.heartbeat_timeout, stop).await
+            let sender = remote_hello
+                .advisory_session
+                .filter(|_| remote_hello.has_database)
+                .map(|session| advisory::Sender::new(context.clone(), session));
+            run_node_peer_session(
+                sender,
+                reader,
+                writer,
+                hub,
+                token,
+                context.heartbeat_timeout,
+                stop,
+            )
+            .await
         }
     };
     context.release(remote, generation).await;
@@ -569,6 +605,7 @@ mod tests {
         let state = test_state();
         let context = PeerLinkContext::new(
             NodeIdentity {
+                machine: None,
                 node_id: NodeId::from_uuid(Uuid::from_u128(1)),
                 role: NodeRole::Edge,
                 manager: RelaySecretManager::from_key_bytes([3; 32]),
@@ -620,6 +657,7 @@ mod tests {
     async fn the_accepted_session_registry_stays_bounded_under_churn() {
         let context = PeerLinkContext::new(
             NodeIdentity {
+                machine: None,
                 node_id: NodeId::from_uuid(Uuid::from_u128(21)),
                 role: NodeRole::Edge,
                 manager: RelaySecretManager::from_key_bytes([3; 32]),
@@ -656,6 +694,7 @@ mod tests {
     async fn the_group_of_a_database_less_node_is_the_database_node_it_is_pinned_to() {
         let context = PeerLinkContext::new(
             NodeIdentity {
+                machine: None,
                 node_id: NodeId::from_uuid(Uuid::from_u128(9)),
                 role: NodeRole::Edge,
                 manager: RelaySecretManager::from_key_bytes([3; 32]),
