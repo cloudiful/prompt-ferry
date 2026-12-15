@@ -36,6 +36,7 @@ pub(super) async fn forward_non_stream_responses_to_chat_response(
     )
     .await
     .map_err(map_body_read_error)?;
+    services.observe_payment_body(&body);
     responses_capture.observe_chunk(&body);
     responses_capture.finish();
 
@@ -124,6 +125,7 @@ pub(super) async fn forward_non_stream_responses_to_chat_response(
     } else {
         None
     };
+    Box::pin(services.payment_success()).await;
     send_json_response(
         services,
         &request.request_id,

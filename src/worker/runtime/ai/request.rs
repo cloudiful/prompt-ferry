@@ -94,6 +94,50 @@ pub(in crate::worker::runtime) async fn process_request(
         .await;
     }
 
+    let rejection = match request_ctx
+        .request_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        None => Some((
+            StatusCode::BAD_REQUEST,
+            "missing_model",
+            "A public model is required",
+        )),
+        Some(model) => match Box::pin(services.admit_payment(&request_ctx, model)).await {
+            Ok(true) => None,
+            Ok(false) => Some((
+                StatusCode::PAYMENT_REQUIRED,
+                "insufficient_balance",
+                "Insufficient available wallet balance",
+            )),
+            Err(error) => {
+                tracing::error!(%error,request_id=%request_ctx.request_id,"wallet admission failed");
+                Some((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "billing_unavailable",
+                    "Billing unavailable",
+                ))
+            }
+        },
+    };
+    if let Some((status, code, message)) = rejection {
+        return Box::pin(respond_with_local_error(
+            services,
+            &request,
+            &request_ctx,
+            FailurePayload {
+                status,
+                error_code: code.into(),
+                error_message: message.into(),
+                upstream_error_body: None,
+                response_body: None,
+            },
+        ))
+        .await;
+    }
+
     let (mut route, quota_probe) =
         match Box::pin(resolve_route(&request, config, services, &request_ctx)).await {
             Ok(RouteResolution::Ready { route, quota_probe }) => (*route, quota_probe),

@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct TokenUsage {
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
@@ -19,6 +19,9 @@ pub struct UsageCapture {
     pub response_id: Option<String>,
     pub provider_conversation_key: Option<String>,
     pub usage: TokenUsage,
+    pub(crate) native_meters: serde_json::Map<String, Value>,
+    pub(crate) terminal_success: Option<bool>,
+    pub(crate) invalid_meters: bool,
     pub response_text: String,
     pub response_text_truncated: bool,
     max_response_text_capture_bytes: usize,
@@ -41,6 +44,9 @@ impl UsageCapture {
             response_id: None,
             provider_conversation_key: None,
             usage: TokenUsage::default(),
+            native_meters: Default::default(),
+            terminal_success: None,
+            invalid_meters: false,
             response_text: String::new(),
             response_text_truncated: false,
             max_response_text_capture_bytes: 1024 * 1024,
@@ -74,6 +80,8 @@ impl UsageCapture {
     pub fn observe_embedding_body(&mut self, body: &[u8]) {
         self.embedding_body_observed = true;
         let metadata = text::extract_embedding_body_metadata(body);
+        self.invalid_meters |= metadata.invalid_meters;
+        self.native_meters = metadata.native_meters;
         if self.model.is_none() {
             self.model = metadata.model;
         }
@@ -143,7 +151,11 @@ impl UsageCapture {
             return;
         };
         let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if data == "[DONE]" {
+            self.terminal_success.get_or_insert(true);
+            return;
+        }
+        if data.is_empty() {
             return;
         }
         if self.embedding_response {
@@ -158,7 +170,32 @@ impl UsageCapture {
         }
     }
 
+    fn observe_meter(&mut self, field: String, value: &Value) {
+        let n = value.as_i64();
+        self.invalid_meters |= n.is_none_or(|n| n < 0);
+        if let Some(n) = n {
+            self.native_meters.insert(field, n.into());
+        }
+    }
+
     fn observe_json_value(&mut self, value: &Value) {
+        match value.get("type").and_then(Value::as_str) {
+            Some("error" | "response.failed" | "response.incomplete") => {
+                self.terminal_success = Some(false)
+            }
+            _ if value.get("error").is_some_and(|e| !e.is_null())
+                || matches!(
+                    value.get("status").and_then(Value::as_str),
+                    Some("failed" | "incomplete")
+                ) =>
+            {
+                self.terminal_success = Some(false)
+            }
+            Some("response.completed" | "message_stop") if self.is_sse => {
+                self.terminal_success.get_or_insert(true);
+            }
+            _ => {}
+        }
         let payload = value
             .get("response")
             .or_else(|| value.get("message"))
@@ -183,6 +220,30 @@ impl UsageCapture {
                 .or_else(|| value.get("conversation"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
+        }
+        if !self.embedding_response {
+            if let Some(raw) = payload.get("usage").or_else(|| value.get("usage")) {
+                for field in [
+                    "input_tokens",
+                    "output_tokens",
+                    "total_tokens",
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                ] {
+                    if let Some(value) = raw.get(field) {
+                        self.observe_meter(field.into(), value);
+                    }
+                }
+                for group in ["prompt_tokens_details", "input_tokens_details"] {
+                    for field in ["cached_tokens", "cache_read_tokens", "cache_write_tokens"] {
+                        if let Some(value) = raw.get(group).and_then(|d| d.get(field)) {
+                            self.observe_meter(format!("{group}.{field}"), value);
+                        }
+                    }
+                }
+            }
         }
         if self.embedding_response {
             // Embedding usage comes from the metadata-only body entry point.
@@ -256,7 +317,7 @@ fn merge_usage(current: &TokenUsage, next: &TokenUsage) -> TokenUsage {
         total_tokens: next.total_tokens.or(current.total_tokens).or_else(|| {
             input_tokens
                 .zip(output_tokens)
-                .map(|(input, output)| input + output)
+                .and_then(|(input, output)| input.checked_add(output))
         }),
         cached_tokens: next.cached_tokens.or(current.cached_tokens),
         cache_read_tokens: next.cache_read_tokens.or(current.cache_read_tokens),

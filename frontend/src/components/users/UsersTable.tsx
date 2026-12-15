@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import {
   createContext,
   useCallback,
@@ -279,7 +280,7 @@ function UserLoginCell({ cell }: { cell: UserCell }) {
       data-user-login={cell.row.original.user_id}
       title={cell.row.original.login_name}
     >
-      {cell.row.original.login_name}
+      <Link className="underline" to={`/billing?user=${cell.row.original.user_id}`}>{cell.row.original.login_name}</Link>
     </div>
   )
 }
@@ -352,7 +353,7 @@ function UserCard({ item }: { item: User }) {
               className="break-all text-sm font-semibold"
               data-user-login={item.user_id}
             >
-              {item.login_name}
+              <Link className="underline" to={`/billing?user=${item.user_id}`}>{item.login_name}</Link>
             </div>
             <div className="text-xs text-muted-foreground">
               {menu.t('id')} {item.user_id}

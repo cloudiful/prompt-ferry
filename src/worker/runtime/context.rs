@@ -59,6 +59,7 @@ pub(super) fn is_bridge_send_error(error: &anyhow::Error) -> bool {
 
 #[derive(Clone)]
 pub(super) struct RuntimeServices {
+    pub(super) billing: super::billing::Billing,
     pub(super) admin_state: Option<AdminState>,
     pub(super) mcp_state: Option<crate::mcp::McpRuntimeState>,
     pub(super) out_tx: BridgeSender,
@@ -88,6 +89,7 @@ impl RuntimeServices {
         response_limits: ResponseLimits,
     ) -> Self {
         Self {
+            billing: Default::default(),
             admin_state: admin_state.clone(),
             mcp_state: admin_state
                 .as_ref()

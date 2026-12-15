@@ -10,6 +10,7 @@ mod mcp_credentials;
 pub mod mcp_oauth;
 mod partition_maintenance;
 mod pool_wait;
+pub mod pricing;
 pub mod quota_inference;
 pub mod quota_key_observations;
 pub mod quota_snapshots;
@@ -23,6 +24,7 @@ mod types;
 mod usage;
 mod users;
 pub(crate) mod visibility;
+pub mod wallet;
 mod workers;
 
 pub use config_repository::{

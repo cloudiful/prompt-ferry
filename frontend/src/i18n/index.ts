@@ -1,3 +1,4 @@
+import { walletMessages } from './modules/wallet'
 import { authMessages } from './modules/auth'
 import { coreMessages } from './modules/core'
 import { endpointMessages } from './modules/endpoints'
@@ -17,6 +18,7 @@ export const localeOptions: Array<{ label: string; value: Locale }> = [
 ]
 
 const modules = [
+  walletMessages,
   coreMessages,
   authMessages,
   userMessages,

@@ -7,6 +7,7 @@ import { NodesPage } from '@/pages/NodesPage'
 import { AppShell } from '@/layouts/AppShell'
 import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { AvailableModelsPage } from '@/pages/AvailableModelsPage'
+import { WalletPage, BillingPage } from '@/pages/WalletPage'
 import { UsersPage } from '@/pages/UsersPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
@@ -31,6 +32,10 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       return <ApiKeysPage />
     case 'R-AVAILABLE-MODELS':
       return <AvailableModelsPage />
+    case 'R-WALLET':
+      return <WalletPage />
+    case 'R-BILLING':
+      return <AdminGuard><BillingPage /></AdminGuard>
     case 'R-USERS':
       return (
         <AdminGuard>

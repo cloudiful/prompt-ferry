@@ -1,4 +1,5 @@
 mod auth;
+mod billing;
 mod init;
 mod node;
 // Issue #599 R2c: the ChatGPT (Codex) private-interface mapping layer is
