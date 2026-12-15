@@ -77,6 +77,7 @@ pub(super) async fn drive<R: PeerReader + Send, W: PeerWriter + Send>(
     if outbound && !probe {
         send(&mut writer, key, tx, &stream.ack().await).await?;
     }
+    let _active = stream.transport.activate();
     if outbound && let Some(promoted) = promoted {
         let _ = promoted.send(());
     }

@@ -5,6 +5,8 @@ use redis::aio::ConnectionManager;
 use serde::Deserialize;
 use uuid::Uuid;
 
+pub(crate) mod topology;
+
 pub const LEASE: Duration = Duration::from_secs(45);
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 pub const QUARANTINE: Duration = Duration::from_secs(LEASE.as_secs() + 5);

@@ -1133,6 +1133,22 @@ impl LinkHealth {
 }
 
 impl EnvelopeSender {
+    pub(super) fn advisory_ready(&self) -> bool {
+        self.pending.load(Ordering::Relaxed) <= 1
+            && self.budget.available_permits() >= self.capacity / 2
+    }
+
+    pub(super) fn queue_gauge(&self) -> impl Fn() -> Option<u64> + Send + Sync + use<> {
+        let pending = Arc::downgrade(&self.pending);
+        move || {
+            Some(
+                pending
+                    .upgrade()?
+                    .load(std::sync::atomic::Ordering::Relaxed) as u64,
+            )
+        }
+    }
+
     fn health(&self, token: AdmissionToken) -> LinkHealth {
         LinkHealth {
             token,
@@ -4735,6 +4751,7 @@ mod tests {
         let (stop_tx, stop_rx) = oneshot::channel();
         let handle = tokio::spawn(run_node_peer_session(
             None,
+            None,
             reader,
             writer,
             hub,
@@ -4963,6 +4980,7 @@ mod tests {
         let (mac_stop_tx, mac_stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
             None,
+            None,
             mac_reader,
             mac_writer,
             mac_hub.clone(),
@@ -4977,6 +4995,7 @@ mod tests {
         let (mac_stop_tx2, mac_stop_rx2) = oneshot::channel();
         let mac_task2 = tokio::spawn(run_node_peer_session(
             None,
+            None,
             mac_reader2,
             mac_writer2,
             mac_hub.clone(),
@@ -4987,6 +5006,7 @@ mod tests {
         let (internal_reader, internal_writer) = internal_side.into_halves();
         let (internal_stop_tx, internal_stop_rx) = oneshot::channel();
         let internal_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             internal_reader,
             internal_writer,
@@ -5071,6 +5091,7 @@ mod tests {
         let (mac_reader, mac_writer) = mac_side.into_halves();
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             mac_reader,
             mac_writer,
@@ -5190,6 +5211,7 @@ mod tests {
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
             None,
+            None,
             mac_reader,
             mac_writer,
             mac_hub.clone(),
@@ -5248,6 +5270,7 @@ mod tests {
         let (mac_reader, mac_writer) = mac_side.into_halves();
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             mac_reader,
             mac_writer,
@@ -5337,6 +5360,7 @@ mod tests {
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
             None,
+            None,
             mac_reader,
             mac_writer,
             mac_hub.clone(),
@@ -5396,6 +5420,7 @@ mod tests {
         let (mac_reader, mac_writer) = mac_side.into_halves();
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             mac_reader,
             mac_writer,
@@ -5482,6 +5507,7 @@ mod tests {
         let (mac_reader, mac_writer) = mac_side.into_halves();
         let (stop_tx, stop_rx) = oneshot::channel();
         let mac_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             mac_reader,
             mac_writer,
@@ -7041,6 +7067,7 @@ mod tests {
         let (node_reader, node_writer) = node_side.into_halves();
         let (stop_tx, stop_rx) = oneshot::channel();
         let node_task = tokio::spawn(run_node_peer_session(
+            None,
             None,
             node_reader,
             node_writer,
