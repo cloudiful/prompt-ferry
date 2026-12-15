@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@cloudiful/ui/controls'
 import { tokenPlanUsageOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import {
   TOKEN_PLAN_CACHE_TTL_MS,
@@ -59,7 +59,6 @@ export function QuotaBadges({
           key={`${index}:${item.label}`}
           style={item.color ? { color: item.color } : undefined}
           title={item.title}
-          variant="outline"
         >
           {item.label}
         </Badge>

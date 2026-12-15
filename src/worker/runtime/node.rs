@@ -205,6 +205,7 @@ impl NodeDbRuntime {
         admin_state.node_status = Some(Arc::new(std::sync::Mutex::new(
             crate::worker_admin_state::NodeStatusState {
                 own: crate::worker_admin_types::NodeStatusResponse {
+                    snapshot_at: None,
                     machine: machine.clone(),
                     node_id: self.node_id,
                     group_id: self.node_id,
@@ -584,6 +585,16 @@ impl NodeDbRuntime {
             shutdown_signal().await;
             signal_state.begin_shutdown();
         });
+
+        let topology_state = admin_state.clone();
+        let topology_owner = admission.clone();
+        let topology_control = runtime_state.control.clone();
+        background_tasks.push(tokio::spawn(async move {
+            tokio::select! {
+                _ = topology_control.wait_for_shutdown() => {},
+                _ = crate::node_registry::topology::publish(&topology_state, &topology_owner) => {},
+            }
+        }));
 
         let outcome = shutdown_node(NodeShutdown {
             runtime_state: runtime_state.clone(),

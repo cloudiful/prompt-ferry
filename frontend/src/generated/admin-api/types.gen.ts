@@ -4,8 +4,6 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type ActiveTransport = 'websocket' | 'http_polling';
-
 export type ActiveWindow = {
     /**
      * Issue #430: per-window weekdays, 1=Mon..7=Sun. None/empty means every day.
@@ -32,6 +30,21 @@ export type AvailableModelsResponse = {
     models: Array<AvailableModel>;
     rows: number;
     total: number;
+};
+
+export type BillingCase = {
+    cost: CostDetail;
+    hold: string;
+    request: string;
+    state: string;
+    time: string;
+    user: number;
+};
+
+export type BillingUser = {
+    balance: string;
+    id: number;
+    login: string;
 };
 
 export type BridgeStatus = {
@@ -394,6 +407,18 @@ export type ConversationEndpointOverride = {
 export type ConversationEndpointOverrideRequest = {
     endpoint_id: string;
     endpoint_key_id?: string | null;
+};
+
+export type CostDetail = {
+    amount?: string | null;
+    cache_read?: number | null;
+    cache_write?: number | null;
+    collected?: string | null;
+    ordinary_input?: number | null;
+    output?: number | null;
+    price: PriceVersion;
+    reason?: string | null;
+    shortfall?: string | null;
 };
 
 export type CreateClientKeyRequest = {
@@ -905,6 +930,16 @@ export type ModelEndpointRule = {
     updated_at: string;
 };
 
+export type ModelRate = {
+    cache_read?: string | null;
+    cache_write?: string | null;
+    input?: string | null;
+    mode: string;
+    model: string;
+    output?: string | null;
+    per_call?: string | null;
+};
+
 /**
  * One page of the safe model-route catalog.
  */
@@ -1212,6 +1247,20 @@ export type NodeCoordinationState = {
     shared_valkey_configured: boolean;
 };
 
+export type NodeLinkSample = {
+    bytes_in: number;
+    bytes_out: number;
+    configured_transport?: PeerTransport | null;
+    connected_duration_ms: number;
+    frames_in: number;
+    frames_out: number;
+    last_received_age_ms?: number | null;
+    rtt_ms?: number | null;
+    runtime_version?: string | null;
+    send_queue_used?: number | null;
+    transport?: string | null;
+};
+
 export type NodeListResponse = {
     coordination: NodeCoordinationState;
     first: number;
@@ -1230,6 +1279,7 @@ export type NodeMachine = {
 export type NodePeerHealth = {
     bytes_in: number;
     bytes_out: number;
+    configured_transport?: PeerTransport | null;
     connected_duration_ms: number;
     disconnect_count: number;
     frames_in: number;
@@ -1238,16 +1288,16 @@ export type NodePeerHealth = {
     last_disconnected_at?: string | null;
     last_received_age_ms?: number | null;
     reconnect_gap_ms?: number | null;
+    reported_links: Array<NodeReportedLink>;
     rtt_ms?: number | null;
     send_queue_used?: number | null;
-    transport?: NodePeerTransport | null;
+    transport?: string | null;
 };
 
 export type NodePeerOrigin = {
     last_seen_at: string;
     machine?: NodeMachine | null;
     node_id: string;
-    transport?: NodePeerTransport | null;
 };
 
 export type NodePeerSummary = {
@@ -1260,9 +1310,12 @@ export type NodePeerSummary = {
     runtime_version: string;
 };
 
-export type NodePeerTransport = {
-    active: ActiveTransport;
-    configured: PeerTransport;
+export type NodeReportedLink = {
+    current: boolean;
+    machine?: NodeMachine | null;
+    node_id: string;
+    reported_at: string;
+    sample: NodeLinkSample;
 };
 
 export type NodeStatusResponse = {
@@ -1274,6 +1327,7 @@ export type NodeStatusResponse = {
     peers: Array<NodePeerSummary>;
     protocol_version: string;
     runtime_version: string;
+    snapshot_at?: string | null;
 };
 
 export type NodeSummary = {
@@ -1401,6 +1455,12 @@ export type OpencodeGoWindowUsage = {
 };
 
 export type PeerTransport = 'auto' | 'websocket' | 'http_polling';
+
+export type PriceVersion = {
+    rate: ModelRate;
+    time: string;
+    version: string;
+};
 
 export type ProviderEndpoint = {
     /**
@@ -2376,12 +2436,152 @@ export type UserUpdate = {
     is_admin?: boolean | null;
 };
 
+export type WalletChange = {
+    amount: string;
+    direction: string;
+    operation_id: string;
+    reason: string;
+};
+
+export type WalletLine = {
+    actor?: string | null;
+    after: string;
+    before: string;
+    cost?: CostDetail | null;
+    delta: string;
+    id: string;
+    kind: string;
+    reason: string;
+    request?: string | null;
+    time: string;
+};
+
+export type WalletView = {
+    balance: string;
+    consumption: string;
+    credits: string;
+    lines: Array<WalletLine>;
+    manual_debits: string;
+    month: string;
+    reserved: string;
+    today: string;
+};
+
 export type SetupRequestWritable = {
     display_name?: string | null;
     login_name: string;
     master_secret: string;
     password: string;
 };
+
+export type BillingCasesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        offset?: number;
+    };
+    url: '/api/v1/admin/billing/cases';
+};
+
+export type BillingCasesResponses = {
+    /**
+     * Holds, review cases and collection shortfalls
+     */
+    200: Array<BillingCase>;
+};
+
+export type BillingCasesResponse = BillingCasesResponses[keyof BillingCasesResponses];
+
+export type PriceHistoryData = {
+    body?: never;
+    path?: never;
+    query: {
+        model: string;
+        before?: number;
+    };
+    url: '/api/v1/admin/billing/prices';
+};
+
+export type PriceHistoryResponses = {
+    /**
+     * Model prices, newest first
+     */
+    200: Array<PriceVersion>;
+};
+
+export type PriceHistoryResponse = PriceHistoryResponses[keyof PriceHistoryResponses];
+
+export type SavePriceData = {
+    body: ModelRate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/billing/prices';
+};
+
+export type SavePriceResponses = {
+    /**
+     * New price version
+     */
+    200: PriceVersion;
+};
+
+export type SavePriceResponse = SavePriceResponses[keyof SavePriceResponses];
+
+export type BillingUsersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        offset?: number;
+    };
+    url: '/api/v1/admin/billing/users';
+};
+
+export type BillingUsersResponses = {
+    /**
+     * User balances in RMB
+     */
+    200: Array<BillingUser>;
+};
+
+export type BillingUsersResponse = BillingUsersResponses[keyof BillingUsersResponses];
+
+export type UserWalletData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: {
+        before?: number;
+    };
+    url: '/api/v1/admin/billing/users/{id}';
+};
+
+export type UserWalletResponses = {
+    /**
+     * Wallet totals and statement in RMB
+     */
+    200: WalletView;
+};
+
+export type UserWalletResponse = UserWalletResponses[keyof UserWalletResponses];
+
+export type AdjustWalletData = {
+    body: WalletChange;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/admin/billing/users/{id}';
+};
+
+export type AdjustWalletResponses = {
+    /**
+     * Recorded adjustment
+     */
+    200: WalletLine;
+};
+
+export type AdjustWalletResponse = AdjustWalletResponses[keyof AdjustWalletResponses];
 
 export type ListConfigAuditData = {
     body?: never;
@@ -4627,10 +4827,30 @@ export type MeListModelsResponses = {
 
 export type MeListModelsResponse = MeListModelsResponses[keyof MeListModelsResponses];
 
+export type MyWalletData = {
+    body?: never;
+    path?: never;
+    query?: {
+        before?: number;
+    };
+    url: '/api/v1/me/wallet';
+};
+
+export type MyWalletResponses = {
+    /**
+     * Wallet totals and statement in RMB
+     */
+    200: WalletView;
+};
+
+export type MyWalletResponse = MyWalletResponses[keyof MyWalletResponses];
+
 export type NodeStatusData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        incarnation?: string;
+    };
     url: '/api/v1/node';
 };
 

@@ -77,15 +77,17 @@ pub fn extract_usage(value: &Value) -> Option<TokenUsage> {
         .map(non_negative)
         .zip(input_tokens)
         .zip(output_tokens)
-        .is_some_and(|((total, input), output)| total == input + output);
+        .is_some_and(|((total, input), output)| Some(total) == input.checked_add(output));
     let anthropic_top_level_cache = usage.get("cache_read_input_tokens").is_some()
         || usage.get("cache_creation_input_tokens").is_some();
     if anthropic_top_level_cache && !has_details && !explicit_total_matches {
-        let cache_total =
-            cache_read_tokens.unwrap_or_default() + cache_write_tokens.unwrap_or_default();
-        input_tokens = input_tokens
-            .map(|value| value.saturating_add(cache_total))
-            .or((cache_total > 0).then_some(cache_total));
+        let cache_total = cache_read_tokens
+            .unwrap_or_default()
+            .checked_add(cache_write_tokens.unwrap_or_default());
+        input_tokens = cache_total.and_then(|total| match input_tokens {
+            Some(value) => value.checked_add(total),
+            None => (total > 0).then_some(total),
+        });
     }
     let total_tokens = usage
         .get("total_tokens")
@@ -94,7 +96,7 @@ pub fn extract_usage(value: &Value) -> Option<TokenUsage> {
         .or_else(|| {
             input_tokens
                 .zip(output_tokens)
-                .map(|(input, output)| input + output)
+                .and_then(|(input, output)| input.checked_add(output))
         });
 
     if input_tokens.is_none()
@@ -178,6 +180,8 @@ pub struct EmbeddingBodyMetadata {
     pub id: Option<String>,
     pub conversation: Option<String>,
     pub usage: Option<TokenUsage>,
+    pub native_meters: serde_json::Map<String, Value>,
+    pub invalid_meters: bool,
 }
 
 /// A metadata key that distinguishes an absent key from a key that is present
@@ -215,15 +219,15 @@ impl<T> MetadataField<T> {
 #[serde(default)]
 struct EmbeddingUsageFields {
     #[serde(deserialize_with = "lenient_i64")]
-    input_tokens: Option<i64>,
+    input_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    prompt_tokens: Option<i64>,
+    prompt_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    total_tokens: Option<i64>,
+    total_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    cache_read_input_tokens: Option<i64>,
+    cache_read_input_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    cache_creation_input_tokens: Option<i64>,
+    cache_creation_input_tokens: NativeCounter,
     input_tokens_details: MetadataField<EmbeddingCacheDetails>,
     prompt_tokens_details: MetadataField<EmbeddingCacheDetails>,
 }
@@ -235,15 +239,22 @@ impl EmbeddingUsageFields {
             .value()
             .or_else(|| self.prompt_tokens_details.value());
         normalize_embedding_usage(
-            self.input_tokens.or(self.prompt_tokens),
-            self.total_tokens,
+            self.input_tokens.logged.or(self.prompt_tokens.logged),
+            self.total_tokens.logged,
             self.cache_read_input_tokens
-                .or_else(|| details.and_then(|details| details.cached_tokens)),
-            self.cache_read_input_tokens.or_else(|| {
-                details.and_then(|details| details.cache_read_tokens.or(details.cached_tokens))
+                .logged
+                .or_else(|| details.and_then(|details| details.cached_tokens.logged)),
+            self.cache_read_input_tokens.logged.or_else(|| {
+                details.and_then(|details| {
+                    details
+                        .cache_read_tokens
+                        .logged
+                        .or(details.cached_tokens.logged)
+                })
             }),
             self.cache_creation_input_tokens
-                .or_else(|| details.and_then(|details| details.cache_write_tokens)),
+                .logged
+                .or_else(|| details.and_then(|details| details.cache_write_tokens.logged)),
         )
     }
 }
@@ -252,11 +263,11 @@ impl EmbeddingUsageFields {
 #[serde(default)]
 struct EmbeddingCacheDetails {
     #[serde(deserialize_with = "lenient_i64")]
-    cached_tokens: Option<i64>,
+    cached_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    cache_read_tokens: Option<i64>,
+    cache_read_tokens: NativeCounter,
     #[serde(deserialize_with = "lenient_i64")]
-    cache_write_tokens: Option<i64>,
+    cache_write_tokens: NativeCounter,
 }
 
 /// One-level metadata, shared by the root payload and a `response`/`message`
@@ -303,7 +314,47 @@ pub fn extract_embedding_body_metadata(body: &[u8]) -> EmbeddingBodyMetadata {
         MetadataField::Present(Some(payload)) => payload,
         _ => &empty,
     };
+    let fields = select(&payload.usage, &envelope.usage).value();
+    let mut native_meters = serde_json::Map::new();
+    let mut invalid_meters = false;
+    if let Some(raw) = fields {
+        for (name, n) in [
+            ("input_tokens", raw.input_tokens),
+            ("prompt_tokens", raw.prompt_tokens),
+            ("total_tokens", raw.total_tokens),
+            ("cache_read_input_tokens", raw.cache_read_input_tokens),
+            (
+                "cache_creation_input_tokens",
+                raw.cache_creation_input_tokens,
+            ),
+        ] {
+            invalid_meters |= n.invalid;
+            if let Some(n) = n.logged {
+                native_meters.insert(name.into(), n.into());
+            }
+        }
+        for details in [
+            raw.input_tokens_details.value(),
+            raw.prompt_tokens_details.value(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for (name, n) in [
+                ("cached_tokens", details.cached_tokens),
+                ("cache_read_tokens", details.cache_read_tokens),
+                ("cache_write_tokens", details.cache_write_tokens),
+            ] {
+                invalid_meters |= n.invalid;
+                if let Some(n) = n.logged {
+                    native_meters.entry(name).or_insert(n.into());
+                }
+            }
+        }
+    }
     EmbeddingBodyMetadata {
+        invalid_meters,
+        native_meters,
         model: select(&payload.model, &envelope.model)
             .value()
             .map(|value| value.to_string()),
@@ -313,9 +364,7 @@ pub fn extract_embedding_body_metadata(body: &[u8]) -> EmbeddingBodyMetadata {
         conversation: select(&payload.conversation, &envelope.conversation)
             .value()
             .map(|value| value.to_string()),
-        usage: select(&payload.usage, &envelope.usage)
-            .value()
-            .and_then(EmbeddingUsageFields::normalize),
+        usage: fields.and_then(EmbeddingUsageFields::normalize),
     }
 }
 
@@ -486,16 +535,22 @@ impl<'de, T: LenientMetadata<'de>> Deserialize<'de> for MetadataField<T> {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct NativeCounter {
+    logged: Option<i64>,
+    invalid: bool,
+}
+
 /// Read an integer leniently: a wrong-typed or `null` value is unusable rather
 /// than a hard parse error.
-fn lenient_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+fn lenient_i64<'de, D>(deserializer: D) -> Result<NativeCounter, D::Error>
 where
     D: Deserializer<'de>,
 {
     struct LenientI64;
 
     impl<'de> Visitor<'de> for LenientI64 {
-        type Value = Option<i64>;
+        type Value = Option<i128>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("an optional integer")
@@ -505,14 +560,14 @@ where
         where
             E: serde::de::Error,
         {
-            Ok(Some(value))
+            Ok(Some(i128::from(value)))
         }
 
         fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
         where
             E: serde::de::Error,
         {
-            Ok(Some(value.min(i64::MAX as u64) as i64))
+            Ok(Some(i128::from(value)))
         }
 
         fn visit_none<E>(self) -> Result<Self::Value, E>
@@ -574,7 +629,11 @@ where
         }
     }
 
-    deserializer.deserialize_any(LenientI64)
+    let value = deserializer.deserialize_any(LenientI64)?;
+    Ok(NativeCounter {
+        logged: value.map(|n| n.min(i128::from(i64::MAX)) as i64),
+        invalid: value.is_none_or(|n| !(0..=i128::from(i64::MAX)).contains(&n)),
+    })
 }
 
 /// Cache meters for an embedding response. They are recognized only when the

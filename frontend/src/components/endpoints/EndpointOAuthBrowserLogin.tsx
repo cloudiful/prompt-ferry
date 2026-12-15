@@ -6,8 +6,7 @@ import {
   completeEndpointBrowserLogin,
   startEndpointBrowserLogin,
 } from '@/api/endpoint-oauth'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -227,9 +226,9 @@ export function EndpointOAuthBrowserLogin({
           {t('endpointOAuthBrowserLogin')}
         </span>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={actionPending || busy}
           onClick={() => void startBrowser()}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -255,16 +254,16 @@ export function EndpointOAuthBrowserLogin({
               <Input
                 aria-label={t('endpointOAuthAuthorizeUrl')}
                 autoComplete="off"
-                className="min-w-0"
+                className="w-full md:text-sm min-w-0"
                 id="endpoint-oauth-authorize"
                 readOnly
                 value={browser.authorize_url}
               />
               <Button
+                className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                 aria-label={t('endpointOAuthCopy')}
                 disabled={actionPending}
                 onClick={() => void copy(browser.authorize_url)}
-                size="icon-sm"
                 type="button"
                 variant="ghost"
               >
@@ -280,6 +279,7 @@ export function EndpointOAuthBrowserLogin({
               {t('endpointOAuthRedirectUrl')}
             </label>
             <Input
+              className="w-full md:text-sm"
               autoComplete="off"
               disabled={actionPending || busy}
               id="endpoint-oauth-redirect"
@@ -290,7 +290,7 @@ export function EndpointOAuthBrowserLogin({
             />
           </div>
           <Button
-            className="justify-self-end"
+            className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-end"
             disabled={actionPending || busy || redirectUrl.trim() === ''}
             onClick={() => void completeBrowser()}
             type="button"

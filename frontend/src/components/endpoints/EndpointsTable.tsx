@@ -22,8 +22,7 @@ import {
   type RowContextMenuTriggerProps,
 } from '@cloudiful/ui/menu'
 import type { CellContext } from '@tanstack/react-table'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import { Switch } from '@/components/ui/switch'
 import { TablePagination } from '@/components/shared/TablePagination'
 import {
@@ -313,9 +312,9 @@ function EndpointQuotaCell({ cell }: { cell: EndpointCell }) {
     // usage surface, so the cached catalog quota is opened instead.
     return (
       <Button
+        className="text-sm [&_svg]:size-4"
         aria-label={menu.t('tokenPlanUsage')}
         onClick={() => menu.onTokenPlanUsage(item.endpoint_id)}
-        size="sm"
         type="button"
         variant="outline"
       >

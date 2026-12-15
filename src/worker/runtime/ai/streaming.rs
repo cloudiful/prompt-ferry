@@ -277,7 +277,9 @@ pub(super) async fn forward_streaming_response(
     // buffered by the existing non-SSE forwarder and the accounting runs over
     // that borrowed body.
     let embedding_route = route_ctx.route.native_api == crate::config::NativeApi::Embeddings;
-    if !emits_sse && (upstream_restore_session.is_some() || embedding_route) {
+    if !emits_sse
+        && (upstream_restore_session.is_some() || embedding_route || services.payment_held())
+    {
         debug!(
             request_id = %request.request_id,
             path = %request.path,
@@ -430,6 +432,7 @@ pub(super) async fn forward_streaming_response(
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
                     Err(err) => {
+                        Box::pin(services.finish_payment()).await;
                         let error = anyhow!(err).context("failed reading upstream response");
                         let safe_err = safe_error(&error, redact_content, request_ctx.user_id);
                         let (response_prompt, response_raw_body) =
@@ -514,9 +517,11 @@ pub(super) async fn forward_streaming_response(
                 // so the request list can leave the waiting state before the
                 // request terminates. Only the chunk that starts the output
                 // reports a value, and the write never overwrites one.
-                if let Some(first_output_ms) =
-                    observe_usage_chunk(&mut capture, &mut ttft_ms, &chunk, request_ctx.elapsed_ms())
-                {
+                let first_output = observe_usage_chunk(
+                    &mut capture, &mut ttft_ms, &chunk, request_ctx.elapsed_ms(),
+                );
+                services.observe_payment(&capture);
+                if let Some(first_output_ms) = first_output {
                     record_first_output(services, request_ctx, first_output_ms).await;
                 }
                 if raw_content_logging_enabled {
@@ -618,13 +623,19 @@ pub(super) async fn forward_streaming_response(
                      output_chunks,
                      &mut responses_summary_filter,
                  )?;
-                 for output_chunk in output_chunks {
-                    emit_output_chunks(&request.request_id,
-                        stream_delta_batcher.push_chunk(output_chunk)?,
-                        &services.out_tx,
-                        &mut stream_diag,
-                    ).await?;
+                let mut ready = Vec::new();
+                for output_chunk in output_chunks {
+                    ready.extend(stream_delta_batcher.push_chunk(output_chunk)?);
                 }
+                let validated = !responses_passthrough || matches!(
+                    sse_restore_filter.as_ref().and_then(SseRestoreFilter::responses_terminal)
+                        .or_else(|| passthrough_sse_filter.as_ref().and_then(PassthroughSseFilter::responses_terminal)),
+                    Some(ResponsesSseTerminal::Completed)
+                );
+                if validated && !ready.is_empty() && capture.terminal_success == Some(true) {
+                    Box::pin(services.payment_success()).await;
+                }
+                emit_output_chunks(&request.request_id, ready, &services.out_tx, &mut stream_diag).await?;
                 if passthrough_sse_filter
                     .as_ref()
                     .is_some_and(PassthroughSseFilter::is_done)
@@ -638,6 +649,7 @@ pub(super) async fn forward_streaming_response(
         }
     }
 
+    let mut buffered_output = Vec::new();
     if let Some(adapter) = responses_to_chat_stream_adapter.as_mut() {
         let output_chunks = match adapter.finish() {
             Ok(output_chunks) => output_chunks,
@@ -662,13 +674,7 @@ pub(super) async fn forward_streaming_response(
             None => output_chunks,
         };
         for output_chunk in output_chunks {
-            emit_output_chunks(
-                &request.request_id,
-                stream_delta_batcher.push_chunk(output_chunk)?,
-                &services.out_tx,
-                &mut stream_diag,
-            )
-            .await?;
+            buffered_output.extend(stream_delta_batcher.push_chunk(output_chunk)?);
         }
     }
 
@@ -696,13 +702,7 @@ pub(super) async fn forward_streaming_response(
             None => output_chunks,
         };
         for output_chunk in output_chunks {
-            emit_output_chunks(
-                &request.request_id,
-                stream_delta_batcher.push_chunk(output_chunk)?,
-                &services.out_tx,
-                &mut stream_diag,
-            )
-            .await?;
+            buffered_output.extend(stream_delta_batcher.push_chunk(output_chunk)?);
         }
     }
 
@@ -730,13 +730,7 @@ pub(super) async fn forward_streaming_response(
             None => output_chunks,
         };
         for output_chunk in output_chunks {
-            emit_output_chunks(
-                &request.request_id,
-                stream_delta_batcher.push_chunk(output_chunk)?,
-                &services.out_tx,
-                &mut stream_diag,
-            )
-            .await?;
+            buffered_output.extend(stream_delta_batcher.push_chunk(output_chunk)?);
         }
     } else if let Some(filter) = passthrough_sse_filter.as_mut() {
         let output_chunks = match filter.finish() {
@@ -750,13 +744,7 @@ pub(super) async fn forward_streaming_response(
         let output_chunks =
             augment_responses_summary_chunks(output_chunks, &mut responses_summary_filter)?;
         for output_chunk in output_chunks {
-            emit_output_chunks(
-                &request.request_id,
-                stream_delta_batcher.push_chunk(output_chunk)?,
-                &services.out_tx,
-                &mut stream_diag,
-            )
-            .await?;
+            buffered_output.extend(stream_delta_batcher.push_chunk(output_chunk)?);
         }
     }
     let (responses_stream_terminal, responses_error_body) =
@@ -764,13 +752,7 @@ pub(super) async fn forward_streaming_response(
             let output_chunks =
                 augment_responses_summary_chunks(filter.finish()?, &mut responses_summary_filter)?;
             for output_chunk in output_chunks {
-                emit_output_chunks(
-                    &request.request_id,
-                    stream_delta_batcher.push_chunk(output_chunk)?,
-                    &services.out_tx,
-                    &mut stream_diag,
-                )
-                .await?;
+                buffered_output.extend(stream_delta_batcher.push_chunk(output_chunk)?);
             }
             (
                 filter.responses_terminal(),
@@ -787,7 +769,7 @@ pub(super) async fn forward_streaming_response(
                     .map(str::to_owned),
             )
         };
-    let buffered_output = stream_delta_batcher.finish()?;
+    buffered_output.extend(stream_delta_batcher.finish()?);
     if responses_passthrough
         && !matches!(
             responses_stream_terminal,
@@ -804,6 +786,9 @@ pub(super) async fn forward_streaming_response(
         if capture.finish() && ttft_ms.is_none() {
             ttft_ms = Some(request_ctx.elapsed_ms());
         }
+        capture.terminal_success = Some(false);
+        services.observe_payment(&capture);
+        Box::pin(services.finish_payment()).await;
         let (code, message) = failure_details(responses_stream_terminal);
         Box::pin(finish_failure(
             responses_stream_terminal,
@@ -820,6 +805,11 @@ pub(super) async fn forward_streaming_response(
         stream_diag.finish();
         return Ok(());
     }
+    if capture.finish() && ttft_ms.is_none() {
+        ttft_ms = Some(request_ctx.elapsed_ms());
+    }
+    services.observe_payment(&capture);
+    Box::pin(services.payment_success()).await;
     emit_output_chunks(
         &request.request_id,
         buffered_output,
@@ -827,9 +817,6 @@ pub(super) async fn forward_streaming_response(
         &mut stream_diag,
     )
     .await?;
-    if capture.finish() && ttft_ms.is_none() {
-        ttft_ms = Some(request_ctx.elapsed_ms());
-    }
     if let Some(assistant_capture) = assistant_capture.as_mut() {
         assistant_capture.finish();
     }
@@ -1056,6 +1043,8 @@ async fn forward_buffered_non_sse_response(
         let _ = capture.observe_chunk(&restored_output);
     }
     capture.finish();
+    services.observe_payment(&capture);
+    Box::pin(services.payment_success()).await;
 
     send_stream_message(
         &services.out_tx,

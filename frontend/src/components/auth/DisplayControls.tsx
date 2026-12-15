@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 
 export function LocaleToggle() {
@@ -7,9 +7,9 @@ export function LocaleToggle() {
 
   return (
     <Button
+      className="text-sm"
       aria-label={t('language')}
       onClick={() => setLocale(nextLocale)}
-      size="sm"
       type="button"
       variant="outline"
     >

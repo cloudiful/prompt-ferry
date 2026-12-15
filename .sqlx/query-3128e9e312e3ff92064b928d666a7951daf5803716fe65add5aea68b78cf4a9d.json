@@ -1,0 +1,162 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT * FROM wallet_ledger\nWHERE user_id = $1 AND ($2::bigint IS NULL OR entry_id < $2)\nORDER BY entry_id DESC LIMIT $3\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "entry_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "entry_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "delta",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "delta"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "balance_before",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "balance_before"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "balance_after",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "balance_after"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "actor_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "breakdown",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "breakdown"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3128e9e312e3ff92064b928d666a7951daf5803716fe65add5aea68b78cf4a9d"
+}

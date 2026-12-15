@@ -1,7 +1,7 @@
 import { useStore } from '@tanstack/react-form'
 import type { DeepKeys, DeepValue } from '@tanstack/form-core'
 import { ProviderIcon } from '@/components/providers/ProviderIcon'
-import { Input } from '@/components/ui/input'
+import { Input } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -158,6 +158,7 @@ export function EndpointProviderFields({
           <form.Field name="name">
             {(field) => (
               <Input
+                className="w-full md:text-sm"
                 autoComplete="off"
                 id="endpoint-name"
                 onChange={(event) =>
@@ -233,6 +234,7 @@ export function EndpointProviderFields({
             <form.Field name="base_url">
               {(field) => (
                 <Input
+                  className="w-full md:text-sm"
                   autoComplete="url"
                   id="endpoint-base-url"
                   onChange={(event) =>

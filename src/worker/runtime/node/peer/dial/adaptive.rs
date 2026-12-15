@@ -94,7 +94,7 @@ impl Policy {
         shutdown: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<SessionEnd> {
         let polling = target.transport == PeerTransport::HttpPolling || self.polling;
-        let (stream, reader, writer) = Stream::new(target.transport, polling);
+        let (stream, reader, writer) = Stream::new();
         let (ready, opened) = oneshot::channel();
         let establishment = async move {
             let client = http_client(tls)?;
@@ -115,7 +115,10 @@ impl Policy {
             Ok(EstablishedPeer {
                 reader,
                 writer,
-                remote_hello: proof.ticket.server_hello,
+                remote_hello: Hello {
+                    transport: target.transport,
+                    ..proof.ticket.server_hello
+                },
             })
         };
         let link = establish_and_run_peer(
@@ -180,7 +183,6 @@ impl Policy {
                 self.failed(target, started.elapsed());
             }
             if self.polling {
-                stream.set_active(crate::worker_admin_types::ActiveTransport::HttpPolling);
                 let mut http = Box::pin(poll::run(
                     &connection.client,
                     &connection.url,

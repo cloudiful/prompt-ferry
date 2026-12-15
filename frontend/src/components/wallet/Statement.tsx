@@ -1,0 +1,212 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowLeft } from 'lucide-react'
+import { Link } from 'react-router'
+import {
+  DataTable,
+  type DataTableColumnDef,
+} from '@/components/shared/DataTable'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  myWallet,
+  userWallet,
+  type WalletView,
+  type WalletLine,
+} from '@/generated/admin-api'
+import {
+  myWalletQueryKey,
+  userWalletQueryKey,
+} from '@/generated/admin-api/@tanstack/react-query.gen'
+import { useLocale } from '@/lib/i18n'
+import { useSessionStore } from '@/lib/session'
+import { Adjustment } from './Adjustment'
+import { Details } from './Details'
+import { Loading, Pager, pageSize, Retry, Timestamp } from './Shared'
+
+function Summary({ data: d }: { data: WalletView }) {
+  const { t } = useLocale()
+  return (
+    <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 tabular-nums sm:p-5">
+      <div className="grid gap-4 sm:grid-cols-2 sm:items-center">
+        <div className="grid gap-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
+            {t('bwBalance')}
+            <span className="text-xs text-muted-foreground">{t('bwZone')}</span>
+          </div>
+          <strong className="break-all text-3xl tracking-tight">
+            ¥{d.balance}
+          </strong>
+          <span className="break-all text-xs text-muted-foreground">
+            {t('bwHeld')} ¥{d.reserved}
+          </span>
+        </div>
+        <dl className="grid grid-cols-2 gap-3">
+          {[
+            [t('bwToday'), d.today],
+            [t('bwMonth'), d.month],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="break-all text-lg font-medium">¥{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <details className="border-t pt-3 text-sm">
+        <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+          {t('bwTotals')}
+        </summary>
+        <dl className="mt-3 grid gap-2 sm:grid-cols-3">
+          {[
+            [t('bwCredit'), d.credits],
+            [t('bwDebit'), d.manual_debits],
+            [t('bwAll'), d.consumption],
+          ].map(([label, value]) => (
+            <div className="flex justify-between gap-2 sm:block" key={label}>
+              <dt className="shrink-0 text-muted-foreground">{label}</dt>
+              <dd className="break-all font-medium">¥{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </section>
+  )
+}
+function StatementTable({ lines }: { lines: WalletLine[] }) {
+  const { t } = useLocale()
+  const kind = (r: WalletLine) =>
+    t(
+      r.kind === 'credit'
+        ? 'bwCredit'
+        : r.kind === 'debit'
+          ? 'bwDebit'
+          : 'bwSpent',
+    )
+  const amount = (r: WalletLine) => (
+    <strong className="break-all tabular-nums">
+      {r.kind === 'credit' ? '+' : ''}
+      {r.delta}
+    </strong>
+  )
+  const type = (r: WalletLine) => (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Badge variant={r.kind === 'credit' ? 'secondary' : 'outline'}>
+        {kind(r)}
+      </Badge>
+      {r.cost && (
+        <span className="max-w-full break-all whitespace-normal">
+          {r.cost.price.rate.model}
+        </span>
+      )}
+    </div>
+  )
+  const cols: DataTableColumnDef<WalletLine>[] = [
+    { id: 'type', header: t('type'), cell: ({ row }) => type(row.original) },
+    {
+      id: 'amount',
+      header: t('bwNet'),
+      cell: ({ row }) => amount(row.original),
+    },
+    {
+      id: 'balance',
+      header: t('bwBalance'),
+      cell: ({ row }) => (
+        <span className="tabular-nums">{row.original.after}</span>
+      ),
+    },
+    {
+      id: 'time',
+      header: t('time'),
+      cell: ({ row }) => <Timestamp value={row.original.time} />,
+    },
+    {
+      id: 'details',
+      header: '',
+      cell: ({ row }) => (
+        <Details item={row.original} label={kind(row.original)} />
+      ),
+    },
+  ]
+  return (
+    <DataTable
+      data={lines}
+      columns={cols}
+      label={t('bwStatement')}
+      getRowId={(r) => r.id}
+      renderCard={(r) => (
+        <article className="flex items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+          <div className="grid min-w-0 flex-1 gap-2">
+            {type(r)}
+            <div className="flex flex-wrap justify-between gap-x-3">
+              {amount(r)}
+              <span className="break-all text-xs text-muted-foreground">
+                {t('bwBalance')} ¥{r.after}
+              </span>
+            </div>
+            <Timestamp value={r.time} />
+          </div>
+          <Details item={r} label={kind(r)} />
+        </article>
+      )}
+    />
+  )
+}
+export function Statement({ id }: { id?: number }) {
+  const { t } = useLocale()
+  const me = useSessionStore((s) => s.me)
+  const [pages, setPages] = useState<number[]>([])
+  const query = { before: pages.at(-1) }
+  const key =
+    id === undefined
+      ? myWalletQueryKey({ query })
+      : userWalletQueryKey({ path: { id }, query })
+  const q = useQuery({
+    queryKey: [...key, me?.user_id],
+    queryFn: ({ signal }) =>
+      id === undefined
+        ? myWallet({ query, signal, throwOnError: true, responseStyle: 'data' })
+        : userWallet({
+            path: { id },
+            query,
+            signal,
+            throwOnError: true,
+            responseStyle: 'data',
+          }),
+  })
+  const data = q.data
+  return (
+    <section className="grid min-w-0 gap-4">
+      {id !== undefined && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="icon-sm" asChild>
+              <Link to="?tab=users" aria-label={t('bwBack')}>
+                <ArrowLeft />
+              </Link>
+            </Button>
+            <h2 className="font-medium">
+              {t('user')} #{id}
+            </h2>
+          </div>
+          {data && <Adjustment id={id} reset={() => setPages([])} />}
+        </div>
+      )}
+      {q.isPending && <Loading />}
+      {q.isError && <Retry retry={q.refetch} />}
+      {data && (
+        <>
+          <Summary data={data} />
+          <h2 className="text-sm font-medium">{t('bwStatement')}</h2>
+          <StatementTable lines={data.lines} />
+          <Pager
+            page={pages.length}
+            more={data.lines.length === pageSize}
+            next={() => setPages([...pages, Number(data.lines.at(-1)?.id)])}
+            back={() => setPages(pages.slice(0, -1))}
+          />
+        </>
+      )}
+    </section>
+  )
+}

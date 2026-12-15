@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   DataTable,
@@ -114,9 +114,9 @@ export function AvailableModelsPage() {
     >
       <HeaderActions>
         <Button
+          className="text-sm"
           aria-label={t('refresh')}
           onClick={() => void refresh()}
-          size="sm"
           type="button"
           variant="outline"
         >

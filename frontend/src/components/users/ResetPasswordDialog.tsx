@@ -2,7 +2,7 @@ import { useEffect, type ComponentProps } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { LoaderCircle } from 'lucide-react'
 import type { User } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -10,8 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { useLocale } from '@/lib/i18n'
 
 type ResetPasswordDialogProps = {
@@ -80,6 +78,7 @@ export function ResetPasswordDialog({
               <form.Field name="password">
                 {(field) => (
                   <Input
+                    className="w-full md:text-sm"
                     autoFocus
                     id={inputId}
                     onChange={(event) =>
@@ -94,6 +93,7 @@ export function ResetPasswordDialog({
           </fieldset>
           <DialogFooter>
             <Button
+              className="text-sm"
               disabled={pending}
               onClick={() => onOpenChange(false)}
               type="button"
@@ -101,7 +101,7 @@ export function ResetPasswordDialog({
             >
               {t('cancel')}
             </Button>
-            <Button disabled={pending} type="submit">
+            <Button className="text-sm" disabled={pending} type="submit">
               {pending && (
                 <LoaderCircle
                   aria-hidden="true"

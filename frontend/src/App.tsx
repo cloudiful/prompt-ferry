@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { LoginPage } from '@/pages/LoginPage'
 import { SetupPage } from '@/pages/SetupPage'
-import { NodeStatusPage } from '@/pages/NodeStatusPage'
 import { NodesPage } from '@/pages/NodesPage'
 import { AppShell } from '@/layouts/AppShell'
 import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { AvailableModelsPage } from '@/pages/AvailableModelsPage'
+import { WalletPage, BillingPage } from '@/pages/WalletPage'
 import { UsersPage } from '@/pages/UsersPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
@@ -31,6 +31,10 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       return <ApiKeysPage />
     case 'R-AVAILABLE-MODELS':
       return <AvailableModelsPage />
+    case 'R-WALLET':
+      return <WalletPage />
+    case 'R-BILLING':
+      return <AdminGuard><BillingPage /></AdminGuard>
     case 'R-USERS':
       return (
         <AdminGuard>
@@ -72,12 +76,6 @@ function AppRouteElement({ route }: { route: AppRoute }) {
           <NodesPage />
         </AdminGuard>
       )
-    case 'R-NODE':
-      return (
-        <AdminGuard>
-          <NodeStatusPage />
-        </AdminGuard>
-      )
     default:
       return <GuardedFoundationRoute route={route} />
   }
@@ -115,6 +113,14 @@ export default function App() {
                   <Route
                     element={<Navigate replace to="/settings/general" />}
                     path="/settings"
+                  />
+                  <Route
+                    path="/node"
+                    element={
+                      <AdminGuard>
+                        <Navigate replace to="/nodes" />
+                      </AdminGuard>
+                    }
                   />
                   {appRoutes.map((route) => (
                     <Route

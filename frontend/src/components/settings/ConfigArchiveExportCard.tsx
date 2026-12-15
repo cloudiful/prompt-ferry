@@ -1,8 +1,6 @@
 import { useStore } from '@tanstack/react-form'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { LoaderCircle } from 'lucide-react'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { Download } from 'lucide-react'
 import { useLocale } from '@/lib/i18n'
@@ -63,7 +61,7 @@ export function ConfigArchiveExportCard({
               {(field) => (
                 <Input
                   autoComplete="new-password"
-                  className="h-8 text-sm"
+                  className="w-full text-sm"
                   disabled={pending}
                   id="settings-config-archive-passphrase"
                   name="settings-config-archive-passphrase"
@@ -89,9 +87,9 @@ export function ConfigArchiveExportCard({
               </span>
             ) : null}
             <Button
+              className="text-sm [&_svg]:size-4"
               disabled={!configArchiveExportEnabled({ passphrase, pending })}
               id="settings-config-archive-export"
-              size="sm"
               type="submit"
             >
               <Download aria-hidden="true" />

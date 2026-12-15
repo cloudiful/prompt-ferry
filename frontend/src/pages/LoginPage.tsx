@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { Eye, EyeOff, LogIn } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label, Skeleton } from '@cloudiful/ui/controls'
 import {
   Card,
   CardContent,
@@ -12,9 +12,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Skeleton } from '@/components/ui/skeleton'
 import { LocaleToggle } from '@/components/auth/DisplayControls'
 import { setupStatusOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { formatApiError } from '@/api'
@@ -162,6 +159,7 @@ export function LoginPage() {
                       {(field) => (
                         <>
                           <Input
+                            className="w-full md:text-sm"
                             autoComplete="username"
                             autoFocus
                             disabled={busy}
@@ -195,7 +193,7 @@ export function LoginPage() {
                           <>
                             <Input
                               autoComplete="current-password"
-                              className="min-w-0 flex-1"
+                              className="w-full md:text-sm min-w-0 flex-1"
                               disabled={busy}
                               id="login-password"
                               onBlur={field.handleBlur}
@@ -213,12 +211,12 @@ export function LoginPage() {
                         )}
                       </form.Field>
                       <Button
+                        className="shrink-0 p-0 size-9 [&_svg]:size-4"
                         aria-label={t(
                           showPassword ? 'hidePassword' : 'showPassword',
                         )}
                         disabled={busy}
                         onClick={() => setShowPassword((visible) => !visible)}
-                        size="icon"
                         type="button"
                         variant="outline"
                       >
@@ -240,7 +238,7 @@ export function LoginPage() {
               </Alert>
             )}
 
-            <Button className="w-full" disabled={busy} type="submit">
+            <Button className="text-sm w-full" disabled={busy} type="submit">
               {pendingOrigin(SESSION_AUTH_KEY) === 'login' ? (
                 <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
               ) : (
@@ -283,7 +281,12 @@ function StatusCard({ title, description, detail, onRetry }: StatusCardProps) {
               <AlertDescription>{detail}</AlertDescription>
             </Alert>
           )}
-          <Button onClick={onRetry} type="button" variant="outline">
+          <Button
+            className="text-sm"
+            onClick={onRetry}
+            type="button"
+            variant="outline"
+          >
             {t('retry')}
           </Button>
         </CardContent>

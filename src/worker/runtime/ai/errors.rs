@@ -19,6 +19,7 @@ pub(super) async fn respond_with_local_error(
     request_ctx: &RequestExecutionContext,
     failure: FailurePayload,
 ) -> anyhow::Result<()> {
+    Box::pin(services.finish_payment()).await;
     services
         .out_tx
         .send(BridgeMessage::ResponseError(ResponseError {
@@ -68,6 +69,7 @@ pub(super) async fn respond_with_affinity_error(
     request_ctx: &RequestExecutionContext,
     affinity_error: RouteAffinityError,
 ) -> anyhow::Result<()> {
+    Box::pin(services.finish_payment()).await;
     services
         .out_tx
         .send(BridgeMessage::ResponseError(ResponseError {
@@ -128,6 +130,7 @@ pub(super) async fn respond_with_client_error(
     route_ctx: &RouteExecutionContext,
     err: CompatError,
 ) -> anyhow::Result<()> {
+    Box::pin(services.finish_payment()).await;
     let body = if request.path == "/v1/messages" {
         serde_json::json!({
             "type": "error",

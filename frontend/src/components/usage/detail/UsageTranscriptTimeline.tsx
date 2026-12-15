@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import type { RequestRecordFullResponse } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
 import {
@@ -158,8 +158,8 @@ export function UsageTranscriptTimeline({
                 </div>
               ) : (
                 <Button
+                  className="min-h-6 gap-1 px-2 py-0 text-xs"
                   onClick={onLoadMore}
-                  size="xs"
                   type="button"
                   variant="ghost"
                 >

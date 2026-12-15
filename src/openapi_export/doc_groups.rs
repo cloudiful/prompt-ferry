@@ -62,6 +62,7 @@ use crate::{
         me_list_endpoint_catalog,
         me_list_model_route_catalog,
         me_endpoint_quota,
+        my_wallet, user_wallet, adjust_wallet, billing_cases, billing_users, price_history, save_price,
         list_users,
         list_user_options,
         create_user,
@@ -75,6 +76,7 @@ use crate::{
     ),
     components(
         schemas(
+            WalletView, WalletLine, WalletChange, CostDetail, BillingCase, BillingUser, ModelRate, PriceVersion,
             SetupStatus,
             SetupRequest,
             CreateClientKeyRequest,

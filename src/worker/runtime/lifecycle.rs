@@ -541,6 +541,9 @@ pub(super) fn spawn_stale_request_reconciler(
             tokio::select! {
                 _ = control.wait_for_shutdown() => break,
                 _ = interval.tick() => {
+                    if let Err(error)=db::wallet::settlement::expire(&state.pool).await {
+                        warn!(%error,"failed to expire abandoned wallet holds");
+                    }
                     if state.replay_cache.enabled() {
                         let mut diagnostics = LeaseReconcileDiagnostics::default();
                         match abort_requests_missing_valkey_leases(&state, &mut diagnostics).await {

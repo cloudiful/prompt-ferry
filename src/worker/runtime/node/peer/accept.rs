@@ -224,8 +224,7 @@ pub(crate) async fn peer_upgrade(
     // verified, so the websocket only carries the frames of an authenticated
     // peer.
     let key = Key::new(&verified.ticket, &remote_hello);
-    let (stream, reader, writer) =
-        Stream::new(remote_hello.transport, parts.method == Method::POST);
+    let (stream, reader, writer) = Stream::new();
     let inbound = Arc::new(Inbound {
         key,
         stream,
@@ -398,8 +397,6 @@ impl Inbound {
                 .ingest(&packet)
                 .await
                 .map_err(|_| StatusCode::BAD_REQUEST)?;
-            self.stream
-                .set_active(crate::worker_admin_types::ActiveTransport::HttpPolling);
             let reply = if kind == 1 {
                 let (packet, _) = self
                     .stream
@@ -410,6 +407,7 @@ impl Inbound {
             } else {
                 self.key.wrap(4, &self.stream.ack().await)
             };
+            self.stream.transport.polled();
             Ok(reply.into_response())
         })
         .await

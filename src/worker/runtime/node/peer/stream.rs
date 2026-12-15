@@ -1,13 +1,11 @@
 use super::transport::{PeerFrame, PeerReader, PeerWriter, peer_max_message_bytes};
-use crate::config::PeerTransport;
-use crate::worker_admin_types::{ActiveTransport, NodePeerTransport};
 use anyhow::{Result, ensure};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::{Notify, watch};
+use tokio::sync::Notify;
 
 pub(super) const MAX_PACKET: usize = 512 * 1024;
 const HEADER: usize = 16;
@@ -70,35 +68,73 @@ impl State {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Stream {
-    transport: watch::Sender<NodePeerTransport>,
+    pub(super) transport: Arc<Transport>,
     state: Mutex<State>,
     changed: Notify,
+}
+
+#[derive(Default)]
+pub(crate) struct Transport(Mutex<Activity>);
+
+#[derive(Default)]
+struct Activity {
+    generation: u64,
+    websocket: bool,
+    poll: Option<std::time::Instant>,
+}
+
+pub(super) struct ActiveSocket<'a>(&'a Transport, u64);
+
+impl Drop for ActiveSocket<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.0.lock().unwrap();
+        if state.generation == self.1 {
+            state.websocket = false;
+        }
+    }
+}
+
+impl Transport {
+    pub(super) fn activate(&self) -> ActiveSocket<'_> {
+        let mut state = self.0.lock().unwrap();
+        state.generation += 1;
+        state.websocket = true;
+        state.poll = None;
+        ActiveSocket(self, state.generation)
+    }
+
+    pub(super) fn polled(&self) {
+        let mut state = self.0.lock().unwrap();
+        if !state.websocket {
+            state.poll = Some(std::time::Instant::now());
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> Option<&'static str> {
+        let state = self.0.lock().unwrap();
+        if state.websocket {
+            Some("websocket")
+        } else if state
+            .poll
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+        {
+            Some("http_polling")
+        } else if state.generation != 0 || state.poll.is_some() {
+            Some("reconnecting")
+        } else {
+            None
+        }
+    }
 }
 
 pub(super) struct Reader(Arc<Stream>);
 pub(super) struct Writer(Arc<Stream>);
 
 impl Stream {
-    pub(super) fn set_active(&self, active: ActiveTransport) {
-        self.transport.send_if_modified(|status| {
-            let changed = status.active != active;
-            status.active = active;
-            changed
-        });
-    }
-
-    pub(super) fn new(configured: PeerTransport, polling: bool) -> (Arc<Self>, Reader, Writer) {
-        let active = if polling {
-            ActiveTransport::HttpPolling
-        } else {
-            ActiveTransport::Websocket
-        };
-        let stream = Arc::new(Self {
-            transport: watch::channel(NodePeerTransport { configured, active }).0,
-            state: Default::default(),
-            changed: Notify::new(),
-        });
+    pub(super) fn new() -> (Arc<Self>, Reader, Writer) {
+        let stream = Arc::new(Self::default());
         (stream.clone(), Reader(stream.clone()), Writer(stream))
     }
 
@@ -196,8 +232,8 @@ impl Stream {
 }
 
 impl PeerReader for Reader {
-    fn transport(&self) -> Option<watch::Receiver<NodePeerTransport>> {
-        Some(self.0.transport.subscribe())
+    fn transport(&self) -> Option<Arc<Transport>> {
+        Some(self.0.transport.clone())
     }
 
     async fn recv(&mut self) -> Result<Option<PeerFrame>> {

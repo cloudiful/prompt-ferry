@@ -384,6 +384,8 @@ pub(super) async fn respond_upstream_error(
     let redact_content = context.logging.redact_content;
     let route = &route_ctx.route;
     let body_text = String::from_utf8_lossy(&body).to_string();
+    services.observe_payment_body(&body);
+    Box::pin(services.finish_payment()).await;
     let client_status = client_status_for_upstream_error(status, &body_text);
     let error_body = (!body_text.trim().is_empty())
         .then(|| maybe_redact_text(&body_text, redact_content, request_ctx.user_id));

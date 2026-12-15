@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { FilterBar } from '@cloudiful/ui/filter'
 import type { RequestRecordFacets } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -139,7 +138,12 @@ export function RequestRecordsToolbar({
   return (
     <FilterBar
       actions={
-        <Button onClick={resetAll} size="sm" type="button" variant="outline">
+        <Button
+          className="text-sm"
+          onClick={resetAll}
+          type="button"
+          variant="outline"
+        >
           {t('resetFilters')}
         </Button>
       }
@@ -266,7 +270,7 @@ export function RequestRecordsToolbar({
         />
         <Input
           aria-label={t('search')}
-          className="pl-8"
+          className="w-full md:text-sm pl-8"
           data-usage-toolbar-search
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {

@@ -6,10 +6,11 @@ import {
   Database,
   KeyRound,
   Plug,
-  Server,
   Settings,
   ShieldCheck,
   Users,
+  Wallet,
+  Coins,
 } from 'lucide-react'
 import type { MessageKey } from '@/i18n'
 
@@ -52,6 +53,33 @@ export const navSections: NavSection[] = [
         path: '/available-models',
         titleKey: 'availableModels',
         adminOnly: false,
+      },
+    ],
+  },
+  {
+    id: 'wallet',
+    labelKey: 'myWallet',
+    icon: Wallet,
+    routes: [
+      {
+        id: 'R-WALLET',
+        path: '/wallet',
+        titleKey: 'myWallet',
+        adminOnly: false,
+      },
+    ],
+  },
+  {
+    id: 'billing',
+    labelKey: 'adminBilling',
+    icon: Coins,
+    adminOnly: true,
+    routes: [
+      {
+        id: 'R-BILLING',
+        path: '/billing',
+        titleKey: 'adminBilling',
+        adminOnly: true,
       },
     ],
   },
@@ -108,20 +136,7 @@ export const navSections: NavSection[] = [
       },
     ],
   },
-  {
-    id: 'node',
-    labelKey: 'nodeInfo',
-    icon: Server,
-    adminOnly: true,
-    routes: [
-      {
-        id: 'R-NODE',
-        path: '/node',
-        titleKey: 'nodeInfo',
-        adminOnly: true,
-      },
-    ],
-  },
+
   {
     id: 'redaction',
     labelKey: 'redaction',

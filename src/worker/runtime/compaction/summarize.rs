@@ -236,6 +236,7 @@ pub(super) async fn self_compact_via_upstream(
             return Err(anyhow::anyhow!("summarize upstream body failed: {err}"));
         }
     };
+    services.observe_payment_body(&bytes);
     let cause = classify_upstream_failure(status.as_u16(), &String::from_utf8_lossy(&bytes));
     let quota_exhausted = cause == Some(UpstreamFailureCause::Exhausted);
     if status_is_429 || quota_exhausted {

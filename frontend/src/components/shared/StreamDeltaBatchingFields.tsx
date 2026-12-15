@@ -1,6 +1,5 @@
 import type { StreamDeltaBatchingForm } from '@/models'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Input, Label } from '@cloudiful/ui/controls'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useLocale } from '@/lib/i18n'
 import {
@@ -47,7 +46,7 @@ function IntegerField({
         {label}
       </Label>
       <Input
-        className="h-8 text-sm tabular-nums"
+        className="w-full text-sm tabular-nums"
         disabled={disabled}
         id={id}
         inputMode="numeric"

@@ -28,8 +28,7 @@ import {
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import { TablePagination } from '@/components/shared/TablePagination'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { Switch } from '@/components/ui/switch'
 import type { PendingActions } from '@/lib/async-action'
 import { useLocale, type Translate } from '@/lib/i18n'
@@ -210,18 +209,18 @@ function ApiKeySecretField({ item }: { item: ApiKeyItemView }) {
         </span>
       )}
       <Button
+        className="text-sm"
         aria-label={menu.t(item.visible_secret ? 'hideSecret' : 'showSecret')}
         onClick={() => menu.onToggleKeySecret(item.key_id)}
-        size="sm"
         type="button"
         variant="ghost"
       >
         {menu.t(item.visible_secret ? 'hideSecret' : 'showSecret')}
       </Button>
       <Button
+        className="text-sm"
         aria-label={menu.t('copy')}
         onClick={() => menu.onCopyKeySecret(item.key_id)}
-        size="sm"
         type="button"
         variant="ghost"
       >

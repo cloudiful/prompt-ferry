@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH periods AS (\n    SELECT date_trunc('day', statement_timestamp(), 'Asia/Shanghai') AS today,\n           date_trunc('month', statement_timestamp(), 'Asia/Shanghai') AS month_start\n)\nSELECT COALESCE((SELECT balance FROM wallets WHERE user_id = $1), 0) AS \"balance!\",\n       COALESCE((SELECT reserved FROM wallets WHERE user_id = $1), 0) AS \"reserved!\",\n       COALESCE(sum(delta) FILTER (WHERE kind = 'credit'), 0)::text AS \"credits!\",\n       COALESCE(-sum(delta) FILTER (WHERE kind = 'debit'), 0)::text AS \"manual_debits!\",\n       COALESCE(-sum(delta) FILTER (WHERE kind = 'consumption'), 0)::text AS \"consumption!\",\n       COALESCE(-sum(delta) FILTER (WHERE kind = 'consumption' AND created_at >= today), 0)::text AS \"consumption_today!\",\n       COALESCE(-sum(delta) FILTER (WHERE kind = 'consumption' AND created_at >= month_start), 0)::text AS \"consumption_month!\"\nFROM wallet_ledger CROSS JOIN periods WHERE user_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "balance!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "reserved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "credits!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "manual_debits!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "consumption!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "consumption_today!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "consumption_month!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "bc5fd8bf1b70dd0b5ec0e1a6a4612538d753ed19b0e02a12eb821b44f341bac7"
+}

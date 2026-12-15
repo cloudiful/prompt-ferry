@@ -1,0 +1,143 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_prices(model, actor_id, mode, per_call, input, output, cache_read, cache_write)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8)\nRETURNING *\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "version_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "actor_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "per_call",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "per_call"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "input",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "input"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "output",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "output"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cache_read",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "cache_read"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cache_write",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "cache_write"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "77b618d46610a8fc8333abeb10c73062180a5ce8c0ac5da94222d742e20c93b9"
+}

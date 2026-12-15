@@ -110,6 +110,7 @@ pub(super) async fn forward_non_stream_chat_response(
     )
     .await
     .map_err(map_body_read_error)?;
+    services.observe_payment_body(&body);
     if let Some(capture) = assistant_capture.as_mut() {
         capture.observe_chunk(&body);
         capture.finish();
@@ -202,6 +203,7 @@ pub(super) async fn forward_non_stream_chat_response(
     } else {
         None
     };
+    Box::pin(services.payment_success()).await;
     send_json_response_with_headers(
         services,
         &request.request_id,
@@ -292,6 +294,7 @@ pub(super) async fn forward_non_stream_responses_response(
     )
     .await
     .map_err(map_body_read_error)?;
+    services.observe_payment_body(&body);
     responses_capture.observe_chunk(&body);
     responses_capture.finish();
     // Issue #241: a 2xx body shaped like the Zhipu business envelope
@@ -355,6 +358,7 @@ pub(super) async fn forward_non_stream_responses_response(
     } else {
         None
     };
+    Box::pin(services.payment_success()).await;
     send_json_response_with_headers(
         services,
         &request.request_id,
@@ -444,6 +448,7 @@ pub(super) async fn forward_non_stream_anthropic_response(
     )
     .await
     .map_err(map_body_read_error)?;
+    services.observe_payment_body(&body);
     let transformed = anthropic_response_to_responses(&body)
         .map_err(|err| anyhow::anyhow!("failed translating anthropic response: {}", err.message))?;
     let restored_body = if let Some(session) = upstream_restore_session.clone() {
@@ -491,6 +496,7 @@ pub(super) async fn forward_non_stream_anthropic_response(
     } else {
         None
     };
+    Box::pin(services.payment_success()).await;
     send_json_response_with_headers(
         services,
         &request.request_id,

@@ -33,7 +33,7 @@ import {
   testResultKey,
   type TestResultSurface,
 } from '@/components/shared/TestResultPopover'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   EMPTY_MCP_CATALOG,
@@ -613,6 +613,7 @@ export function McpPage() {
     <section className="grid min-w-0 gap-3" data-foundation-route-id="R-MCP">
       <HeaderActions>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={asyncAction.isPending(mcpActionKey(null))}
           onClick={openCreateDialog}
           type="button"
@@ -621,6 +622,7 @@ export function McpPage() {
           {t('newMcpServer')}
         </Button>
         <Button
+          className="text-sm [&_svg]:size-4"
           aria-label={t('refresh')}
           disabled={
             serverPageQuery.isFetching ||
@@ -646,8 +648,8 @@ export function McpPage() {
         >
           <span>{t('error')}</span>
           <Button
+            className="text-sm"
             onClick={() => void serverPageQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >
@@ -662,8 +664,8 @@ export function McpPage() {
         >
           <span>{t('error')}</span>
           <Button
+            className="text-sm"
             onClick={() => void providersQuery.refetch()}
-            size="sm"
             type="button"
             variant="outline"
           >

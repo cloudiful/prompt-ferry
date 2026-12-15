@@ -6,7 +6,7 @@ import {
   pollEndpointDeviceLogin,
   startEndpointDeviceLogin,
 } from '@/api/endpoint-oauth'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -238,9 +238,9 @@ export function EndpointOAuthDeviceLogin({
           {t('endpointOAuthDeviceLogin')}
         </span>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={actionPending || starting || polling}
           onClick={() => void startDevice()}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -260,10 +260,10 @@ export function EndpointOAuthDeviceLogin({
               {device.user_code}
             </code>
             <Button
+              className="shrink-0 p-0 size-6 min-h-6 min-w-6 [&_svg]:size-4"
               aria-label={t('endpointOAuthCopy')}
               disabled={actionPending}
               onClick={() => void copy(device.user_code)}
-              size="icon-xs"
               type="button"
               variant="ghost"
             >

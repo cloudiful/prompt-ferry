@@ -2,11 +2,9 @@ import { useEffect } from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
 import { Info, LoaderCircle, Trash2 } from 'lucide-react'
 import type { UsageClearScope, User } from '@/generated/admin-api'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -206,6 +204,7 @@ export function UsageClearDialog({
                 <div className="grid gap-1">
                   <Label htmlFor="usage-clear-start">{t('startTime')}</Label>
                   <Input
+                    className="w-full md:text-sm"
                     disabled={pending || values.delete_all}
                     id="usage-clear-start"
                     onChange={(event) => field.handleChange(event.target.value)}
@@ -220,6 +219,7 @@ export function UsageClearDialog({
                 <div className="grid gap-1">
                   <Label htmlFor="usage-clear-end">{t('endTime')}</Label>
                   <Input
+                    className="w-full md:text-sm"
                     disabled={pending || values.delete_all}
                     id="usage-clear-end"
                     onChange={(event) => field.handleChange(event.target.value)}
@@ -237,17 +237,17 @@ export function UsageClearDialog({
 
           <div className="flex justify-end gap-2 pt-1">
             <Button
+              className="text-sm"
               disabled={pending}
               onClick={() => onOpenChange(false)}
-              size="sm"
               type="button"
               variant="outline"
             >
               {t('cancel')}
             </Button>
             <Button
+              className="text-sm"
               disabled={pending}
-              size="sm"
               type="submit"
               variant="destructive"
             >

@@ -83,6 +83,14 @@ async fn run_realtime_session(
     config: &WorkerConfig,
     services: &RuntimeServices,
 ) -> anyhow::Result<()> {
+    let state = services.admin_state().context("pricing unavailable")?;
+    if crate::db::wallet::settlement::paid_price(&state.pool, &request.model)
+        .await
+        .map_err(|_| anyhow!("missing model or pricing unavailable"))?
+        .is_some()
+    {
+        return Err(anyhow!("Realtime is unavailable for paid models"));
+    }
     let (route, quota_probe) = resolve_realtime_route(request, config, services).await?;
     let feedback_factory = AttemptFeedbackFactory::new(
         services.admin_state().map(|state| &state.token_plan_quota),
@@ -136,7 +144,7 @@ async fn run_realtime_session(
             inbound = inbound_rx.recv() => {
                 match inbound {
                     Some(RealtimeInboundMessage::Event(event_json_text)) => {
-                        reject_unsupported_client_event(&event_json_text)?;
+                        reject_unsupported_client_event(&event_json_text,&request.model)?;
                         let parsed = parse_client_event(&event_json_text)?;
                         let serialized = event_json(&parsed)?;
                         upstream_tx.send(Message::Text(serialized.into())).await.context("failed to send client Realtime event upstream")?;
@@ -282,9 +290,17 @@ async fn resolve_realtime_route(
         })
 }
 
-fn reject_unsupported_client_event(event_json_text: &str) -> anyhow::Result<()> {
+fn reject_unsupported_client_event(event_json_text: &str, model: &str) -> anyhow::Result<()> {
     let value: serde_json::Value =
         serde_json::from_str(event_json_text).context("failed to inspect Realtime client event")?;
+    for path in ["/model", "/session/model", "/response/model"] {
+        if value
+            .pointer(path)
+            .is_some_and(|v| v.as_str() != Some(model))
+        {
+            return Err(anyhow!("Realtime model cannot change during a session"));
+        }
+    }
     let event_type = value
         .get("type")
         .and_then(serde_json::Value::as_str)

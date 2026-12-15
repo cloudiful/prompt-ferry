@@ -1,8 +1,7 @@
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { McpEnvironmentVariableForm } from '@/models'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Button, Input } from '@cloudiful/ui/controls'
 import {
   Select,
   SelectContent,
@@ -80,9 +79,9 @@ export function McpEnvironmentEditor({
           <p className="text-xs text-muted-foreground">{t('stdioEnvHint')}</p>
         </div>
         <Button
+          className="text-sm [&_svg]:size-4"
           disabled={disabled}
           onClick={add}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -97,6 +96,7 @@ export function McpEnvironmentEditor({
             key={`environment-${index}`}
           >
             <Input
+              className="w-full md:text-sm"
               aria-label={`${t('environmentVariableName')} ${index + 1}`}
               autoComplete="off"
               disabled={disabled}
@@ -130,6 +130,7 @@ export function McpEnvironmentEditor({
             </Select>
             <div className="flex min-w-0 items-center gap-1">
               <Input
+                className="w-full md:text-sm"
                 aria-label={`${t('environmentVariableValue')} ${index + 1}`}
                 autoComplete="off"
                 disabled={disabled}
@@ -152,12 +153,12 @@ export function McpEnvironmentEditor({
               />
               {variable.source === 'value' ? (
                 <Button
+                  className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
                   aria-label={
                     visibleValues[index] ? t('hideSecret') : t('showSecret')
                   }
                   disabled={disabled}
                   onClick={() => toggleValueVisibility(index)}
-                  size="icon-sm"
                   type="button"
                   variant="ghost"
                 >
@@ -170,10 +171,10 @@ export function McpEnvironmentEditor({
               ) : null}
             </div>
             <Button
+              className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
               aria-label={`${t('delete')} ${t('environmentVariableName')} ${index + 1}`}
               disabled={disabled}
               onClick={() => remove(index)}
-              size="icon-sm"
               type="button"
               variant="ghost"
             >

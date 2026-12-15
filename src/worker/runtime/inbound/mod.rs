@@ -143,10 +143,13 @@ pub(crate) async fn handle_relay_bridge_message(
                     }
                     let request_id = request.request_id.clone();
                     let request = BufferedBridgeRequest::from_parts(request, body, stats);
+                    let mut services = services;
+                    services.billing = Default::default();
                     tokio::select! {
                         _ = cancellation.cancelled() => {}
                         result = process_request(request.clone(), &config, &services) => {
                             if let Err(err) = result {
+                                Box::pin(services.finish_payment()).await;
                                 let redact_enabled = services.admin_state().is_some_and(|state| {
                                     state
                                         .redaction_enabled
@@ -169,6 +172,7 @@ pub(crate) async fn handle_relay_bridge_message(
                             }
                         }
                     }
+                    Box::pin(services.finish_payment()).await;
                     services
                         .runtime_state
                         .request_cancellations

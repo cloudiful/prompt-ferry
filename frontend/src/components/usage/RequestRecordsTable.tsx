@@ -12,8 +12,8 @@ import {
   dataTableFeatures,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button as LocalButton } from '@/components/ui/button'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import { RequestRecordsStateChips } from '@/components/usage/RequestRecordsStateChips'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
@@ -171,9 +171,9 @@ export function RequestRecordsTable({
         header: '',
         cell: ({ row }) => (
           <Button
+            className="shrink-0 p-0 size-6 min-h-6 min-w-6 [&_svg]:size-4"
             aria-label={t('viewDetails')}
             onClick={() => onOpenDetail(row.original)}
-            size="icon-xs"
             type="button"
             variant="ghost"
           >
@@ -248,9 +248,7 @@ export function RequestRecordsTable({
           row.original.redaction.applied ? (
             <span className="inline-flex items-center gap-1">
               <Badge>{t('redactionHit')}</Badge>
-              <Badge variant="secondary">
-                {String(row.original.redaction.replacements_count)}
-              </Badge>
+              <Badge>{String(row.original.redaction.replacements_count)}</Badge>
             </span>
           ) : (
             '-'
@@ -431,23 +429,15 @@ function UpstreamCell({ record }: { record: UsageRecordView }) {
   return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap">
       <span className="font-semibold">{record.upstream_label}</span>
-      <Badge
-        className="border-border/70 font-normal text-muted-foreground"
-        variant="outline"
-      >
+      <Badge className="border-border/70 font-normal text-muted-foreground">
         {t('session')} {record.session_short_id}
       </Badge>
       {record.conversation_seq ? (
-        <Badge
-          className="border-border/70 font-normal text-muted-foreground"
-          variant="outline"
-        >
+        <Badge className="border-border/70 font-normal text-muted-foreground">
           #{record.conversation_seq}
         </Badge>
       ) : null}
-      {record.is_first_turn ? (
-        <Badge variant="outline">{t('firstTurn')}</Badge>
-      ) : null}
+      {record.is_first_turn ? <Badge>{t('firstTurn')}</Badge> : null}
     </span>
   )
 }
@@ -467,7 +457,7 @@ function ErrorCell({
   const neutral =
     record.request_category === 'ai' && record.request_state === 'aborted'
   return (
-    <Button
+    <LocalButton
       aria-label={label}
       className={
         neutral
@@ -480,6 +470,6 @@ function ErrorCell({
       variant="link"
     >
       {label}
-    </Button>
+    </LocalButton>
   )
 }

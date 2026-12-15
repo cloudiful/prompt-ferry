@@ -1,7 +1,7 @@
 import { useEffect, type ComponentProps } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { Copy, LoaderCircle, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, Input, Label } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogClose,
@@ -10,8 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { useLocale } from '@/lib/i18n'
 
 type KeyDialogProps = {
@@ -58,9 +56,8 @@ export function KeyDialog({
         <DialogClose asChild>
           <Button
             aria-label={t('cancel')}
-            className="absolute right-4 top-4"
+            className="[&_svg:not([class*='size-'])]:size-4 p-0 size-8 min-h-8 min-w-8 absolute right-4 top-4"
             disabled={pending}
-            size="icon-sm"
             type="button"
             variant="ghost"
           >
@@ -82,7 +79,7 @@ export function KeyDialog({
                 {generatedSecret}
               </code>
               <Button
-                className="justify-self-start"
+                className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
                 onClick={onCopySecret}
                 type="button"
                 variant="outline"
@@ -97,6 +94,7 @@ export function KeyDialog({
               <form.Field name="label">
                 {(field) => (
                   <Input
+                    className="w-full md:text-sm"
                     autoFocus
                     disabled={pending}
                     id="client-key-label"
@@ -111,7 +109,7 @@ export function KeyDialog({
           )}
           {!generatedSecret && (
             <DialogFooter>
-              <Button disabled={pending} type="submit">
+              <Button className="text-sm" disabled={pending} type="submit">
                 {pending && (
                   <LoaderCircle
                     aria-hidden="true"

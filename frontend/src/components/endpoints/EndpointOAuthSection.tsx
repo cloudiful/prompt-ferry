@@ -10,7 +10,7 @@ import {
 } from '@/api/endpoint-oauth'
 import { EndpointOAuthBrowserLogin } from '@/components/endpoints/EndpointOAuthBrowserLogin'
 import { EndpointOAuthDeviceLogin } from '@/components/endpoints/EndpointOAuthDeviceLogin'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -267,9 +267,9 @@ export function EndpointOAuthSection({
         {hasToken ? (
           <div className="flex items-center gap-2">
             <Button
+              className="text-sm [&_svg]:size-4"
               disabled={actionPending || refreshing || clearing}
               onClick={() => void refreshToken()}
-              size="sm"
               type="button"
               variant="outline"
             >
@@ -281,9 +281,9 @@ export function EndpointOAuthSection({
               {t('endpointOAuthRefresh')}
             </Button>
             <Button
+              className="text-sm [&_svg]:size-4"
               disabled={actionPending || refreshing || clearing}
               onClick={() => void clearToken()}
-              size="sm"
               type="button"
               variant="outline"
             >

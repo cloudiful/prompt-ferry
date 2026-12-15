@@ -13,10 +13,9 @@ import {
   MenuTriggerButton,
   RowContextMenuTrigger,
 } from '@cloudiful/ui/menu'
-import { Badge } from '@/components/ui/badge'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import { QuotaBadges } from '@/components/endpoints/QuotaBadges'
 import { ProviderIcon } from '@/components/providers/ProviderIcon'
-import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import {
   TestResultPopover,
@@ -232,6 +231,7 @@ export function EndpointMobileCard({
       {readOnly && isQuotaEligible(item) ? (
         <div className="grid grid-cols-2 gap-2">
           <Button
+            className="text-sm [&_svg]:size-4"
             aria-label={t('tokenPlanUsage')}
             onClick={() => onTokenPlanUsage(item.endpoint_id)}
             type="button"

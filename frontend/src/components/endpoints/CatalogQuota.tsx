@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -15,10 +14,7 @@ import { formatDateTime } from '@/format/datetime-core'
 import { catalogQuotaQuery, TOKEN_PLAN_CACHE_TTL_MS } from '@/lib/quota-cache'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
-import {
-  catalogQuotaGroups,
-  catalogQuotaState,
-} from '@/models/endpoints/quota'
+import { catalogQuotaGroups, catalogQuotaState } from '@/models/endpoints/quota'
 
 export type CatalogQuotaProps = {
   endpointId: string
@@ -102,8 +98,8 @@ export function CatalogQuota({
                 {t('tokenPlanUsageFailed')}
               </span>
               <Button
+                className="text-sm"
                 onClick={() => void quotaQuery.refetch()}
-                size="sm"
                 type="button"
                 variant="outline"
               >
@@ -121,10 +117,7 @@ export function CatalogQuota({
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   {group.stale ? (
-                    <Badge
-                      className="w-fit text-amber-700 dark:text-amber-300"
-                      variant="outline"
-                    >
+                    <Badge className="w-fit text-amber-700 dark:text-amber-300">
                       {t('quotaStaleObservation')}
                     </Badge>
                   ) : null}

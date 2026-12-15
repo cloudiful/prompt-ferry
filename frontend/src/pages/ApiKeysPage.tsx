@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   Select,
@@ -375,9 +375,9 @@ export function ApiKeysPage() {
           </Select>
         )}
         <Button
+          className="text-sm"
           aria-label={t('refresh')}
           onClick={() => void refresh()}
-          size="sm"
           type="button"
           variant="outline"
         >
@@ -387,10 +387,10 @@ export function ApiKeysPage() {
           <span>{t('refresh')}</span>
         </Button>
         <Button
+          className="text-sm"
           aria-label={t('generateKey')}
           onClick={openCreateDialog}
           ref={createButtonRef}
-          size="sm"
           type="button"
         >
           <span>{t('generateKey')}</span>

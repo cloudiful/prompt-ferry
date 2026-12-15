@@ -11,6 +11,7 @@
 pub(crate) use super::auth::__path_login as __path_auth_login;
 pub(crate) use super::auth::__path_logout as __path_auth_logout;
 pub(crate) use super::auth::__path_me as __path_auth_me;
+pub(crate) use super::billing::*;
 pub(crate) use super::config_audit::__path_list_config_audit;
 pub(crate) use super::config_export::{__path_config_export_metadata, __path_export_config};
 pub(crate) use super::config_import::{__path_import_config, __path_preview_config_import};

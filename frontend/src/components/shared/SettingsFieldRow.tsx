@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 import { Info } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@cloudiful/ui/controls'
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from '@/components/ui/tooltip'
+} from '@cloudiful/ui/tooltip'
 
 type SettingsFieldRowProps = {
   children: ReactNode
@@ -37,8 +37,7 @@ export function SettingsFieldRow({
               <TooltipTrigger asChild>
                 <Button
                   aria-label={hint}
-                  className="size-6"
-                  size="icon-xs"
+                  className="[&_svg:not([class*='size-'])]:size-4 p-0 size-6 min-h-6 min-w-6"
                   type="button"
                   variant="ghost"
                 >

@@ -11,9 +11,8 @@ import {
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import { TablePagination } from '@/components/shared/TablePagination'
-import { Button } from '@/components/ui/button'
+import { Button, Input } from '@cloudiful/ui/controls'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -123,7 +122,7 @@ export function RedactionRulesPanel({
                     aria-invalid={warning.invalidRegex || undefined}
                     aria-label={`${t('pattern')} ${arrayIndex + 1}`}
                     autoComplete="off"
-                    className="font-mono"
+                    className="w-full md:text-sm font-mono"
                     name="redaction-custom-pattern"
                     onChange={(event) => {
                       field.handleChange(event.currentTarget.value)
@@ -250,9 +249,9 @@ export function RedactionRulesPanel({
         header: () => <span className="sr-only">{t('actions')}</span>,
         cell: ({ row }) => (
           <Button
+            className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
             aria-label={`${t('deleteRuleConfirmSubmit')} ${row.original.array_index + 1}`}
             onClick={() => setDeleteIndex(row.original.array_index)}
-            size="icon-sm"
             type="button"
             variant="ghost"
           >
@@ -312,12 +311,12 @@ export function RedactionRulesPanel({
               </span>
             )}
             <Button
+              className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
               aria-label={t(
                 customStringRevealAll ? 'hideAllPlaintext' : 'showAllPlaintext',
               )}
               aria-pressed={customStringRevealAll}
               onClick={onToggleReveal}
-              size="icon-sm"
               type="button"
               variant="ghost"
             >
@@ -332,6 +331,7 @@ export function RedactionRulesPanel({
             <label className="grid min-w-40 gap-1 text-xs text-muted-foreground">
               <span>{t('pattern')}</span>
               <Input
+                className="w-full md:text-sm"
                 aria-label={t('pattern')}
                 autoComplete="off"
                 onChange={(event) => onSearch(event.currentTarget.value)}
@@ -339,7 +339,12 @@ export function RedactionRulesPanel({
                 value={customStringSearch}
               />
             </label>
-            <Button onClick={onAddRule} type="button" variant="outline">
+            <Button
+              className="text-sm [&_svg]:size-4"
+              onClick={onAddRule}
+              type="button"
+              variant="outline"
+            >
               <Plus aria-hidden="true" />
               {t('addRule')}
             </Button>
