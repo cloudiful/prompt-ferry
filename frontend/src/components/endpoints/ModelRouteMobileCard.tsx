@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { Coins, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -34,6 +34,7 @@ import { ModelRouteTargetsSummary } from './ModelRouteTargetsSummary'
 type ModelRouteMobileCardProps = {
   item: ModelRouteListItemView
   onDelete: (ruleId: string) => void
+  onPricing: (pattern: string, trigger: HTMLButtonElement | null) => void
   onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
   onResultOpenChange: (key: string, open: boolean) => void
@@ -51,6 +52,7 @@ type ModelRouteCardMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 export function ModelRouteMobileCard({
   item,
   onDelete,
+  onPricing,
   onEdit,
   onProbe,
   onResultOpenChange,
@@ -95,6 +97,13 @@ export function ModelRouteMobileCard({
         >
           <Pencil aria-hidden="true" className="size-4" />
           {t('edit')}
+        </Item>
+        <Item
+          disabled={Boolean(pending)}
+          onSelect={() => onPricing(item.model_pattern, triggerRef.current)}
+        >
+          <Coins aria-hidden="true" className="size-4" />
+          {t('bwPrices')}
         </Item>
         <Item
           data-variant="destructive"

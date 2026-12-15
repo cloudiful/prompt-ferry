@@ -109,6 +109,7 @@ export function Timestamp({ value }: { value: string }) {
 }
 export function EditDialog({
   trigger,
+  returnFocus,
   title,
   submit,
   pending,
@@ -118,7 +119,8 @@ export function EditDialog({
   open,
   onOpenChange,
 }: {
-  trigger: string
+  trigger?: string
+  returnFocus?: () => void
   title: string
   submit: string
   pending: boolean
@@ -136,12 +138,20 @@ export function EditDialog({
         if (!pending) onOpenChange(v)
       }}
     >
-      <DialogTrigger asChild>
-        <Button disabled={pending} size="sm">
-          {trigger}
-        </Button>
-      </DialogTrigger>
+      {trigger && (
+        <DialogTrigger asChild>
+          <Button disabled={pending} size="sm">
+            {trigger}
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (returnFocus) {
+            event.preventDefault()
+            returnFocus()
+          }
+        }}
         aria-describedby={undefined}
         showCloseButton={false}
         className="max-h-[90dvh] overflow-y-auto"

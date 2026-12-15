@@ -6,7 +6,7 @@ import {
   useMemo,
   useRef,
 } from 'react'
-import { LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { Coins, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -56,6 +56,7 @@ type ModelRoutesTableProps = {
   items: ModelRouteListItemView[]
   loading: boolean
   onDelete: (ruleId: string) => void
+  onPricing: (pattern: string, trigger: HTMLButtonElement | null) => void
   onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onPageChange: (change: TablePageChange) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
@@ -74,6 +75,7 @@ type ModelRoutesTableProps = {
 type ModelRoutesMenuValue = {
   getTrigger: (ruleId: string) => HTMLButtonElement | null
   onDelete: (ruleId: string) => void
+  onPricing: (pattern: string, trigger: HTMLButtonElement | null) => void
   onEdit: (ruleId: string, trigger?: HTMLButtonElement | null) => void
   onProbe: (ruleId: string, surface: TestResultSurface) => void
   onResultOpenChange: (key: string, open: boolean) => void
@@ -143,6 +145,15 @@ function ModelRouteMenuItems({
       >
         <Pencil aria-hidden="true" className="size-4" />
         {menu.t('edit')}
+      </Item>
+      <Item
+        disabled={Boolean(pending)}
+        onSelect={() =>
+          menu.onPricing(item.model_pattern, menu.getTrigger(item.rule_id))
+        }
+      >
+        <Coins aria-hidden="true" className="size-4" />
+        {menu.t('bwPrices')}
       </Item>
       <Item
         data-variant="destructive"
@@ -350,6 +361,7 @@ export function ModelRoutesTable({
   items,
   loading,
   onDelete,
+  onPricing,
   onEdit,
   onPageChange,
   onProbe,
@@ -380,6 +392,7 @@ export function ModelRoutesTable({
   const menuValue: ModelRoutesMenuValue = {
     getTrigger,
     onDelete,
+    onPricing,
     onEdit,
     onProbe,
     onResultOpenChange,
@@ -409,6 +422,7 @@ export function ModelRoutesTable({
             <ModelRouteMobileCard
               item={item}
               onDelete={onDelete}
+              onPricing={onPricing}
               onEdit={onEdit}
               onProbe={onProbe}
               onResultOpenChange={onResultOpenChange}

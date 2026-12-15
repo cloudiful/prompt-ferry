@@ -15,10 +15,25 @@ import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { EditDialog } from './Shared'
 
-export function Adjustment({ id, reset }: { id: number; reset: () => void }) {
+export function Adjustment({
+  id,
+  reset,
+  direct,
+}: {
+  id: number
+  reset?: () => void
+  direct?: {
+    login: string
+    open: boolean
+    setOpen: (open: boolean) => void
+    returnFocus: () => void
+  }
+}) {
   const { t } = useLocale()
   const { notifySuccess } = useNotifier()
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = direct?.open ?? localOpen
+  const setOpen = direct?.setOpen ?? setLocalOpen
   const [error, setError] = useState('')
   const action = useWalletChange(id)
   const form = useForm({
@@ -34,7 +49,7 @@ export function Adjustment({ id, reset }: { id: number; reset: () => void }) {
         if (!outcome.executed) return
         formApi.reset()
         setOpen(false)
-        reset()
+        reset?.()
         notifySuccess(t('bwSaved'))
       } catch (e) {
         const message = formatApiError(e).split(': ').at(-1)
@@ -56,8 +71,9 @@ export function Adjustment({ id, reset }: { id: number; reset: () => void }) {
   })
   return (
     <EditDialog
-      trigger={t('bwAdjust')}
-      title={`${t('bwAdjust')} · ${t('user')} #${id}`}
+      trigger={direct ? undefined : t('bwAdjust')}
+      returnFocus={direct?.returnFocus}
+      title={`${t('bwAdjust')} · ${direct?.login ?? t('user')} #${id}`}
       submit={t('bwSubmit')}
       pending={action.pending}
       error={error}
