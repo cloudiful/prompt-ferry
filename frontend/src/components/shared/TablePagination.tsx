@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@cloudiful/ui/controls'
 import { TablePagination as SharedTablePagination } from '@cloudiful/ui/table'
 import { useLocale } from '@/lib/i18n'
 import { readStorage, writeStorage } from '@/storage'
@@ -63,6 +64,18 @@ export function TablePagination({
   return (
     <SharedTablePagination
       className="px-3"
+      hideSinglePageNavigation
+      summary={
+        first > 0 && total <= rows ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onChange(pageChange(1, rows))}
+          >
+            {t('paginationPage', { page: 1 })}
+          </Button>
+        ) : undefined
+      }
       label={t('paginationPageCurrent', { page: currentPage })}
       labels={labels}
       onPageChange={(index) => onChange(pageChange(index + 1, rows))}

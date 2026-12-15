@@ -1,9 +1,9 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { useEffect, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { useQuery } from '@tanstack/react-query'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { Eye, EyeOff, LogIn } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, Input, Label, Skeleton } from '@cloudiful/ui/controls'
 import {
   Card,
@@ -233,8 +233,8 @@ export function LoginPage() {
             </form.Subscribe>
 
             {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
+              <Alert tone="danger" density="compact">
+                {error}
               </Alert>
             )}
 
@@ -277,8 +277,8 @@ function StatusCard({ title, description, detail, onRetry }: StatusCardProps) {
         <CardContent className="grid gap-3">
           <p className="text-sm text-muted-foreground">{description}</p>
           {detail && (
-            <Alert variant="destructive">
-              <AlertDescription>{detail}</AlertDescription>
+            <Alert tone="danger" density="compact">
+              {detail}
             </Alert>
           )}
           <Button
@@ -313,8 +313,8 @@ type FieldErrorProps = {
 function FieldError({ attempts, errors }: FieldErrorProps) {
   if (attempts === 0 || errors.length === 0) return null
   return (
-    <p className="text-sm text-destructive" role="alert">
+    <Alert tone="danger" density="compact">
       {String(errors[0])}
-    </p>
+    </Alert>
   )
 }

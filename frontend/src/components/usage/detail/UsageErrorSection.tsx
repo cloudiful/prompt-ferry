@@ -1,5 +1,4 @@
-import { Button } from '@cloudiful/ui/controls'
-import { copyText } from '@/lib/clipboard'
+import { CopyButton } from '@cloudiful/ui/feedback'
 import { useLocale } from '@/lib/i18n'
 import {
   usageAbortFromStateKey,
@@ -38,11 +37,10 @@ export function UsageErrorSection({
 
   if (!detail.error_message && !upstreamBody && !aborted) return null
 
-  function copy(text: string): void {
-    if (!text) return
-    // A failed copy stays local and retryable: no notification carries the
-    // payload and no log line records it.
-    void copyText(text).catch(() => {})
+  const labels = {
+    idle: t('copy'),
+    copied: t('copyDone'),
+    failed: t('copyFailed'),
   }
 
   return (
@@ -56,24 +54,22 @@ export function UsageErrorSection({
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           {detail.error_message && (
-            <Button
-              className="text-sm"
-              onClick={() => copy(errorText)}
-              type="button"
-              variant="ghost"
-            >
-              {t('copy')}
-            </Button>
+            <CopyButton
+              key={`summary-${resetKey}`}
+              value={errorText}
+              labels={labels}
+            />
           )}
           {upstreamBody && (
-            <Button
-              className="text-sm"
-              onClick={() => copy(upstreamBody)}
-              type="button"
-              variant="ghost"
-            >
-              {t('copy')} {t('upstreamErrorBody')}
-            </Button>
+            <CopyButton
+              key={`body-${resetKey}`}
+              value={upstreamBody}
+              labels={{
+                idle: `${labels.idle} ${t('upstreamErrorBody')}`,
+                copied: `${labels.copied} ${t('upstreamErrorBody')}`,
+                failed: `${labels.failed} ${t('upstreamErrorBody')}`,
+              }}
+            />
           )}
         </div>
       </div>

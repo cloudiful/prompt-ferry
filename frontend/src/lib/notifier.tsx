@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { X } from 'lucide-react'
+import { Toast } from '@cloudiful/ui/feedback'
+import { useLocale } from '@/lib/i18n'
 import { formatApiError } from '@/api'
 
 type Notification = {
@@ -37,21 +38,17 @@ function NotificationItem({
     return () => window.clearTimeout(timer)
   }, [dismiss, item.id])
 
+  const { t } = useLocale()
   return (
-    <div
-      role={item.kind === 'error' ? 'alert' : 'status'}
-      className="pointer-events-auto flex items-start gap-2 rounded-md border bg-card px-4 py-3 text-sm text-card-foreground shadow-lg"
+    <Toast
+      density="compact"
+      className="pointer-events-auto"
+      tone={item.kind === 'error' ? 'danger' : 'success'}
+      dismissLabel={t('close')}
+      onDismiss={() => dismiss(item.id)}
     >
-      <span className="min-w-0 flex-1 break-words">{item.message}</span>
-      <button
-        aria-label="Close"
-        className="shrink-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => dismiss(item.id)}
-        type="button"
-      >
-        <X aria-hidden="true" className="size-4" />
-      </button>
-    </div>
+      {item.message}
+    </Toast>
   )
 }
 

@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { LoaderCircle, RefreshCw, Save, Shield } from 'lucide-react'
 import { Button, Label, Textarea } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
@@ -95,9 +96,9 @@ export function SettingsNetworkTab() {
           </Button>
         </HeaderActions>
         <div className="grid min-w-0 gap-2 rounded-lg border bg-card px-3 py-2.5">
-          <p className="m-0 text-sm" role="alert">
+          <Alert tone="danger" density="compact">
             {t('error')}
-          </p>
+          </Alert>
           <div>
             <Button
               className="text-sm"
@@ -130,12 +131,9 @@ export function SettingsNetworkTab() {
         </Button>
       </HeaderActions>
       {settings.loadError ? (
-        <p
-          className="m-0 rounded-lg border bg-card px-3 py-2.5 text-sm"
-          role="alert"
-        >
+        <Alert tone="danger" density="compact">
           {t('error')}
-        </p>
+        </Alert>
       ) : null}
       <form
         className="grid min-w-0 gap-3"

@@ -1,13 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { LoaderCircle } from 'lucide-react'
+import { LoadingState, EmptyState, ErrorState } from '@cloudiful/ui/feedback'
 import { Badge, Button } from '@cloudiful/ui/controls'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog } from '@cloudiful/ui/overlay'
 import { TokenPlanQuotaWindowRow } from '@/components/endpoints/TokenPlanQuotaWindowRow'
 import { quotaWindowLabel } from '@/components/endpoints/TokenPlanQuotaWindows'
 import { formatDateTime } from '@/format/datetime-core'
@@ -72,31 +67,24 @@ export function CatalogQuota({
   const state = catalogQuotaState(quotaQuery.data, groups)
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-3 overflow-hidden p-4 sm:max-w-[min(calc(100vw_-_2rem),44rem)] sm:p-6">
-        <DialogHeader className="min-w-0 shrink-0 pr-8">
-          <DialogTitle className="break-words">
-            {t('tokenPlanUsage')} / {endpointName}
-          </DialogTitle>
-        </DialogHeader>
-        <div
-          className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto overscroll-contain pr-1 text-xs"
-          data-catalog-quota={endpointId}
-          data-catalog-quota-state={state}
-        >
-          {quotaQuery.isPending ? (
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <LoaderCircle
-                aria-hidden="true"
-                className="size-4 animate-spin"
-              />
-              <span>{t('loading')}</span>
-            </div>
-          ) : quotaQuery.isError ? (
-            <div className="grid gap-2" role="alert">
-              <span className="text-muted-foreground">
-                {t('tokenPlanUsageFailed')}
-              </span>
+    <Dialog
+      onOpenChange={onOpenChange}
+      open={open}
+      className="w-[44rem]"
+      title={`${t('tokenPlanUsage')} / ${endpointName}`}
+      closeLabel={t('close')}
+    >
+      <div
+        className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto overscroll-contain pr-1 text-xs"
+        data-catalog-quota={endpointId}
+        data-catalog-quota-state={state}
+      >
+        {quotaQuery.isPending ? (
+          <LoadingState density="compact">{t('loading')}</LoadingState>
+        ) : quotaQuery.isError ? (
+          <ErrorState
+            density="compact"
+            action={
               <Button
                 className="text-sm"
                 onClick={() => void quotaQuery.refetch()}
@@ -105,65 +93,67 @@ export function CatalogQuota({
               >
                 {t('retry')}
               </Button>
-            </div>
-          ) : groups.length === 0 ? (
-            <p className="text-muted-foreground">{t('tokenPlanNoUsage')}</p>
-          ) : (
-            groups.map((group, index) => (
-              <section
-                className="grid min-w-0 gap-2"
-                data-catalog-quota-observation={index}
-                key={index}
-              >
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  {group.stale ? (
-                    <Badge className="w-fit text-amber-700 dark:text-amber-300">
-                      {t('quotaStaleObservation')}
-                    </Badge>
-                  ) : null}
-                  <span className="break-words text-muted-foreground">
-                    {group.stale
-                      ? group.observedAt
-                        ? formatDateTime(
-                            group.observedAt,
-                            locale,
-                            undefined,
-                            timeZone,
-                          )
-                        : t('tokenPlanUsageUnknown')
-                      : `${t('quotaCachedObservation')}: ${
-                          group.observedAt
-                            ? formatDateTime(
-                                group.observedAt,
-                                locale,
-                                undefined,
-                                timeZone,
-                              )
-                            : t('tokenPlanUsageUnknown')
-                        }`}
-                  </span>
-                </div>
-                <div className="grid min-w-0 gap-3">
-                  {group.rows.map((row, rowIndex) => (
-                    <TokenPlanQuotaWindowRow
-                      key={`${row.sourceId}:${rowIndex}`}
-                      label={quotaWindowLabel(row, t)}
-                      modelName={row.sourceModel}
-                      muted={group.stale}
-                      nowMs={nowMs}
-                      quantitySuffix={
-                        row.unit === 'currency' ? ' USD' : undefined
-                      }
-                      row={row}
-                      showModelName={row.sourceModel !== null}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))
-          )}
-        </div>
-      </DialogContent>
+            }
+          >
+            {t('tokenPlanUsageFailed')}
+          </ErrorState>
+        ) : groups.length === 0 ? (
+          <EmptyState density="compact">{t('tokenPlanNoUsage')}</EmptyState>
+        ) : (
+          groups.map((group, index) => (
+            <section
+              className="grid min-w-0 gap-2"
+              data-catalog-quota-observation={index}
+              key={index}
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {group.stale ? (
+                  <Badge className="w-fit text-amber-700 dark:text-amber-300">
+                    {t('quotaStaleObservation')}
+                  </Badge>
+                ) : null}
+                <span className="break-words text-muted-foreground">
+                  {group.stale
+                    ? group.observedAt
+                      ? formatDateTime(
+                          group.observedAt,
+                          locale,
+                          undefined,
+                          timeZone,
+                        )
+                      : t('tokenPlanUsageUnknown')
+                    : `${t('quotaCachedObservation')}: ${
+                        group.observedAt
+                          ? formatDateTime(
+                              group.observedAt,
+                              locale,
+                              undefined,
+                              timeZone,
+                            )
+                          : t('tokenPlanUsageUnknown')
+                      }`}
+                </span>
+              </div>
+              <div className="grid min-w-0 gap-3">
+                {group.rows.map((row, rowIndex) => (
+                  <TokenPlanQuotaWindowRow
+                    key={`${row.sourceId}:${rowIndex}`}
+                    label={quotaWindowLabel(row, t)}
+                    modelName={row.sourceModel}
+                    muted={group.stale}
+                    nowMs={nowMs}
+                    quantitySuffix={
+                      row.unit === 'currency' ? ' USD' : undefined
+                    }
+                    row={row}
+                    showModelName={row.sourceModel !== null}
+                  />
+                ))}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
     </Dialog>
   )
 }

@@ -317,8 +317,16 @@ export function EndpointsPage() {
     setOpenTestResultKey(null)
   }
 
-  function openCreateDialog(): void {
-    editReturnTargetRef.current = null
+  useEffect(() => {
+    if (dialogInitialForm) return
+    const target = editReturnTargetRef.current
+    if (target?.isConnected && document.activeElement === document.body) {
+      target.focus({ preventScroll: true })
+    }
+  }, [dialogInitialForm])
+
+  function openCreateDialog(trigger: HTMLButtonElement): void {
+    editReturnTargetRef.current = trigger
     dialogGenerationRef.current += 1
     dialogEndpointIdRef.current = null
     dialogOpenRef.current = true
@@ -581,7 +589,7 @@ export function EndpointsPage() {
         {readOnly ? null : (
           <Button
             className="text-sm"
-            onClick={openCreateDialog}
+            onClick={(event) => openCreateDialog(event.currentTarget)}
             type="button"
             disabled={asyncAction.isPending(endpointActionKey(null))}
           >

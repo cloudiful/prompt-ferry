@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import {
   useEffect,
   useId,
@@ -21,7 +22,6 @@ import { McpCatalogMultiSelect } from '@/components/mcp/McpCatalogMultiSelect'
 import { McpEnvironmentEditor } from '@/components/mcp/McpEnvironmentEditor'
 import { McpOAuthPanel } from '@/components/mcp/McpOAuthPanel'
 import { ProxySettingsFields } from '@/components/shared/ProxySettingsFields'
-import { Alert } from '@/components/ui/alert'
 import { Button, Input, Label } from '@cloudiful/ui/controls'
 import {
   Dialog,
@@ -262,9 +262,9 @@ export function McpDialog({
                     proxyUrl={values.proxy_url}
                   />
                   {!proxyValid ? (
-                    <p className="text-xs text-destructive" role="alert">
+                    <Alert tone="danger" density="compact">
                       {t('proxyAddress')}
-                    </p>
+                    </Alert>
                   ) : null}
                 </div>
               </>
@@ -862,9 +862,9 @@ export function McpDialog({
           </fieldset>
           <DialogFooter className="border-t pt-3">
             {submitError && view !== 'proxy' ? (
-              <p className="m-0 text-xs text-destructive" role="alert">
+              <Alert tone="danger" density="compact">
                 {submitError}
-              </p>
+              </Alert>
             ) : null}
             <Button
               className="text-sm"

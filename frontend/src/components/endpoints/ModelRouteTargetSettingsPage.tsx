@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { useEffect, useState } from 'react'
 import type { NativeApi } from '@/generated/admin-api'
 import type { ModelRouteTargetForm } from '@/models'
@@ -177,9 +178,9 @@ export function ModelRouteTargetSettingsPage({
             proxyUrl={target.proxy_url_override}
           />
           {!isTargetProxyValid(target) ? (
-            <p className="text-xs text-destructive" role="alert">
+            <Alert tone="danger" density="compact">
               {t('proxyUrlOverrideHint')}
-            </p>
+            </Alert>
           ) : null}
         </div>
       </SettingsFieldRow>

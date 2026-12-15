@@ -1,9 +1,9 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useLocation } from 'react-router'
 import { Eye, EyeOff, UserPlus } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, Input, Label, Skeleton } from '@cloudiful/ui/controls'
 import {
   Card,
@@ -158,10 +158,8 @@ export function SetupPage() {
                   <p className="text-sm text-muted-foreground">
                     {t('setupIntro')}
                   </p>
-                  <Alert>
-                    <AlertDescription>
-                      {t('setupTransportWarning')}
-                    </AlertDescription>
+                  <Alert density="compact" role="alert">
+                    {t('setupTransportWarning')}
                   </Alert>
 
                   <div className="grid gap-2">
@@ -352,8 +350,8 @@ export function SetupPage() {
                   </p>
 
                   {setupError && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{setupError}</AlertDescription>
+                    <Alert tone="danger" density="compact">
+                      {setupError}
                     </Alert>
                   )}
 
@@ -408,8 +406,8 @@ function SetupStatusCard({
         <CardContent className="grid gap-3">
           <p className="text-sm text-muted-foreground">{description}</p>
           {detail && (
-            <Alert variant="destructive">
-              <AlertDescription>{detail}</AlertDescription>
+            <Alert tone="danger" density="compact">
+              {detail}
             </Alert>
           )}
           <Button
@@ -437,8 +435,8 @@ type FieldErrorProps = {
 function FieldError({ attempts, errors }: FieldErrorProps) {
   if (attempts === 0 || errors.length === 0) return null
   return (
-    <p className="text-sm text-destructive" role="alert">
+    <Alert tone="danger" density="compact">
       {String(errors[0])}
-    </p>
+    </Alert>
   )
 }

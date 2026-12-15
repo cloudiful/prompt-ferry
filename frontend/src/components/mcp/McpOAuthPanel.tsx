@@ -1,3 +1,4 @@
+import { Alert } from '@cloudiful/ui/feedback'
 import { useQuery } from '@tanstack/react-query'
 import {
   KeyRound,
@@ -101,9 +102,9 @@ export function McpOAuthPanel({
         <p className="text-xs text-muted-foreground">{t('oauthOwnerOnly')}</p>
       ) : null}
       {missing ? (
-        <p className="text-xs text-destructive" role="alert">
+        <Alert tone="danger" density="compact">
           {t('oauthConfigMissing')}: {reason}
-        </p>
+        </Alert>
       ) : null}
       {statusQuery.isError ? (
         <div className="grid gap-1" role="alert">

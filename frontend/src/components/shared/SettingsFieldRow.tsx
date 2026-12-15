@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { FormField } from '@cloudiful/ui/form'
 import { Info } from 'lucide-react'
 import { Button } from '@cloudiful/ui/controls'
 import {
@@ -21,6 +22,12 @@ export function SettingsFieldRow({
   label,
   htmlFor,
 }: SettingsFieldRowProps) {
+  if (htmlFor && !hint)
+    return (
+      <FormField layout="row" label={label} htmlFor={htmlFor}>
+        <div className="w-full">{children}</div>
+      </FormField>
+    )
   return (
     <div className="grid min-w-0 gap-1 md:grid-cols-[9rem_minmax(0,1fr)] md:items-center">
       <div className="flex min-w-0 items-center gap-1">

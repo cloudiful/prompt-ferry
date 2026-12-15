@@ -6,6 +6,7 @@ import {
   ChevronsUpDown,
 } from 'lucide-react'
 import { useTable } from '@tanstack/react-table'
+import { EmptyState, LoadingState, ErrorState } from '@cloudiful/ui/feedback'
 import { DataTableView, TablePagination } from '@cloudiful/ui/table'
 import type { RequestRecordListRow } from '@/generated/admin-api'
 import {
@@ -44,6 +45,7 @@ type RequestRecordsTableProps = {
   first: number
   isAdmin: boolean
   loading: boolean
+  onRetry?: () => void
   onOpenDetail: (record: RequestRecordListRow) => void
   onPage: (first: number, rows: number) => void
   onSort: (field: string) => void
@@ -126,6 +128,7 @@ export function RequestRecordsTable({
   first,
   isAdmin,
   loading,
+  onRetry,
   onOpenDetail,
   onPage,
   onSort,
@@ -310,7 +313,20 @@ export function RequestRecordsTable({
 
   const emptyLabel =
     category === 'ai' ? t('noRequestRecords') : t('noMcpCallRecords')
-  const emptyMessage = loading ? t('loading') : emptyLabel
+  const emptyMessage = onRetry ? (
+    <ErrorState
+      density="compact"
+      action={
+        <Button type="button" variant="outline" onClick={onRetry}>
+          {t('retry')}
+        </Button>
+      }
+    >
+      {t('error')}
+    </ErrorState>
+  ) : (
+    <EmptyState density="compact">{emptyLabel}</EmptyState>
+  )
   const currentPage = Math.floor(first / rows) + 1
 
   const table = useTable({
@@ -333,41 +349,37 @@ export function RequestRecordsTable({
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      {views.length === 0 ? (
-        <div
-          className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground"
-          role={loading ? 'status' : undefined}
-        >
-          {emptyMessage}
-        </div>
-      ) : (
-        <DataTableView
-          busy={loading}
-          cellProps={(cell) => ({
-            className: `${NOWRAP_COLUMNS.has(cell.column.id) ? 'whitespace-nowrap' : 'whitespace-normal'} ${COLUMN_WIDTHS[cell.column.id] ?? ''}`,
-            'data-usage-cell': cell.column.id,
-          })}
-          emptyContent={emptyMessage}
-          headerProps={(header) => {
-            const id = header.column.id
-            const field = COLUMN_SORT_FIELDS[id]
-            return {
-              className: `whitespace-nowrap ${COLUMN_WIDTHS[id] ?? ''}`,
-              'data-usage-column': id,
-              ...(field ? { 'aria-sort': usageAriaSort(state, field) } : {}),
-            }
-          }}
-          label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
-          rowProps={(row) => ({
-            'data-usage-record-row': row.original.record_id,
-          })}
-          table={table}
-          tableProps={{
-            className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
-          }}
-        />
-      )}
+      <DataTableView
+        className="pf-data-table"
+        loadingContent={
+          <LoadingState density="compact">{t('loading')}</LoadingState>
+        }
+        busy={loading}
+        cellProps={(cell) => ({
+          className: `${NOWRAP_COLUMNS.has(cell.column.id) ? 'whitespace-nowrap' : 'whitespace-normal'} ${COLUMN_WIDTHS[cell.column.id] ?? ''}`,
+          'data-usage-cell': cell.column.id,
+        })}
+        emptyContent={emptyMessage}
+        headerProps={(header) => {
+          const id = header.column.id
+          const field = COLUMN_SORT_FIELDS[id]
+          return {
+            className: `whitespace-nowrap ${COLUMN_WIDTHS[id] ?? ''}`,
+            'data-usage-column': id,
+            ...(field ? { 'aria-sort': usageAriaSort(state, field) } : {}),
+          }
+        }}
+        label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+        rowProps={(row) => ({
+          'data-usage-record-row': row.original.record_id,
+        })}
+        table={table}
+        tableProps={{
+          className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
+        }}
+      />
       <TablePagination
+        hideSinglePageNavigation
         className="border-t px-3"
         label={t('paginationPageCurrent', { page: currentPage })}
         labels={labels}

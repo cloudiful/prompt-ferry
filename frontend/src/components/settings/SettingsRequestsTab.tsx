@@ -1,3 +1,4 @@
+import { Alert, LoadingState } from '@cloudiful/ui/feedback'
 import { useEffect, useState } from 'react'
 import {
   LoaderCircle,
@@ -163,11 +164,11 @@ export function SettingsRequestsTab() {
     return (
       <>
         {refresh}
-        <div className="grid min-w-0 gap-2 rounded-lg border bg-card px-3 py-2.5">
+        <div className="grid min-w-0 gap-2">
           {settings.loadError ? (
-            <p className="m-0 text-sm" role="alert">
+            <Alert tone="danger" density="compact">
               {t('error')}
-            </p>
+            </Alert>
           ) : null}
           <div>
             <Button
@@ -193,9 +194,7 @@ export function SettingsRequestsTab() {
     return (
       <>
         {refresh}
-        <p className="m-0 text-sm text-muted-foreground" role="status">
-          {t('loading')}
-        </p>
+        <LoadingState density="compact">{t('loading')}</LoadingState>
       </>
     )
   }
@@ -204,11 +203,10 @@ export function SettingsRequestsTab() {
     <>
       {refresh}
       {refreshFailure ? (
-        <div className="grid min-w-0 gap-2 rounded-lg border bg-card px-3 py-2.5">
-          <p className="m-0 text-sm" role="alert">
-            {formatApiError(refreshFailure)}
-          </p>
-          <div>
+        <Alert
+          tone="danger"
+          density="compact"
+          action={
             <Button
               className="text-sm [&_svg]:size-4"
               aria-busy={settings.refreshing && readOrigin === 'loaded'}
@@ -222,8 +220,10 @@ export function SettingsRequestsTab() {
               ) : null}
               {t('retry')}
             </Button>
-          </div>
-        </div>
+          }
+        >
+          {formatApiError(refreshFailure)}
+        </Alert>
       ) : null}
       <div className="grid min-w-0 gap-3 lg:grid-cols-2">
         <SettingsCard icon={FileText} title={t('contentLogging')}>
