@@ -131,6 +131,11 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
             .map(|(_, _, metrics)| metrics.clone())
     });
     if let Some(metrics) = &metrics {
+        if let Some(transport) = reader.transport() {
+            let _ = metrics
+                .transport
+                .set(Box::new(move || transport.snapshot()));
+        }
         let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
     }
     let writer = OwnedPeerWriter {
@@ -461,6 +466,7 @@ async fn refuse_start(route_tx: &EnvelopeSender, message: &BridgeMessage) {
 /// frame that is still queued cannot act after the link ended.
 pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + Send + 'static>(
     mut advisory: Option<super::advisory::Sender>,
+    metrics: Option<Arc<PeerMetrics>>,
     mut reader: R,
     writer: W,
     hub: Arc<RouteHub>,
@@ -470,6 +476,11 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
 ) -> anyhow::Result<()> {
     let (out_tx, out_rx) = envelope_channel();
     out_rx.observe_writer(token.peer(), token.generation());
+    let mut ping = PingSample::default();
+    if let Some(metrics) = &metrics {
+        let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
+    }
+    let writer = MeasuredWriter(writer, metrics.clone());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     if !hub.register_link(&token, out_tx.clone(), shutdown_tx).await {
         return Ok(());
@@ -507,6 +518,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                     warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
+                ping.enqueue();
                 if let Some(sender) = &mut advisory { sender.tick(&out_tx); }
                 continue;
             }
@@ -520,6 +532,9 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
             break;
         };
         let envelope = PeerEnvelope::decode(&bytes)?;
+        if let Some(metrics) = &metrics {
+            metrics.received(bytes.len());
+        }
         let handled = async {
             match envelope.kind {
                 PeerEnvelopeKind::RouteUpdate => {
@@ -559,7 +574,11 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                         BridgeMessage::Ping => {
                             let _ = out_tx.send(PeerEnvelope::bridge(BridgeMessage::Pong)).await;
                         }
-                        BridgeMessage::Pong => {}
+                        BridgeMessage::Pong => {
+                            if let (Some(metrics), Some(duration)) = (&metrics, ping.pong()) {
+                                metrics.sample(duration);
+                            }
+                        }
                         message => {
                             if !hub.handle_peer_message(&token, message).await {
                                 // The ingress of the node refused the frame:
@@ -1244,6 +1263,7 @@ mod tests {
         let (_stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let session = tokio::spawn(run_node_peer_session(
             None,
+            None,
             reader,
             writer,
             hub,
@@ -1309,6 +1329,7 @@ mod tests {
         assert!(
             run_node_peer_session(
                 None,
+                None,
                 FailedReader,
                 writer,
                 super::super::forwarding::RouteHub::new(local_id, state.clone()),
@@ -1331,6 +1352,7 @@ mod tests {
         assert!(
             run_node_peer_session(
                 None,
+                None,
                 reader,
                 writer,
                 super::super::forwarding::RouteHub::new(local_id, state.clone()),
@@ -1347,6 +1369,7 @@ mod tests {
         let (_stop, stop_rx) = tokio::sync::oneshot::channel();
         assert!(
             run_node_peer_session(
+                None,
                 None,
                 reader,
                 FailedWriter,

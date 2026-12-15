@@ -223,7 +223,8 @@ impl NodeIdentity {
 
 /// The links this node owns, one per peer.
 struct LinkSlot {
-    neighbor: Option<crate::worker_admin_types::NodeMachine>,
+    transport: Option<Arc<stream::Transport>>,
+    neighbor: Option<advisory::Edge>,
     /// The generation of the link.
     generation: u64,
     /// The stop signal of the link.
@@ -427,6 +428,8 @@ impl PeerLinkContext {
         &self,
         hello: &Hello,
         outbound: bool,
+        transport: Option<Arc<stream::Transport>>,
+        neighbor: Option<advisory::Edge>,
     ) -> anyhow::Result<(u64, oneshot::Receiver<()>, admission::AdmissionToken)> {
         let remote = NodeId::from_uuid(hello.node_id);
         let mut links = self.links.lock().await;
@@ -462,11 +465,8 @@ impl PeerLinkContext {
         links.insert(
             remote,
             LinkSlot {
-                neighbor: if hello.has_database {
-                    None
-                } else {
-                    hello.machine.clone()
-                },
+                transport,
+                neighbor,
                 generation,
                 stop: Some(stop),
                 token: token.clone(),
@@ -542,13 +542,23 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> anyhow::Result<()> {
     let remote = NodeId::from_uuid(remote_hello.node_id);
-    let (generation, stop, token) = context.admit(&remote_hello, outbound).await?;
+    let edge = (matches!(context.role, PeerRoleContext::Edge(_)) && !remote_hello.has_database)
+        .then(|| advisory::Edge::new(&remote_hello));
+    let metrics = edge.as_ref().map(|edge| edge.metrics.clone());
+    let (generation, stop, token) = context
+        .admit(&remote_hello, outbound, reader.transport(), edge)
+        .await?;
     drop(permit);
     let outcome = match &context.role {
         PeerRoleContext::Database(database) => {
-            let receiver = remote_hello
-                .advisory_session
-                .map(|session| advisory::Receiver::new(context.identity.manager.clone(), session));
+            let receiver = remote_hello.advisory_session.map(|session| {
+                advisory::Receiver::new(
+                    context.identity.manager.clone(),
+                    session,
+                    context.identity.node_id.as_uuid(),
+                    remote.as_uuid(),
+                )
+            });
             run_db_peer_session(
                 receiver,
                 reader,
@@ -571,6 +581,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
                 .map(|session| advisory::Sender::new(context.clone(), session));
             run_node_peer_session(
                 sender,
+                metrics,
                 reader,
                 writer,
                 hub,

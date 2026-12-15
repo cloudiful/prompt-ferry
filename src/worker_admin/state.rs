@@ -91,6 +91,7 @@ mod node_setup_tests {
         let id = uuid::Uuid::from_u128(1);
         let mut state = NodeStatusState {
             own: NodeStatusResponse {
+                snapshot_at: None,
                 machine: None,
                 node_id: id,
                 group_id: id,
@@ -195,6 +196,7 @@ use std::{
 };
 
 pub(crate) struct PeerMetrics {
+    pub(crate) transport: std::sync::OnceLock<Box<dyn Fn() -> Option<&'static str> + Send + Sync>>,
     started: Instant,
     frames_in: AtomicU64,
     frames_out: AtomicU64,
@@ -203,7 +205,7 @@ pub(crate) struct PeerMetrics {
     last_rx: AtomicU64,
     rtt: AtomicU64,
     origins: StdMutex<Vec<NodePeerOrigin>>,
-    labels: StdMutex<HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>>,
+    report: StdMutex<PeerReport>,
     pub(crate) queue: std::sync::OnceLock<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
 }
 
@@ -211,15 +213,40 @@ fn millis(duration: Duration) -> u64 {
     duration.as_millis() as u64
 }
 
+use crate::worker_admin_types::{NodeMachine, NodePeerHealth, NodeReportedLink};
+
+#[derive(Default)]
+struct PeerReport {
+    labels: HashMap<uuid::Uuid, NodeMachine>,
+    links: Vec<NodeReportedLink>,
+    expires: Option<Instant>,
+}
+
 impl PeerMetrics {
-    pub(crate) fn replace_labels(
+    pub(crate) fn replace_report(
         &self,
-        labels: HashMap<uuid::Uuid, crate::worker_admin_types::NodeMachine>,
+        labels: HashMap<uuid::Uuid, NodeMachine>,
+        mut links: Vec<NodeReportedLink>,
+        ttl: Duration,
     ) {
-        *self.labels.lock().unwrap_or_else(|e| e.into_inner()) = labels;
+        let mut report = self.report.lock().unwrap_or_else(|e| e.into_inner());
+        for mut old in report.links.drain(..) {
+            if links.len() == 16 {
+                break;
+            }
+            if !links.iter().any(|link| link.node_id == old.node_id) {
+                old.current = false;
+                links.push(old);
+            }
+        }
+        *report = PeerReport {
+            labels,
+            links,
+            expires: Some(Instant::now() + ttl),
+        };
     }
 
-    fn new(mut origins: Vec<NodePeerOrigin>) -> Self {
+    pub(crate) fn new(mut origins: Vec<NodePeerOrigin>) -> Self {
         for origin in &mut origins {
             origin.machine = None;
         }
@@ -232,7 +259,8 @@ impl PeerMetrics {
             last_rx: u64::MAX.into(),
             rtt: u64::MAX.into(),
             origins: StdMutex::new(origins),
-            labels: StdMutex::default(),
+            report: StdMutex::default(),
+            transport: Default::default(),
             queue: Default::default(),
         }
     }
@@ -261,8 +289,12 @@ impl PeerMetrics {
             },
         );
     }
-    pub(crate) fn snapshot(&self, mut peer: NodePeerSummary) -> NodePeerSummary {
-        let h = &mut peer.health;
+    pub(crate) fn measure(&self, h: &mut NodePeerHealth) {
+        h.transport = self
+            .transport
+            .get()
+            .and_then(|read| read())
+            .map(str::to_owned);
         h.send_queue_used = self.queue.get().and_then(|gauge| gauge());
         h.frames_in = self.frames_in.load(Relaxed);
         h.frames_out = self.frames_out.load(Relaxed);
@@ -273,14 +305,24 @@ impl PeerMetrics {
         h.last_received_age_ms = h.connected_duration_ms.checked_sub(rx);
         let rtt = self.rtt.load(Relaxed);
         h.rtt_ms = (rtt != u64::MAX).then_some(rtt);
+    }
+    pub(crate) fn snapshot(&self, mut peer: NodePeerSummary) -> NodePeerSummary {
+        let h = &mut peer.health;
+        self.measure(h);
         h.indirect_origins = self
             .origins
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let labels = self.labels.lock().unwrap_or_else(|e| e.into_inner());
+        let report = self.report.lock().unwrap_or_else(|e| e.into_inner());
+        h.reported_links = report.links.clone();
+        if report.expires.is_none_or(|end| Instant::now() >= end) {
+            for link in &mut h.reported_links {
+                link.current = false;
+            }
+        }
         for origin in &mut h.indirect_origins {
-            origin.machine = labels.get(&origin.node_id).cloned();
+            origin.machine = report.labels.get(&origin.node_id).cloned();
         }
         peer
     }
@@ -319,6 +361,10 @@ impl NodeStatusState {
         {
             let (_, peer, metrics) = self.peers.remove(&id).unwrap();
             let mut peer = metrics.snapshot(peer);
+            peer.health.transport = None;
+            for link in &mut peer.health.reported_links {
+                link.current = false;
+            }
             peer.health.send_queue_used = None;
             peer.health.disconnect_count += 1;
             peer.health.last_disconnected_at = Some(chrono::Utc::now());
@@ -658,6 +704,36 @@ pub struct AdminStateInit {
 }
 
 impl AdminState {
+    pub(crate) fn local_node_status(
+        &self,
+    ) -> Option<crate::worker_admin_types::NodeStatusResponse> {
+        let status = self
+            .node_status
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut response = status.own.clone();
+        response.snapshot_at = Some(chrono::Utc::now());
+        let active = status.peers.values().cloned().collect::<Vec<_>>();
+        let inactive = status.inactive.clone();
+        drop(status);
+        response.peers = active
+            .into_iter()
+            .map(|(_, peer, metrics)| metrics.snapshot(peer))
+            .collect();
+        response.disconnected_peers = inactive
+            .into_iter()
+            .map(|(ended, mut peer)| {
+                if let Some(age) = &mut peer.health.last_received_age_ms {
+                    *age += ended.elapsed().as_millis() as u64;
+                }
+                peer
+            })
+            .collect();
+        response.peers.sort_by_key(|peer| peer.node_id);
+        Some(response)
+    }
+
     pub fn new(init: AdminStateInit) -> Self {
         let user_store = UserStore::postgres(&init.pool);
         let config_repository = ConfigRepository::postgres(&init.pool);

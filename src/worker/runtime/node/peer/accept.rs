@@ -407,6 +407,7 @@ impl Inbound {
             } else {
                 self.key.wrap(4, &self.stream.ack().await)
             };
+            self.stream.transport.polled();
             Ok(reply.into_response())
         })
         .await
