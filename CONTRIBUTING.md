@@ -12,7 +12,7 @@ and Bun tooling, and generated OpenAPI files as checked-in contract artifacts.
 The backend test suite is unit-only: every test is pure or in-memory, so it
 needs no database, Valkey, S3, or other external service.
 
-Commit the workspace `Cargo.lock` with dependency or version changes.
+Commit the root `Cargo.lock` for the whole workspace, including its libraries.
 Do not commit `.env` or `frontend/bun.lock`. The frontend uses a
 seven-day package release age policy from `frontend/bunfig.toml`.
 
@@ -52,7 +52,7 @@ equivalent compile gate.
 Frontend checks:
 
 ```bash
-cargo run --no-default-features --bin export-openapi -- frontend/openapi.json
+cargo run --locked -p prompt-ferry --no-default-features --bin export-openapi -- frontend/openapi.json
 cd frontend
 bun install --no-save
 bun run format:check
@@ -76,7 +76,7 @@ in the development environment with `cargo run --bin db_init`; do not use the
 The backend is the source of truth for the admin OpenAPI document:
 
 ```bash
-cargo run --no-default-features --bin export-openapi -- frontend/openapi.json
+cargo run --locked -p prompt-ferry --no-default-features --bin export-openapi -- frontend/openapi.json
 cd frontend
 bun run openapi-ts
 ```
