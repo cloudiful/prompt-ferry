@@ -40,9 +40,13 @@ FORMULA_URL = re.compile(
 )
 
 ASSET_TARGETS = {
-    "aarch64-apple-darwin": "MACOS_ARM64",
-    "aarch64-unknown-linux-gnu": "LINUX_ARM64",
-    "x86_64-unknown-linux-gnu": "LINUX_X86_64",
+    "macos-arm64": "MACOS_ARM64",
+    "linux-amd64": "LINUX_X86_64",
+}
+LEGACY_TARGETS = {
+    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
 }
 
 
@@ -241,23 +245,13 @@ def render_formula(
 
 def existing_version(text: str) -> tuple[int, int, int]:
     versions: set[tuple[int, int, int]] = set()
-    targets: set[str] = set()
+    targets: list[str] = []
     for match in FORMULA_URL.finditer(text):
         tag = match.group("tag")
         url_version = parse_version(tag)
         asset = match.group("asset")
-        matched_target = None
-        for target in ASSET_TARGETS:
-            if asset == asset_name(tag, target):
-                matched_target = target
-                break
-        if matched_target is None:
-            raise FormulaError(
-                "existing formula canonical release URLs do not match the "
-                f"expected assets (unexpected {asset} for {tag})"
-            )
         versions.add(url_version)
-        targets.add(matched_target)
+        targets.append(asset.removeprefix(asset_name(tag, "")))
 
     if not versions:
         raise FormulaError("existing formula has no canonical release download URL")
@@ -267,11 +261,13 @@ def existing_version(text: str) -> tuple[int, int, int]:
             f"existing formula mixes release versions in download URLs: {listed}"
         )
 
-    missing = sorted(set(ASSET_TARGETS) - targets)
-    if missing:
+    urls = re.findall(r"(?m)^\s*url\b(?![ \t]+:stable[ \t]*$)", text)
+    if len(urls) != len(targets) or sorted(targets) not in (
+        sorted(ASSET_TARGETS),
+        sorted(LEGACY_TARGETS),
+    ):
         raise FormulaError(
-            "existing formula canonical release URLs do not match the expected "
-            "assets (missing target " + ", ".join(missing) + ")"
+            "existing formula canonical release URLs do not match the expected assets"
         )
 
     url_version = versions.pop()

@@ -44,25 +44,19 @@ class RenderTest(unittest.TestCase):
         self.assertIn('license "Apache-2.0"', text)
         self.assertIn(
             "https://github.com/cloudiful/prompt-ferry/releases/download/"
-            "v1.42.30/prompt-ferry-v1.42.30-aarch64-apple-darwin",
+            "v1.42.30/prompt-ferry-v1.42.30-macos-arm64",
             text,
         )
         self.assertIn(
             "18bedf8b4645aa63adea224bf4867b96418191ee46b85dff3c9ce7a0f7f2d9aa",
             text,
         )
+        self.assertEqual(text.count('url "'), 2)
+        self.assertEqual(text.count("on_arm do"), 1)
+        self.assertIn("on_linux do\n    depends_on arch: :x86_64", text)
         self.assertIn(
             "https://github.com/cloudiful/prompt-ferry/releases/download/"
-            "v1.42.30/prompt-ferry-v1.42.30-aarch64-unknown-linux-gnu",
-            text,
-        )
-        self.assertIn(
-            "17ef1ba843510997c208d6f5bc2ffb830e250b88ff16883f3b260fa0148d41b0",
-            text,
-        )
-        self.assertIn(
-            "https://github.com/cloudiful/prompt-ferry/releases/download/"
-            "v1.42.30/prompt-ferry-v1.42.30-x86_64-unknown-linux-gnu",
+            "v1.42.30/prompt-ferry-v1.42.30-linux-amd64",
             text,
         )
         self.assertIn(
@@ -110,7 +104,7 @@ class RenderTest(unittest.TestCase):
         self.release["assets"] = [
             asset
             for asset in self.release["assets"]
-            if asset["name"] != "prompt-ferry-v1.42.30-aarch64-unknown-linux-gnu"
+            if asset["name"] != "prompt-ferry-v1.42.30-linux-amd64"
         ]
         with self.assertRaises(generator.FormulaError):
             self.render()
@@ -137,7 +131,7 @@ class RenderTest(unittest.TestCase):
 
     def test_rejects_unexpected_download_url(self):
         self.release["assets"][0]["browser_download_url"] = (
-            "https://example.com/prompt-ferry-v1.42.30-aarch64-apple-darwin"
+            "https://example.com/prompt-ferry-v1.42.30-macos-arm64"
         )
         with self.assertRaises(generator.FormulaError):
             self.render()
@@ -310,7 +304,7 @@ class TapWriteTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(
             "https://github.com/cloudiful/prompt-ferry/releases/download/"
-            "v1.42.30/prompt-ferry-v1.42.30-aarch64-apple-darwin",
+            "v1.42.30/prompt-ferry-v1.42.30-macos-arm64",
             stdout.getvalue(),
         )
         self.assertIn('license "Apache-2.0"', stdout.getvalue())
@@ -362,8 +356,8 @@ class TapWriteTest(unittest.TestCase):
         base = self.render_for("v1.42.30")
         existing = self.write_existing(
             base.replace(
-                "releases/download/v1.42.30/prompt-ferry-v1.42.30-aarch64-unknown-linux-gnu",
-                "releases/download/v1.42.29/prompt-ferry-v1.42.29-aarch64-unknown-linux-gnu",
+                "releases/download/v1.42.30/prompt-ferry-v1.42.30-linux-amd64",
+                "releases/download/v1.42.29/prompt-ferry-v1.42.29-linux-amd64",
             )
         )
         with self.assertRaises(generator.FormulaError):
@@ -378,8 +372,8 @@ class TapWriteTest(unittest.TestCase):
         base = self.render_for("v1.42.30")
         existing = self.write_existing(
             base.replace(
-                "releases/download/v1.42.30/prompt-ferry-v1.42.30-aarch64-apple-darwin",
-                "releases/download/v01.42.30/prompt-ferry-v01.42.30-aarch64-apple-darwin",
+                "releases/download/v1.42.30/prompt-ferry-v1.42.30-macos-arm64",
+                "releases/download/v01.42.30/prompt-ferry-v01.42.30-macos-arm64",
             )
         )
         with self.assertRaises(generator.FormulaError):
@@ -400,6 +394,47 @@ class TapWriteTest(unittest.TestCase):
         code, _, stderr = self.run_cli("--tap", str(self.tap))
         self.assertEqual(code, 1)
         self.assertIn("no canonical release download URL", stderr)
+        self.assertEqual(self.formula_text(), existing)
+
+    def test_legacy_upgrade_requires_complete_matching_targets(self):
+        def legacy(tag):
+            return "".join(
+                f'url "{generator.expected_download_url(tag, target)}"\n'
+                for target in (
+                    "aarch64-apple-darwin",
+                    "aarch64-unknown-linux-gnu",
+                    "x86_64-unknown-linux-gnu",
+                )
+            )
+
+        old = legacy("v1.42.29")
+        first = old.splitlines(keepends=True)[0]
+        for invalid in (
+            old.removeprefix(first),
+            old + first,
+            old.replace("aarch64-apple-darwin", "macos-arm64"),
+            old + 'url "https://example.com/extra"\n',
+            legacy("v1.42.30"),
+            legacy("v1.42.31"),
+        ):
+            with self.subTest(invalid=invalid):
+                self.write_existing(invalid)
+                code, _, _ = self.run_cli("--tap", str(self.tap))
+                self.assertEqual(code, 1)
+                self.assertEqual(self.formula_text(), invalid)
+
+        self.write_existing(old)
+        code, _, stderr = self.run_cli("--tap", str(self.tap))
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.formula_text(), self.render_for("v1.42.30"))
+
+    def test_rejects_same_version_sha_drift(self):
+        existing = self.write_existing(
+            self.render_for("v1.42.30").replace('sha256 "18be', 'sha256 "0000')
+        )
+        code, _, stderr = self.run_cli("--tap", str(self.tap))
+        self.assertEqual(code, 1)
+        self.assertIn("different content", stderr)
         self.assertEqual(self.formula_text(), existing)
 
     def test_rejects_downgrade(self):

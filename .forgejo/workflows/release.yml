@@ -17,4 +17,9 @@ jobs:
       package: prompt-ferry
       binary: prompt-ferry
       openapi_binary: export-openapi
+      github_repository: cloudiful/prompt-ferry
+      homebrew_formula: prompt-ferry
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    secrets:
+      GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
+      GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
