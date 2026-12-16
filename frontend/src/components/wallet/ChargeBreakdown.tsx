@@ -28,10 +28,8 @@ export function ChargeBreakdown({ cost }: { cost: CostDetail }) {
         ? `1 ${t('catalogCall')}`
         : '—'
     return (
-      <div className="flex flex-wrap justify-between gap-2 tabular-nums">
-        <span>
-          {t('bwUsage')} · {usage}
-        </span>
+      <div className="flex flex-wrap gap-2 tabular-nums">
+        <span>{usage} ×</span>
         <span>
           {unitPrice(audio ? rate.per_hour : rate.per_call)}{' '}
           {audio ? t('bwHour') : t('bwCall')}

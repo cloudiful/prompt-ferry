@@ -239,36 +239,44 @@ function Prices({ model }: { model: string }) {
           <span>{t('bwMissing')}</span>
         )}
       </section>
-      {history.isError ? (
-        <Retry retry={history.refetch} />
-      ) : history.isPending ? (
-        <Loading />
-      ) : (
-        !!(rows.length || pages.length) && (
-          <>
-            <h2 className="text-sm font-medium">{t('bwHistory')}</h2>
-            <DataTable
-              columns={cols}
-              data={rows}
-              label={t('bwHistory')}
-              getRowId={(r) => r.version}
-              renderCard={(r) => (
-                <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
-                  <span>
-                    #{r.version} · <Timestamp value={r.time} />
-                  </span>
-                  <Rate rate={r.rate} />
-                </article>
-              )}
-            />
-            <Pager
-              page={pages.length}
-              more={history.data?.length === pageSize}
-              next={() => setPages([...pages, Number(rows.at(-1)?.version)])}
-              back={() => setPages(pages.slice(0, -1))}
-            />
-          </>
-        )
+      {first.isError && <Retry retry={first.refetch} />}
+      {!!pages.length && older.isError && <Retry retry={older.refetch} />}
+      {!!(rows.length || pages.length) && (
+        <details className="min-w-0">
+          <summary className="cursor-pointer py-2 text-sm font-medium">
+            {t('bwHistory')}
+          </summary>
+          {history.isPending ? (
+            <Loading />
+          ) : (
+            !history.isError && (
+              <div className="grid min-w-0 gap-3">
+                <DataTable
+                  columns={cols}
+                  data={rows}
+                  label={t('bwHistory')}
+                  getRowId={(r) => r.version}
+                  renderCard={(r) => (
+                    <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
+                      <span>
+                        #{r.version} · <Timestamp value={r.time} />
+                      </span>
+                      <Rate rate={r.rate} />
+                    </article>
+                  )}
+                />
+                <Pager
+                  page={pages.length}
+                  more={history.data?.length === pageSize}
+                  next={() =>
+                    setPages([...pages, Number(rows.at(-1)?.version)])
+                  }
+                  back={() => setPages(pages.slice(0, -1))}
+                />
+              </div>
+            )
+          )}
+        </details>
       )}
     </>
   )

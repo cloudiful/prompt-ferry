@@ -1,4 +1,4 @@
-import { Button } from '@cloudiful/ui/controls'
+import { CopyButton } from '@cloudiful/ui/feedback'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { copyText } from '@/lib/clipboard'
 import { useLocale } from '@/lib/i18n'
@@ -31,76 +31,58 @@ export function McpUsageDetailDialog({
   open,
 }: McpUsageDetailDialogProps) {
   const { t } = useLocale()
-  const hasRequest = detail?.request_raw_json != null
   const responseValue = parseUsageResponsePayload(
     detail?.response_prompt ?? null,
   )
-  const hasResponse = responseValue != null
   const resetKey = `${open ? 'open' : 'closed'}:${detail?.record_id ?? ''}`
-
-  function copy(text: string): void {
-    void copyText(text).catch(() => {})
-  }
+  const payloads = [
+    { title: t('mcpRequestPayload'), value: detail?.request_raw_json },
+    {
+      title: t('mcpResponsePayload'),
+      value: responseValue,
+      loading: detailLoading,
+    },
+  ]
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[80vh] overflow-y-auto sm:max-w-5xl"
+        className="max-h-[80vh] grid-cols-1 overflow-y-auto sm:max-w-5xl"
       >
         <DialogTitle>{t('requestDetails')}</DialogTitle>
         {detail ? (
-          <div className="grid gap-3 text-xs">
-            <div className="grid items-stretch gap-3 lg:grid-cols-2">
-              <section className="grid gap-2 rounded border p-3">
-                <h2 className="text-sm font-semibold">
-                  {t('mcpRequestPayload')}
-                </h2>
-                {hasRequest ? (
-                  <>
-                    <Button
-                      className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
-                      onClick={() =>
-                        copy(usageJsonText(detail.request_raw_json))
-                      }
-                      type="button"
-                      variant="ghost"
-                    >
-                      {t('copy')}
-                    </Button>
-                    <UsageJsonSyntax value={detail.request_raw_json} />
-                  </>
-                ) : (
-                  <div className="text-xs text-muted-foreground">
-                    {t('contentLoggingOff')}
-                  </div>
-                )}
-              </section>
-
-              <section className="grid gap-2 rounded border p-3">
-                <h2 className="text-sm font-semibold">
-                  {t('mcpResponsePayload')}
-                </h2>
-                {hasResponse ? (
-                  <>
-                    <Button
-                      className="[&_svg:not([class*='size-'])]:size-4 text-sm justify-self-start"
-                      onClick={() => copy(usageJsonText(responseValue))}
-                      type="button"
-                      variant="ghost"
-                    >
-                      {t('copy')}
-                    </Button>
-                    <UsageJsonSyntax value={responseValue} />
-                  </>
-                ) : (
-                  <div className="text-xs text-muted-foreground">
-                    {detailLoading ? t('loading') : t('contentLoggingOff')}
-                  </div>
-                )}
-              </section>
-            </div>
+          <div className="grid grid-cols-1 gap-3 text-xs">
             <UsageErrorSection detail={detail} resetKey={resetKey} />
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {payloads.map(({ title, value, loading }) => (
+                <section
+                  key={`${resetKey}:${title}`}
+                  className="grid grid-cols-1 content-start gap-2 rounded border p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">{title}</h2>
+                    {value != null && (
+                      <CopyButton
+                        onCopy={() => copyText(usageJsonText(value))}
+                        labels={{
+                          idle: t('copy'),
+                          copied: t('copyDone'),
+                          failed: t('copyFailed'),
+                        }}
+                      />
+                    )}
+                  </div>
+                  {value != null ? (
+                    <UsageJsonSyntax value={value} />
+                  ) : (
+                    <div className="text-xs text-muted-foreground">
+                      {loading ? t('loading') : t('contentLoggingOff')}
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
           </div>
         ) : (
           detailLoading && (
