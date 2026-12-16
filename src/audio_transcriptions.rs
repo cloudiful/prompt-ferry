@@ -15,6 +15,7 @@ pub fn is_path(path: &str) -> bool {
 pub struct ParsedTranscription<'a> {
     pub boundary: std::borrow::Cow<'a, str>,
     pub model: &'a str,
+    pub json_response: bool,
     pub file: &'a [u8],
     pub model_range: (usize, usize),
     pub text_fragments: Vec<&'a str>,
@@ -312,9 +313,8 @@ pub fn parse<'a>(
             ));
         }
     }
-    let _ = response_format;
-
     Ok(ParsedTranscription {
+        json_response: matches!(response_format, None | Some("json" | "verbose_json")),
         boundary,
         model,
         file,

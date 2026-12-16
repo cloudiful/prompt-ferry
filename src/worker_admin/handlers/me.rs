@@ -201,11 +201,23 @@ pub(super) async fn list_available_models(
     match available_models(&state, user.user_id).await {
         Ok(models) => {
             let total = i64::try_from(models.len()).unwrap_or(i64::MAX);
-            let models = models
+            let mut models: Vec<_> = models
                 .into_iter()
                 .skip(usize::try_from(first).unwrap_or(usize::MAX))
                 .take(usize::try_from(rows).unwrap_or(usize::MAX))
                 .collect();
+            let ids: Vec<_> = models.iter().map(|m| m.id.clone()).collect();
+            let prices = match db::pricing::current_many(&state.pool, &ids).await {
+                Ok(prices) => prices,
+                Err(err) => return internal(&state, err),
+            };
+            let mut rates: HashMap<_, _> = prices
+                .into_iter()
+                .map(|p| (p.model.clone(), ModelRate::from(p)))
+                .collect();
+            for model in &mut models {
+                model.rate = rates.remove(&model.id);
+            }
             Json(AvailableModelsResponse {
                 models,
                 total,
@@ -227,22 +239,21 @@ async fn available_models(state: &AdminState, user_id: i64) -> anyhow::Result<Ve
     // pooled client via `endpoint_models::client_for_route`. Invalid proxy
     // fails closed (no silent direct fallback) with userinfo already scrubbed.
     let direct = reqwest::Client::new();
-    let mut models = Vec::new();
-    let mut seen = HashSet::<String>::new();
-
-    if whitelist_enabled {
-        for candidate in db::model_route_candidates(&state.pool, user_id).await? {
-            if !candidate.model_pattern.contains('*') {
-                if seen.insert(candidate.model_pattern.clone()) {
-                    models.push(AvailableModel {
-                        name: candidate.model_pattern.clone(),
-                        id: candidate.model_pattern,
-                    });
-                }
-                continue;
+    let routes = db::list_visible_endpoints(&state.pool, user_id).await?;
+    let visible: HashSet<_> = routes.iter().map(|route| route.route_id).collect();
+    let candidates = db::model_route_candidates(&state.pool, user_id).await?;
+    let mut ids = std::collections::BTreeSet::new();
+    for candidate in &candidates {
+        let mut targets = candidate
+            .targets
+            .iter()
+            .filter(|target| visible.contains(&target.endpoint_id));
+        if !candidate.model_pattern.contains('*') {
+            if targets.next().is_some() {
+                ids.insert(candidate.model_pattern.clone());
             }
-
-            for target in candidate.targets {
+        } else if whitelist_enabled {
+            for target in targets.cloned() {
                 let route = db::RouteConfig {
                     // Issue #1032: model listing carries the target dimension
                     // override; `None` inherits the caller's dimensions.
@@ -291,17 +302,13 @@ async fn available_models(state: &AdminState, user_id: i64) -> anyhow::Result<Ve
                 for model_id in snapshot.model_ids().filter(|model_id| {
                     db::model_pattern_matches(&candidate.model_pattern, model_id)
                 }) {
-                    if seen.insert(model_id.to_string()) {
-                        models.push(AvailableModel {
-                            name: model_id.to_string(),
-                            id: model_id.to_string(),
-                        });
-                    }
+                    ids.insert(model_id.to_string());
                 }
             }
         }
-    } else {
-        for route in db::list_visible_endpoints(&state.pool, user_id).await? {
+    }
+    if !whitelist_enabled {
+        for route in routes {
             let snapshot = state
                 .endpoint_model_cache
                 .load_or_fetch(&route, &|route| {
@@ -315,16 +322,33 @@ async fn available_models(state: &AdminState, user_id: i64) -> anyhow::Result<Ve
                 })
                 .await?
                 .unwrap_or_default();
-            for model_id in snapshot.model_ids() {
-                if seen.insert(model_id.to_string()) {
-                    models.push(AvailableModel {
-                        name: model_id.to_string(),
-                        id: model_id.to_string(),
-                    });
-                }
-            }
+            ids.extend(snapshot.model_ids().map(str::to_owned));
         }
     }
-    models.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut models = Vec::new();
+    for id in ids.into_iter().filter(|id| !id.contains('*')) {
+        let mut upstream_models = Vec::new();
+        if let Some(rule) = db::winning_model_route(&candidates, &id) {
+            let mut seen = HashSet::new();
+            for target in &rule.targets {
+                if visible.contains(&target.endpoint_id) {
+                    let name = target.upstream_model.as_deref().unwrap_or(&id);
+                    if seen.insert(name) {
+                        upstream_models.push(name.to_string());
+                    }
+                }
+            }
+        } else if !whitelist_enabled {
+            upstream_models.push(id.clone());
+        }
+        if !upstream_models.is_empty() {
+            models.push(AvailableModel {
+                name: id.clone(),
+                id,
+                upstream_models,
+                rate: None,
+            });
+        }
+    }
     Ok(models)
 }

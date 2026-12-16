@@ -35,18 +35,34 @@ fn transient(error: &anyhow::Error) -> bool {
     }
 }
 
+pub(super) enum Payment {
+    Accepted,
+    Denied,
+    Unsupported,
+}
+
 impl RuntimeServices {
     pub(super) async fn admit_payment(
         &self,
         ctx: &RequestExecutionContext,
         model: &str,
-    ) -> anyhow::Result<bool> {
+        json_transcription: bool,
+    ) -> anyhow::Result<Payment> {
         let state = self
             .admin_state()
             .ok_or_else(|| anyhow::anyhow!("pricing unavailable"))?;
-        match settlement::admit(&state.pool, ctx.request_id, ctx.user_id, model).await? {
-            Admission::Free => Ok(true),
-            Admission::Denied => Ok(false),
+        match settlement::admit(
+            &state.pool,
+            ctx.request_id,
+            ctx.user_id,
+            model,
+            json_transcription,
+        )
+        .await?
+        {
+            Admission::Free => Ok(Payment::Accepted),
+            Admission::Denied => Ok(Payment::Denied),
+            Admission::Unsupported => Ok(Payment::Unsupported),
             Admission::Held(user, tx) => {
                 anyhow::ensure!(
                     self.billing
@@ -60,7 +76,7 @@ impl RuntimeServices {
                     "duplicate billing context"
                 );
                 tx.commit().await?;
-                Ok(true)
+                Ok(Payment::Accepted)
             }
         }
     }
@@ -82,6 +98,14 @@ impl RuntimeServices {
                 result.usage.input_tokens = None;
             }
             result.native = serde_json::Value::Object(capture.native_meters.clone());
+        }
+    }
+
+    pub(super) fn observe_audio_duration(&self, body: &[u8]) {
+        if let Some(reservation) = self.billing.0.get()
+            && let Some(result) = reservation.outcome.lock().unwrap().as_mut()
+        {
+            result.audio = crate::db::pricing::AudioDuration::from_response(body);
         }
     }
 

@@ -3000,11 +3000,20 @@ components:
       required:
       - id
       - name
+      - upstream_models
       properties:
         id:
           type: string
         name:
           type: string
+        rate:
+          oneOf:
+          - $ref: '#/components/schemas/ModelRate'
+          - type: 'null'
+        upstream_models:
+          type: array
+          items:
+            type: string
     AvailableModelsResponse:
       type: object
       required:
@@ -3877,6 +3886,10 @@ components:
       - price
       properties:
         amount:
+          type:
+          - string
+          - 'null'
+        audio_seconds:
           type:
           - string
           - 'null'
@@ -5123,6 +5136,10 @@ components:
           - string
           - 'null'
         per_call:
+          type:
+          - string
+          - 'null'
+        per_hour:
           type:
           - string
           - 'null'

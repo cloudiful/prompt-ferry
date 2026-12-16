@@ -51,6 +51,22 @@ pub async fn resolve_model_route(
     resolve_model_route_with_fallback(pool, user_id, model, true).await
 }
 
+pub fn winning_model_route<T: std::borrow::Borrow<ModelRouteCandidate>>(
+    candidates: impl IntoIterator<Item = T>,
+    model: &str,
+) -> Option<T> {
+    candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let rule = candidate.borrow();
+            let specificity = matching::model_pattern_specificity(&rule.model_pattern, model)?;
+            let key = matching::route_precedence_key(rule, specificity);
+            Some((candidate, key))
+        })
+        .max_by_key(|(_, key)| *key)
+        .map(|(candidate, _)| candidate)
+}
+
 pub async fn resolve_model_route_with_fallback(
     pool: &PgPool,
     user_id: i64,
@@ -58,21 +74,8 @@ pub async fn resolve_model_route_with_fallback(
     allow_fallback: bool,
 ) -> Result<(Option<RouteConfig>, Option<ModelRouteCandidate>)> {
     if let Some(model) = model {
-        let candidate = queries::model_route_candidates(pool, user_id)
-            .await?
-            .into_iter()
-            .filter_map(|candidate| {
-                matching::model_pattern_specificity(&candidate.model_pattern, model)
-                    .map(|specificity| (candidate, specificity))
-            })
-            .max_by(
-                |(left_candidate, left_specificity), (right_candidate, right_specificity)| {
-                    matching::route_precedence_key(left_candidate, *left_specificity).cmp(
-                        &matching::route_precedence_key(right_candidate, *right_specificity),
-                    )
-                },
-            )
-            .map(|(candidate, _)| candidate);
+        let candidate =
+            winning_model_route(queries::model_route_candidates(pool, user_id).await?, model);
         if let Some(candidate) = candidate {
             return Ok((None, Some(candidate)));
         }

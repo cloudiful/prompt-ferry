@@ -35,6 +35,7 @@ pub use queries::{
 };
 pub use snapshot::{
     effective_route, resolve_model_route, resolve_model_route_with_fallback, snapshot_keys,
+    winning_model_route,
 };
 
 /// One row of the native route candidate join.

@@ -18,6 +18,14 @@ import { Timestamp } from './Shared'
 
 export function Rate({ rate, cost }: { rate: ModelRate; cost?: CostDetail }) {
   const { t } = useLocale()
+  if (rate.mode === 'per_hour')
+    return (
+      <span className="tabular-nums">
+        {cost?.audio_seconds != null &&
+          `${cost.audio_seconds} ${t('bwSeconds')} · `}
+        {rate.per_hour} {t('bwHour')}
+      </span>
+    )
   if (rate.mode === 'per_call')
     return (
       <span>
@@ -52,13 +60,21 @@ export function Rate({ rate, cost }: { rate: ModelRate; cost?: CostDetail }) {
 function Breakdown({ cost: c }: { cost: CostDetail }) {
   const { t } = useLocale()
   const reason =
-    c.reason === 'missing_usage'
-      ? t('bwNoUsage')
-      : c.reason === 'invalid_usage'
-        ? t('bwBadUsage')
-        : c.reason === 'expired'
-          ? t('bwExpired')
-          : c.reason
+    c.reason === 'missing_audio_duration'
+      ? t('bwMissingAudio')
+      : c.reason === 'invalid_audio_duration'
+        ? t('bwInvalidAudio')
+        : c.reason === 'conflicting_audio_duration'
+          ? t('bwAudioConflict')
+          : c.reason === 'audio_charge_overflow'
+            ? t('bwOverflow')
+            : c.reason === 'missing_usage'
+              ? t('bwNoUsage')
+              : c.reason === 'invalid_usage'
+                ? t('bwBadUsage')
+                : c.reason === 'expired'
+                  ? t('bwExpired')
+                  : c.reason
   return (
     <div className="grid gap-3 border-t pt-3">
       <div>

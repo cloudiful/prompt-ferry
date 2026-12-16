@@ -1,4 +1,6 @@
+mod audio;
 mod meter;
+pub use audio::AudioDuration;
 
 use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, Utc};
@@ -23,6 +25,7 @@ struct Row {
     created_at: DateTime<Utc>,
     mode: String,
     per_call: Option<i64>,
+    per_hour: Option<i64>,
     input: Option<i64>,
     output: Option<i64>,
     cache_read: Option<i64>,
@@ -38,14 +41,22 @@ impl Row {
             self.output,
             self.cache_read,
             self.cache_write,
+            self.per_hour,
         ) {
-            ("per_call", Some(per_call), None, None, None, None) => Rates::PerCall { per_call },
-            ("tokens", None, Some(input), Some(output), cache_read, cache_write) => Rates::Tokens {
-                input,
-                output,
-                cache_read,
-                cache_write,
-            },
+            ("per_hour", None, None, None, None, None, Some(per_hour)) => {
+                Rates::PerHour { per_hour }
+            }
+            ("per_call", Some(per_call), None, None, None, None, None) => {
+                Rates::PerCall { per_call }
+            }
+            ("tokens", None, Some(input), Some(output), cache_read, cache_write, None) => {
+                Rates::Tokens {
+                    input,
+                    output,
+                    cache_read,
+                    cache_write,
+                }
+            }
             _ => bail!("invalid stored model price"),
         };
         rates.effective()?;
@@ -57,6 +68,15 @@ impl Row {
             rates,
         })
     }
+}
+
+pub async fn current_many(pool: &PgPool, models: &[String]) -> Result<Vec<Price>> {
+    sqlx::query_file_as!(Row, "src/sql/pricing/current_many.sql", models)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(Row::price)
+        .collect()
 }
 
 pub async fn current(pool: &PgPool, model: &str) -> Result<Option<Price>> {
@@ -92,8 +112,9 @@ pub async fn save(pool: &PgPool, model: &str, actor_id: i64, rates: Rates) -> Re
     let model = model.trim();
     ensure!(!model.is_empty(), "missing public model");
     rates.effective()?;
-    let (mode, per_call, input, output, cache_read, cache_write) = match rates {
-        Rates::PerCall { per_call } => ("per_call", Some(per_call), None, None, None, None),
+    let (mode, per_call, input, output, cache_read, cache_write, per_hour) = match rates {
+        Rates::PerHour { per_hour } => ("per_hour", None, None, None, None, None, Some(per_hour)),
+        Rates::PerCall { per_call } => ("per_call", Some(per_call), None, None, None, None, None),
         Rates::Tokens {
             input,
             output,
@@ -106,6 +127,7 @@ pub async fn save(pool: &PgPool, model: &str, actor_id: i64, rates: Rates) -> Re
             Some(output),
             cache_read,
             cache_write,
+            None,
         ),
     };
     let mut tx = pool.begin().await?;
@@ -122,7 +144,8 @@ pub async fn save(pool: &PgPool, model: &str, actor_id: i64, rates: Rates) -> Re
         input,
         output,
         cache_read,
-        cache_write
+        cache_write,
+        per_hour
     )
     .fetch_one(&mut *tx)
     .await?

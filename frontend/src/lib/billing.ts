@@ -7,6 +7,7 @@ import {
   userWalletQueryKey,
   myWalletQueryKey,
   priceHistoryQueryKey,
+  meListModelsQueryKey,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import type { WalletChange, ModelRate } from '@/generated/admin-api'
 import { useAsyncAction } from './use-async-action'
@@ -64,9 +65,12 @@ export function usePriceChange(model: string) {
         key,
         async () => {
           await mutation.mutateAsync({ body })
-          await client.invalidateQueries({
-            queryKey: priceHistoryQueryKey({ query: { model } }),
-          })
+          await Promise.all([
+            client.invalidateQueries({
+              queryKey: priceHistoryQueryKey({ query: { model } }),
+            }),
+            client.invalidateQueries({ queryKey: meListModelsQueryKey() }),
+          ])
         },
         key,
       ),

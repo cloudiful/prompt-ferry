@@ -29,6 +29,15 @@ export function WalletPage() {
   return <Statement />
 }
 
+function listBalance(value: string) {
+  const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
+  const cents =
+    BigInt(whole + fraction.padEnd(2, '0').slice(0, 2)) +
+    (fraction.charAt(2) >= '5' ? 1n : 0n)
+  const digits = cents.toString().padStart(3, '0')
+  return `${value.startsWith('-') && cents !== 0n ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`
+}
+
 function Users() {
   const { t } = useLocale()
   const [page, set] = useState(0)
@@ -57,7 +66,9 @@ function Users() {
       id: 'balance',
       header: t('bwBalance'),
       cell: ({ row }) => (
-        <span className="tabular-nums">¥{row.original.balance}</span>
+        <span className="tabular-nums">
+          ¥{listBalance(row.original.balance)}
+        </span>
       ),
     },
     { id: 'actions', header: '', cell: () => <UserActions /> },
@@ -83,7 +94,7 @@ function Users() {
                 <div className="grid min-w-0 gap-1">
                   {name(r)}
                   <strong className="break-all tabular-nums">
-                    ¥{r.balance}
+                    ¥{listBalance(r.balance)}
                   </strong>
                 </div>
                 <ChevronRight className="size-4 shrink-0" />

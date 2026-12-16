@@ -998,6 +998,9 @@ async fn forward_buffered_non_sse_response(
         capture.finish();
     }
 
+    if crate::audio_transcriptions::is_path(&request.path) {
+        services.observe_audio_duration(&output);
+    }
     let buffered_bytes = output.len();
     let restored_output = match upstream_restore_session.as_ref() {
         Some(session) => {

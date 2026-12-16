@@ -8,13 +8,18 @@ use serde_json::{Value, json};
 pub enum Admission {
     Free,
     Denied,
+    Unsupported,
     Held(i64, sqlx::Transaction<'static, sqlx::Postgres>),
 }
 
-pub async fn paid_price(pool: &PgPool, model: &str) -> Result<Option<Price>> {
+pub async fn restricted_realtime_price(pool: &PgPool, model: &str) -> Result<Option<Price>> {
     anyhow::ensure!(!model.trim().is_empty(), "missing public model");
     match pricing::current(pool, model).await? {
-        Some(price) if !price.rates.is_free()? => Ok(Some(price)),
+        Some(price)
+            if matches!(price.rates, Rates::PerHour { .. }) || !price.rates.is_free()? =>
+        {
+            Ok(Some(price))
+        }
         _ => Ok(None),
     }
 }
@@ -24,10 +29,18 @@ pub async fn admit(
     request_id: Uuid,
     user: Option<i64>,
     model: &str,
+    json_transcription: bool,
 ) -> Result<Admission> {
-    let Some(price) = paid_price(pool, model).await? else {
+    anyhow::ensure!(!model.trim().is_empty(), "missing public model");
+    let Some(price) = pricing::current(pool, model).await? else {
         return Ok(Admission::Free);
     };
+    if matches!(price.rates, Rates::PerHour { .. }) && !json_transcription {
+        return Ok(Admission::Unsupported);
+    }
+    if price.rates.is_free()? {
+        return Ok(Admission::Free);
+    }
     let Some(user) = user.filter(|u| *u > 0) else {
         return Ok(Admission::Denied);
     };
@@ -36,7 +49,7 @@ pub async fn admit(
     let available = wallet.balance.saturating_sub(wallet.reserved);
     let hold = match price.rates {
         Rates::PerCall { per_call } => per_call,
-        Rates::Tokens { .. } => available.min(100_000_000),
+        Rates::Tokens { .. } | Rates::PerHour { .. } => available.min(100_000_000),
     };
     if available <= 0 || hold > available {
         return Ok(Admission::Denied);
@@ -58,6 +71,7 @@ pub struct Outcome {
     pub invalid_meters: bool,
     pub usage: TokenUsage,
     pub native: Value,
+    pub audio: pricing::AudioDuration,
 }
 
 pub async fn finish(
@@ -82,18 +96,27 @@ pub async fn finish(
     let mut state = "review";
     let mut detail = json!({"price":price,"reason":"expired"});
     if let Some(result) = outcome {
-        let success = result.success && !result.terminal_failure;
+        use pricing::AudioDuration;
+        let hourly = matches!(price.rates, Rates::PerHour { .. });
+        let success = result.success
+            && !result.terminal_failure
+            && !(hourly && matches!(result.audio, AudioDuration::Failed));
         detail =
             json!({"price":price,"success":success,"usage":result.usage,"native":result.native});
         if result.invalid_meters && matches!(price.rates, Rates::Tokens { .. }) {
             detail["reason"] = json!("invalid_usage");
         } else if !success
-            && (matches!(price.rates, Rates::PerCall { .. })
+            && (hourly
+                || matches!(price.rates, Rates::PerCall { .. })
                 || result.usage == TokenUsage::default())
         {
             state = "released";
         } else {
-            match price.rates.calculate(&result.usage) {
+            if hourly && let AudioDuration::Micros(us) = result.audio {
+                detail["audio_seconds"] =
+                    json!(format!("{}.{:06}", us / 1_000_000, us % 1_000_000));
+            }
+            match price.rates.calculate(&result.usage, result.audio) {
                 Ok(Some(charge)) => {
                     state = "settled";
                     let limit = wallet
@@ -109,6 +132,14 @@ pub async fn finish(
                         wallet.consume(&mut tx, request_id, amount, &detail).await?;
                     }
                 }
+                Ok(None) if hourly => {
+                    detail["reason"] = json!(match result.audio {
+                        AudioDuration::Missing => "missing_audio_duration",
+                        AudioDuration::Conflict => "conflicting_audio_duration",
+                        _ => "invalid_audio_duration",
+                    })
+                }
+                Err(_) if hourly => detail["reason"] = json!("audio_charge_overflow"),
                 Ok(None) => detail["reason"] = json!("missing_usage"),
                 Err(_) => detail["reason"] = json!("invalid_usage"),
             }

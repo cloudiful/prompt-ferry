@@ -23,6 +23,8 @@ export type AppliedReplacementSchema = {
 export type AvailableModel = {
     id: string;
     name: string;
+    rate?: ModelRate | null;
+    upstream_models: Array<string>;
 };
 
 export type AvailableModelsResponse = {
@@ -411,6 +413,7 @@ export type ConversationEndpointOverrideRequest = {
 
 export type CostDetail = {
     amount?: string | null;
+    audio_seconds?: string | null;
     cache_read?: number | null;
     cache_write?: number | null;
     collected?: string | null;
@@ -942,6 +945,7 @@ export type ModelRate = {
     model: string;
     output?: string | null;
     per_call?: string | null;
+    per_hour?: string | null;
 };
 
 /**

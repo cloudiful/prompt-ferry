@@ -39,6 +39,7 @@ const labels = {
   cache_read: 'bwRead',
   cache_write: 'bwWrite',
   per_call: 'bwPerCall',
+  per_hour: 'bwHour',
 } as const
 function ChangePrice({
   model,
@@ -58,6 +59,7 @@ function ChangePrice({
     defaultValues: {
       mode: current?.per_call === '0' ? 'free' : (current?.mode ?? 'per_call'),
       per_call: current?.per_call ?? '',
+      per_hour: current?.per_hour ?? '',
       input: current?.input ?? '',
       output: current?.output ?? '',
       cache_read: current?.cache_read ?? '',
@@ -70,15 +72,17 @@ function ChangePrice({
               model,
               mode: 'tokens',
               input: v.input,
-              output: v.output,
+              output: v.output || '0',
               cache_read: v.cache_read || null,
               cache_write: v.cache_write || null,
             }
-          : {
-              model,
-              mode: 'per_call',
-              per_call: v.mode === 'free' ? '0' : v.per_call,
-            }
+          : v.mode === 'per_hour'
+            ? { model, mode: 'per_hour', per_hour: v.per_hour }
+            : {
+                model,
+                mode: 'per_call',
+                per_call: v.mode === 'free' ? '0' : v.per_call,
+              }
       setError('')
       try {
         const outcome = await action.submit(body)
@@ -124,6 +128,7 @@ function ChangePrice({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="per_call">{t('bwCallMode')}</SelectItem>
+                <SelectItem value="per_hour">{t('bwHour')}</SelectItem>
                 <SelectItem value="tokens">{t('bwTokenMode')}</SelectItem>
                 <SelectItem value="free">{t('bwFree')}</SelectItem>
               </SelectContent>
@@ -135,7 +140,11 @@ function ChangePrice({
         {(mode) => {
           if (mode === 'free') return null
           const tokens = mode === 'tokens'
-          const fields = tokens ? tokenFields : (['per_call'] as const)
+          const fields = tokens
+            ? tokenFields
+            : mode === 'per_hour'
+              ? (['per_hour'] as const)
+              : (['per_call'] as const)
           return (
             <div className="grid gap-3">
               {tokens && (
@@ -149,7 +158,7 @@ function ChangePrice({
                         <Label htmlFor={`rate-${k}`}>{t(labels[k])}</Label>
                         <Input
                           id={`rate-${k}`}
-                          required={!k.startsWith('cache')}
+                          required={k !== 'output' && !k.startsWith('cache')}
                           inputMode="decimal"
                           pattern={
                             tokens

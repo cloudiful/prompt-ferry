@@ -88,9 +88,24 @@ pub struct UpdateClientKeyRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRate {
+    pub(in crate::worker_admin) model: String,
+    pub(in crate::worker_admin) mode: String,
+    pub(in crate::worker_admin) per_call: Option<String>,
+    pub(in crate::worker_admin) per_hour: Option<String>,
+    pub(in crate::worker_admin) input: Option<String>,
+    pub(in crate::worker_admin) output: Option<String>,
+    pub(in crate::worker_admin) cache_read: Option<String>,
+    pub(in crate::worker_admin) cache_write: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AvailableModel {
     pub id: String,
     pub name: String,
+    pub upstream_models: Vec<String>,
+    pub rate: Option<ModelRate>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
