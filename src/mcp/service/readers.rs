@@ -133,27 +133,113 @@ impl McpCatalogService {
     /// aggregate and reported, so a configured server is never dropped
     /// silently.
     async fn acquire_all(&self, servers: &[McpServer]) -> Vec<(McpServer, ServerCatalogSnapshot)> {
-        let deadline = tokio::time::Instant::now() + AGGREGATE_ACQUISITION_BUDGET;
+        use tokio::time::{Duration, Instant};
+        let start = Instant::now();
+        let deadline = start + AGGREGATE_ACQUISITION_BUDGET;
+        let mut loaded = self
+            .scan_cache(
+                servers,
+                start + super::catalog::AGGREGATE_CACHED_READ_BUDGET,
+            )
+            .await;
+        let missing = |server: &&McpServer| {
+            server.enabled && !loaded.iter().any(|(s, _)| s.server_id == server.server_id)
+        };
+        let (oauth, ordinary): (Vec<_>, Vec<_>) = servers
+            .iter()
+            .filter(missing)
+            .cloned()
+            .partition(|s| s.effective_auth_mode() == crate::db::MCP_AUTH_MODE_OAUTH);
+        let owner_reads = stream::iter(oauth)
+            .map(|server| async move {
+                let snapshot = self
+                    .acquire(&server)
+                    .await
+                    .ok()
+                    .map(|catalog| catalog.snapshot);
+                (server, snapshot)
+            })
+            .buffer_unordered(self.refresh_policy().concurrency);
+        tokio::pin!(owner_reads);
+        let mut owners_done = false;
+        let mut pending = Vec::new();
+        let mut ordinary = ordinary.into_iter();
+        let mut poll_at = Instant::now() + Duration::from_millis(25);
+        while Instant::now() < deadline
+            && (!owners_done || !pending.is_empty() || ordinary.len() > 0)
+        {
+            tokio::select! {
+                biased;
+                result = owner_reads.next(), if !owners_done => match result {
+                    Some((server, Some(snapshot))) => loaded.push((server, snapshot)),
+                    Some((_, None)) => {},
+                    None => owners_done = true,
+                },
+                _ = std::future::ready(()), if ordinary.len() > 0 => {
+                    for server in ordinary.by_ref() {
+                        if self.schedule_background_recovery(&server).await {
+                            pending.push(server);
+                        }
+                    }
+                }
+                _ = tokio::time::sleep_until(deadline) => break,
+                _ = tokio::time::sleep_until(poll_at), if !pending.is_empty() => {
+                    let until = if loaded.is_empty() { deadline } else { deadline.min(Instant::now() + Duration::from_millis(25)) };
+                    loaded.extend(self.scan_cache(&pending, until).await);
+                    if !loaded.is_empty() {
+                        pending.clear();
+                    } else {
+                        let mut retry = Vec::new();
+                        for server in pending {
+                            if !self.cache().refresh_backoff_active(server.server_id, server.updated_at).await {
+                                retry.push(server);
+                            }
+                        }
+                        pending = retry;
+                        poll_at = Instant::now() + self.refresh_policy().follower_poll_interval;
+                    }
+                }
+            }
+            if self.coordinator().is_cancelled() {
+                break;
+            }
+        }
+        for server in servers.iter().filter(|s| s.enabled) {
+            if !loaded.iter().any(|(s, _)| s.server_id == server.server_id) {
+                let reason = if self.coordinator().is_cancelled() {
+                    "cancelled"
+                } else if Instant::now() >= deadline {
+                    "aggregate_deadline"
+                } else if server.effective_auth_mode() == crate::db::MCP_AUTH_MODE_OAUTH {
+                    "owner_read_failed"
+                } else if self
+                    .cache()
+                    .refresh_backoff_active(server.server_id, server.updated_at)
+                    .await
+                {
+                    "refresh_backoff"
+                } else {
+                    "discovery_grace_elapsed"
+                };
+                self.cache()
+                    .note_omission(server, start.elapsed(), reason)
+                    .await;
+            }
+        }
+        loaded
+    }
+
+    async fn scan_cache(
+        &self,
+        servers: &[McpServer],
+        deadline: tokio::time::Instant,
+    ) -> Vec<(McpServer, ServerCatalogSnapshot)> {
         let results = stream::iter(servers.iter().cloned())
             .map(|server| async move {
                 let snapshot = self.aggregate_snapshot(&server, deadline).await;
                 (server, snapshot)
             })
             .buffer_unordered(self.refresh_policy().concurrency);
-        let loaded = collect_aggregate_snapshots(results, deadline).await;
-        for server in servers {
-            if !loaded
-                .iter()
-                .any(|(loaded, _)| loaded.server_id == server.server_id)
-            {
-                self.schedule_background_recovery(server);
-                warn!(
-                    category = "mcp_catalog_cache",
-                    server_name = %server.name,
-                    "MCP server catalog is unavailable within the aggregate budget; the server is missing from the aggregate catalog"
-                );
-            }
-        }
-        loaded
+        collect_aggregate_snapshots(results, deadline).await
     }
 }

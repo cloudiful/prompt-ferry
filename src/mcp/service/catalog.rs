@@ -18,8 +18,8 @@ use crate::{
     db,
     mcp::{
         cache::{
-            CatalogActivity, CatalogRefreshCoordinator, McpCatalogCache, RefreshReservation,
-            ServerCatalogSnapshot,
+            CatalogActivity, CatalogRefreshCoordinator, McpCatalogCache, RefreshFailure,
+            RefreshReservation, ServerCatalogSnapshot,
         },
         freshness::CatalogFreshness,
     },
@@ -27,9 +27,49 @@ use crate::{
 
 use super::snapshot::fetch_server_snapshot_with_storage;
 
+#[derive(Default)]
+struct OwnerAttempt {
+    stage: RefreshFailure,
+    fetched_at: Option<chrono::DateTime<Utc>>,
+}
+
+fn fetch_failure(err: &anyhow::Error) -> RefreshFailure {
+    use rmcp::{
+        ServiceError, service::ClientInitializeError,
+        transport::streamable_http_client::StreamableHttpError,
+    };
+    let transport = match err.downcast_ref::<ServiceError>() {
+        Some(ServiceError::Timeout { .. }) => return RefreshFailure::UpstreamTimeout,
+        Some(ServiceError::TransportSend(error)) => error,
+        Some(ServiceError::Cancelled { .. }) => return RefreshFailure::Cancelled,
+        None => match err.downcast_ref::<ClientInitializeError>() {
+            Some(ClientInitializeError::TransportError { error, .. }) => error,
+            _ => return RefreshFailure::FetchRejected,
+        },
+        _ => return RefreshFailure::FetchRejected,
+    };
+    match transport
+        .error
+        .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+    {
+        Some(StreamableHttpError::Client(error)) if error.is_timeout() => {
+            RefreshFailure::UpstreamTimeout
+        }
+        Some(StreamableHttpError::Client(error))
+            if error.status().is_some_and(|s| s.is_server_error()) =>
+        {
+            RefreshFailure::UpstreamUnavailable
+        }
+        Some(StreamableHttpError::HttpStatus(error)) if (500..600).contains(&error.status) => {
+            RefreshFailure::UpstreamUnavailable
+        }
+        _ => RefreshFailure::FetchRejected,
+    }
+}
+
 /// The production bound on concurrent catalog refresh work.
 const CATALOG_REFRESH_CONCURRENCY: usize = 8;
-const AGGREGATE_CACHED_READ_BUDGET: Duration = Duration::from_secs(1);
+pub(super) const AGGREGATE_CACHED_READ_BUDGET: Duration = Duration::from_secs(1);
 pub(super) const AGGREGATE_ACQUISITION_BUDGET: Duration = Duration::from_secs(3);
 
 /// How long the managed worker waits for cancelled refresh work to stop.
@@ -421,8 +461,18 @@ impl McpCatalogService {
         }
     }
 
-    pub(super) fn schedule_background_recovery(&self, server: &db::McpServer) {
+    pub(super) async fn schedule_background_recovery(&self, server: &db::McpServer) -> bool {
+        if !server.enabled
+            || !background_catalog_refresh_allowed(server)
+            || self
+                .cache()
+                .refresh_backoff_active(server.server_id, server.updated_at)
+                .await
+        {
+            return false;
+        }
         self.schedule_refresh(server);
+        true
     }
 
     pub(super) async fn aggregate_snapshot(
@@ -430,45 +480,25 @@ impl McpCatalogService {
         server: &db::McpServer,
         deadline: Instant,
     ) -> Option<ServerCatalogSnapshot> {
-        let activity = self.coordinator().admit()?;
-        if !background_catalog_refresh_allowed(server) {
-            return self
-                .bounded(deadline, self.acquire_until(server, deadline, &activity))
-                .await
-                .ok()?
-                .ok()
-                .map(|acquired| acquired.snapshot);
-        }
-        let read_deadline = deadline.min(Instant::now() + AGGREGATE_CACHED_READ_BUDGET);
-        if let Ok(lookup) = self
-            .bounded(read_deadline, self.cache().lookup(server))
-            .await
-        {
-            match (lookup.freshness, lookup.snapshot) {
-                (CatalogFreshness::Fresh, Some(snapshot)) => return Some(snapshot),
-                (CatalogFreshness::Stale, Some(snapshot)) => {
-                    self.schedule_background_recovery(server);
-                    return Some(snapshot);
-                }
-                _ => {}
-            }
-        }
-        let backoff = self
-            .bounded(
-                deadline,
-                self.cache()
-                    .refresh_backoff_active(server.server_id, server.updated_at),
-            )
-            .await
-            .ok()?;
-        if backoff {
+        let _activity = self.coordinator().admit()?;
+        if !server.enabled {
             return None;
         }
-        self.schedule_background_recovery(server);
-        self.await_owner_refresh(server, deadline)
+        let read_deadline = deadline.min(Instant::now() + AGGREGATE_CACHED_READ_BUDGET);
+        let lookup = self
+            .bounded(read_deadline, self.cache().lookup(server))
             .await
-            .ok()
-            .map(|acquired| acquired.snapshot)
+            .ok()?;
+        if lookup.freshness == CatalogFreshness::Fresh {
+            self.cache().clear_refresh_failure(server).await;
+        } else if lookup.freshness == CatalogFreshness::Stale
+            || self.cache().aggregate_fallback(server, &lookup).await
+        {
+            self.schedule_background_recovery(server).await;
+        } else {
+            return None;
+        }
+        lookup.snapshot
     }
 
     async fn acquire_until(
@@ -534,7 +564,7 @@ impl McpCatalogService {
             drop(permit);
             return self.await_owner_refresh(server, deadline).await;
         };
-        let outcome = self.owner_work(server, deadline).await;
+        let outcome = self.foreground_owner_work(server, deadline, false).await;
         // Explicit release inside the reserved safety margin: a shutdown never
         // depends on the lease expiry and never waits past the margin.
         self.release_bounded(lease).await;
@@ -554,12 +584,11 @@ impl McpCatalogService {
         };
         let outcome = self.background_work(server, deadline, activity).await;
         reservation.finish();
-        if let Err(err) = outcome {
+        if outcome.is_err() {
             warn!(
                 category = "mcp_catalog_refresh",
-                server_name = %server.name,
-                error = %err,
-                "MCP catalog background refresh failed; the existing snapshot is retained"
+                server_id = %server.server_id,
+                "MCP catalog background refresh interrupted before ownership"
             );
         }
     }
@@ -575,12 +604,11 @@ impl McpCatalogService {
             let activity = reservation.activity();
             let outcome = service.background_work(&server, deadline, &activity).await;
             reservation.finish();
-            if let Err(err) = outcome {
+            if outcome.is_err() {
                 warn!(
                     category = "mcp_catalog_cache",
-                    server_name = %server.name,
-                    error = %err,
-                    "MCP catalog refresh failed; the existing snapshot is retained"
+                    server_id = %server.server_id,
+                    "MCP catalog refresh interrupted before ownership"
                 );
             }
         });
@@ -644,27 +672,31 @@ impl McpCatalogService {
         let Some(lease) = lease else {
             return Ok(());
         };
-        let outcome = self.owner_work(server, deadline).await.map(|_| ());
-        self.release_bounded(lease).await;
-        match &outcome {
-            Ok(()) => {
-                self.inner
-                    .cache
-                    .clear_refresh_failure(server.server_id)
-                    .await;
+        let start = Instant::now();
+        let mut attempt = OwnerAttempt::default();
+        match self.owner_work(server, deadline, &mut attempt).await {
+            Ok(_) => {
+                self.inner.cache.clear_refresh_failure(server).await;
             }
             Err(_) => {
                 self.inner
                     .cache
                     .record_refresh_failure(
-                        server.server_id,
-                        server.updated_at,
+                        server,
                         self.inner.policy.failure_backoff,
+                        if self.coordinator().is_cancelled() {
+                            RefreshFailure::Cancelled
+                        } else {
+                            attempt.stage
+                        },
+                        attempt.fetched_at,
+                        start.elapsed(),
                     )
                     .await;
             }
         }
-        outcome
+        self.release_bounded(lease).await;
+        Ok(())
     }
 
     /// Fetch and publish one catalog as the refresh owner.
@@ -672,6 +704,7 @@ impl McpCatalogService {
         &self,
         server: &db::McpServer,
         deadline: Instant,
+        attempt: &mut OwnerAttempt,
     ) -> anyhow::Result<AcquiredCatalog> {
         // Another worker may have published a fresh snapshot while this worker
         // waited for the lease; re-read before spending an upstream round trip.
@@ -687,11 +720,31 @@ impl McpCatalogService {
                 refreshed: false,
             });
         }
-        let baseline = self
-            .bounded(deadline, self.inner.cache.baseline(server))
-            .await??;
-        let snapshot = Box::pin(self.fetch(server, deadline)).await?;
-        self.publish(server, snapshot, &baseline, deadline).await
+        attempt.fetched_at = current.fetched_at;
+        self.fetch_and_publish(server, deadline, attempt).await
+    }
+
+    async fn foreground_owner_work(
+        &self,
+        server: &db::McpServer,
+        deadline: Instant,
+        force: bool,
+    ) -> anyhow::Result<AcquiredCatalog> {
+        let mut attempt = OwnerAttempt::default();
+        let outcome = if force {
+            self.fetch_and_publish(server, deadline, &mut attempt).await
+        } else {
+            self.owner_work(server, deadline, &mut attempt).await
+        };
+        if outcome.is_err() {
+            let reason = if self.coordinator().is_cancelled() {
+                RefreshFailure::Cancelled
+            } else {
+                attempt.stage
+            };
+            self.cache().revoke_fallback(server, reason).await;
+        }
+        outcome
     }
 
     /// Wait for the refresh another worker owns.
@@ -795,7 +848,7 @@ impl McpCatalogService {
                 .await_publication(server, baseline_publication, deadline)
                 .await;
         };
-        let outcome = self.fetch_and_publish(server, deadline).await;
+        let outcome = self.foreground_owner_work(server, deadline, true).await;
         self.release_bounded(lease).await;
         drop(permit);
         outcome.map(|acquired| acquired.snapshot)
@@ -817,7 +870,10 @@ impl McpCatalogService {
         )
         .await?
         .map_err(|err| {
-            anyhow::anyhow!("failed to refresh mcp catalog for '{}': {err}", server.name)
+            err.context(format!(
+                "failed to refresh mcp catalog for '{}'",
+                server.name
+            ))
         })
     }
 
@@ -825,6 +881,7 @@ impl McpCatalogService {
         &self,
         server: &db::McpServer,
         deadline: Instant,
+        attempt: &mut OwnerAttempt,
     ) -> anyhow::Result<AcquiredCatalog> {
         // The compare-and-swap baseline is captured after ownership is taken
         // and immediately before the fetch, so waiting for the permit or the
@@ -832,7 +889,11 @@ impl McpCatalogService {
         let baseline = self
             .bounded(deadline, self.inner.cache.baseline(server))
             .await??;
-        let snapshot = Box::pin(self.fetch(server, deadline)).await?;
+        attempt.fetched_at = baseline.lookup.fetched_at;
+        let snapshot = Box::pin(self.fetch(server, deadline))
+            .await
+            .inspect_err(|err| attempt.stage = fetch_failure(err))?;
+        attempt.stage = RefreshFailure::Publication;
         self.publish(server, snapshot, &baseline, deadline).await
     }
 
@@ -886,10 +947,7 @@ impl McpCatalogService {
                 server.name
             ));
         }
-        self.inner
-            .cache
-            .clear_refresh_failure(server.server_id)
-            .await;
+        self.inner.cache.clear_refresh_failure(server).await;
         info!(
             category = "mcp_catalog_cache",
             server_name = %server.name,

@@ -157,7 +157,50 @@ pub(super) enum CacheBackend {
     },
 }
 
-type FailureBackoff = Arc<RwLock<HashMap<(Uuid, DateTime<Utc>), Instant>>>;
+type FailureBackoff = Arc<RwLock<HashMap<(Uuid, DateTime<Utc>), Recovery>>>;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum RefreshFailure {
+    #[default]
+    Baseline,
+    FetchRejected,
+    UpstreamTimeout,
+    UpstreamUnavailable,
+    Publication,
+    Cancelled,
+}
+
+#[derive(Default)]
+struct Recovery {
+    last_failure: Option<RefreshFailure>,
+    failed_snapshot: Option<DateTime<Utc>>,
+    observed_fetch: Option<DateTime<Utc>>,
+    failures: u32,
+    retry: Option<Instant>,
+    omitted: Option<Instant>,
+}
+
+impl RefreshFailure {
+    fn permits_fallback(self) -> bool {
+        matches!(self, Self::UpstreamTimeout | Self::UpstreamUnavailable)
+    }
+}
+
+fn recovery_entry(
+    entries: &mut HashMap<(Uuid, DateTime<Utc>), Recovery>,
+    key: (Uuid, DateTime<Utc>),
+) -> &mut Recovery {
+    if entries.len() >= 4096
+        && !entries.contains_key(&key)
+        && let Some(oldest) = entries
+            .iter()
+            .min_by_key(|(_, state)| state.retry.or(state.omitted))
+            .map(|(key, _)| *key)
+    {
+        entries.remove(&oldest);
+    }
+    entries.entry(key).or_default()
+}
 
 #[derive(Clone)]
 pub struct McpCatalogCache {
@@ -474,29 +517,132 @@ impl McpCatalogCache {
         server_id: Uuid,
         updated_at: DateTime<Utc>,
     ) -> bool {
-        let now = Instant::now();
-        let mut entries = self.failure_backoff.write().await;
-        entries.retain(|_, deadline| *deadline > now);
-        entries.contains_key(&(server_id, updated_at))
+        self.failure_backoff
+            .read()
+            .await
+            .get(&(server_id, updated_at))
+            .and_then(|state| state.retry)
+            .is_some_and(|retry| retry > Instant::now())
     }
 
     pub(crate) async fn record_refresh_failure(
         &self,
-        server_id: Uuid,
-        updated_at: DateTime<Utc>,
+        server: &McpServer,
         backoff: Duration,
+        reason: RefreshFailure,
+        fetched_at: Option<DateTime<Utc>>,
+        elapsed: Duration,
     ) {
-        self.failure_backoff
-            .write()
-            .await
-            .insert((server_id, updated_at), Instant::now() + backoff);
+        let (server_id, updated_at) = (server.server_id, server.updated_at);
+        let mut entries = self.failure_backoff.write().await;
+        let state = recovery_entry(&mut entries, (server_id, updated_at));
+        let delay = backoff
+            .saturating_mul(1 << state.failures.min(31))
+            .min(Duration::from_secs(300));
+        let delay = delay
+            .mul_f64(rand::random_range(1.0..1.1))
+            .min(Duration::from_secs(300));
+        state.failures = state.failures.saturating_add(1);
+        state.retry = Some(Instant::now() + delay);
+        state.last_failure = Some(reason);
+        state.failed_snapshot = fetched_at.filter(|_| reason.permits_fallback());
+        warn!(
+            category = "mcp_catalog_refresh",
+            ?reason,
+            elapsed_ms = elapsed.as_millis(),
+            age_seconds = ?fetched_at.map(|at| (Utc::now() - at).num_seconds()),
+            %server_id,
+            failures = state.failures,
+            retry_ms = delay.as_millis(),
+            "MCP background catalog acquisition failed; retaining existing snapshot"
+        );
     }
 
-    pub(crate) async fn clear_refresh_failure(&self, server_id: Uuid) {
-        self.failure_backoff
+    pub(crate) async fn revoke_fallback(&self, server: &McpServer, reason: RefreshFailure) {
+        if !reason.permits_fallback()
+            && let Some(state) = self
+                .failure_backoff
+                .write()
+                .await
+                .get_mut(&(server.server_id, server.updated_at))
+            && let Some(at) = state.failed_snapshot.take()
+        {
+            state.last_failure = Some(reason);
+            warn!(
+                category = "mcp_catalog_refresh",
+                server_id = %server.server_id,
+                ?reason,
+                age_seconds = (Utc::now() - at).num_seconds(),
+                failures = state.failures,
+                retry_ms = ?state.retry.map(|at| at.saturating_duration_since(Instant::now()).as_millis()),
+                "Foreground refresh revoked MCP catalog fallback"
+            );
+        }
+    }
+
+    pub(crate) async fn clear_refresh_failure(&self, server: &McpServer) {
+        if let Some(state) = self
+            .failure_backoff
             .write()
             .await
-            .retain(|(backoff_server_id, _), _| *backoff_server_id != server_id);
+            .remove(&(server.server_id, server.updated_at))
+            && (state.last_failure.is_some() || state.omitted.is_some())
+        {
+            tracing::info!(
+                last_failure = ?state.last_failure,
+                category = "mcp_catalog_cache",
+                server_id = %server.server_id,
+                failures = state.failures,
+                omitted_ms = ?state.omitted.map(|start| start.elapsed().as_millis()),
+                "MCP catalog recovered"
+            );
+        }
+    }
+
+    pub(crate) async fn note_omission(
+        &self,
+        server: &McpServer,
+        elapsed: Duration,
+        reason: &'static str,
+    ) {
+        let mut entries = self.failure_backoff.write().await;
+        let state = recovery_entry(&mut entries, (server.server_id, server.updated_at));
+        if state.omitted.is_none() {
+            state.omitted = Some(Instant::now());
+            warn!(
+                category = "mcp_catalog_cache",
+                server_id = %server.server_id,
+                elapsed_ms = elapsed.as_millis(),
+                reason,
+                last_failure = ?state.last_failure,
+                age_seconds = ?state.observed_fetch.map(|at| (Utc::now() - at).num_seconds()),
+                failures = state.failures,
+                retry_ms = ?state.retry.map(|at| at.saturating_duration_since(Instant::now()).as_millis()),
+                "MCP catalog unavailable during aggregate discovery; omitting server"
+            );
+        }
+    }
+
+    pub(crate) async fn aggregate_fallback(
+        &self,
+        server: &McpServer,
+        lookup: &CatalogLookup,
+    ) -> bool {
+        let limit = match &self.backend {
+            CacheBackend::Local => 86400,
+            CacheBackend::Valkey { ttl_seconds, .. } => (*ttl_seconds).min(86400),
+        };
+        let mut entries = self.failure_backoff.write().await;
+        let state = recovery_entry(&mut entries, (server.server_id, server.updated_at));
+        state.observed_fetch = lookup.fetched_at;
+        server.enabled
+            && server.effective_auth_mode() != crate::db::MCP_AUTH_MODE_OAUTH
+            && lookup.freshness == CatalogFreshness::Expired
+            && lookup
+                .fetched_at
+                .and_then(|at| (Utc::now() - at).to_std().ok())
+                .is_some_and(|age| age <= Duration::from_secs(limit))
+            && state.failed_snapshot == lookup.fetched_at
     }
 }
 
