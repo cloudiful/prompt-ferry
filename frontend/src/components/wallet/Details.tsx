@@ -15,6 +15,15 @@ import type {
 } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
 import { Timestamp } from './Shared'
+import { ChargeBreakdown } from './ChargeBreakdown'
+
+function currency(value: string) {
+  return value.replace(/^([+-]?)/, '$1¥')
+}
+
+function normalized(value?: string | null) {
+  return value?.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+}
 
 export function Rate({ rate, cost }: { rate: ModelRate; cost?: CostDetail }) {
   const { t } = useLocale()
@@ -76,29 +85,29 @@ function Breakdown({ cost: c }: { cost: CostDetail }) {
                   ? t('bwExpired')
                   : c.reason
   return (
-    <div className="grid gap-3 border-t pt-3">
-      <div>
-        <strong>{c.price.rate.model}</strong> · #{c.price.version}{' '}
-        <Timestamp value={c.price.time} />
-      </div>
-      <Rate rate={c.price.rate} cost={c} />
-      <div className="flex flex-wrap gap-x-4">
+    <div className="grid gap-2">
+      <strong className="text-base">{c.price.rate.model}</strong>
+      <ChargeBreakdown cost={c} />
+      {reason && <div className="text-destructive">{reason}</div>}
+      <div className="grid gap-1 border-t pt-2 tabular-nums empty:hidden">
         {c.amount && (
-          <span>
-            {t('bwSpent')} ¥{c.amount}
-          </span>
+          <div className="flex justify-between gap-2 font-semibold">
+            {t('bwTotal')}
+            <span>{currency(c.amount)}</span>
+          </div>
         )}
-        {c.collected && (
-          <span>
-            {t('bwCharged')} ¥{c.collected}
-          </span>
+        {c.collected && normalized(c.collected) !== normalized(c.amount) && (
+          <div className="flex justify-between gap-2">
+            {t('bwCharged')}
+            <span>{currency(c.collected)}</span>
+          </div>
         )}
-        {c.shortfall && c.shortfall !== '0' && (
-          <span className="text-destructive">
-            {t('bwShort')} ¥{c.shortfall}
-          </span>
+        {c.shortfall && normalized(c.shortfall) !== '0' && (
+          <div className="flex justify-between gap-2 text-destructive">
+            {t('bwShort')}
+            <span>{currency(c.shortfall)}</span>
+          </div>
         )}
-        {reason}
       </div>
     </div>
   )
@@ -124,47 +133,56 @@ export function Details({
       </DialogTrigger>
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90dvh] overflow-y-auto break-all text-sm"
+        className="max-h-[90dvh] grid-cols-1 gap-3 overflow-y-auto text-sm [overflow-wrap:anywhere] max-sm:p-4 sm:max-w-xl"
       >
-        <DialogHeader>
+        <DialogHeader className="pr-6 text-left">
           <DialogTitle>
-            {label} · {'delta' in r ? `¥${r.delta}` : `${t('user')} #${r.user}`}
+            {label} ·{' '}
+            {'delta' in r ? currency(r.delta) : `${t('user')} #${r.user}`}
           </DialogTitle>
         </DialogHeader>
-        <Timestamp value={r.time} />
-        {'id' in r ? (
-          <div className="grid gap-2">
-            <div>
-              {t('bwBalance')} · ¥{r.before} → ¥{r.after}
-            </div>
-            <div>
-              {t('bwEntry')} · {r.id}
-            </div>
-            {r.actor && (
-              <div>
-                {t('bwActor')} · #{r.actor}
-              </div>
-            )}
-            {r.reason && (
-              <div className="whitespace-pre-wrap">
-                {t('bwReason')} ·{' '}
-                {r.kind === 'consumption' && r.reason === 'inference'
-                  ? t('bwInference')
-                  : r.reason}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div>
-            {t('bwHeld')} · ¥{r.hold}
-          </div>
-        )}
-        {r.request && (
-          <div>
-            {t('requestId')} · {r.request}
-          </div>
-        )}
         {r.cost && <Breakdown cost={r.cost} />}
+        <div className="grid gap-1 text-xs text-muted-foreground">
+          <Timestamp value={r.time} />
+          {'id' in r ? (
+            <>
+              <div className="tabular-nums text-foreground">
+                {t('bwBalance')} · {currency(r.before)} → {currency(r.after)}
+              </div>
+              <div>
+                {t('bwEntry')} · {r.id}
+              </div>
+              {r.actor && (
+                <div>
+                  {t('bwActor')} · #{r.actor}
+                </div>
+              )}
+              {r.reason && (
+                <div className="whitespace-pre-wrap">
+                  {t('bwReason')} ·{' '}
+                  {r.kind === 'consumption' && r.reason === 'inference'
+                    ? t('bwInference')
+                    : r.reason}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="text-sm font-medium text-foreground">
+              {t('bwHeld')} · {currency(r.hold)}
+            </div>
+          )}
+          {r.request && (
+            <div>
+              {t('requestId')} · {r.request}
+            </div>
+          )}
+          {r.cost && (
+            <div>
+              {t('bwPriceVersion')} · #{r.cost.price.version} ·{' '}
+              <Timestamp value={r.cost.price.time} />
+            </div>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   )
