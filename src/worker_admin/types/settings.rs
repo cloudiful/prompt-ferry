@@ -39,7 +39,11 @@ pub struct RedactionSettingResponse {
 pub struct RedactionSettingRequest(pub RedactionConfig);
 
 #[derive(Debug, Deserialize)]
-pub struct RedactionPreviewRequestBody(pub RedactionPreviewRequest);
+pub struct RedactionPreviewRequestBody {
+    #[serde(flatten)]
+    pub request: RedactionPreviewRequest,
+    pub effective_user_id: Option<i64>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RedactionPreviewResponseBody {

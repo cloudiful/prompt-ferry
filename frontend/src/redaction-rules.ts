@@ -3,29 +3,13 @@ import type { CustomStringRuleSchema } from './generated/admin-api'
 export type CustomStringRuleWarning = {
   duplicate: boolean
   conflict: boolean
-  invalidRegex: boolean
+  invalidPattern: boolean
 }
 
 export const EMPTY_RULE_WARNING: CustomStringRuleWarning = {
   duplicate: false,
   conflict: false,
-  invalidRegex: false,
-}
-
-export function validateCustomStringRule(
-  pattern: string,
-  matchType: string,
-): { invalidRegex: boolean } {
-  const trimmed = pattern.trim()
-  if (matchType !== 'regex' || !trimmed) {
-    return { invalidRegex: false }
-  }
-  try {
-    new RegExp(trimmed)
-    return { invalidRegex: false }
-  } catch {
-    return { invalidRegex: true }
-  }
+  invalidPattern: false,
 }
 
 function ruleSignature(rule: {
@@ -34,6 +18,37 @@ function ruleSignature(rule: {
   scope: string
 }): string {
   return `${rule.pattern.trim()}::${rule.match_type}::${rule.scope}`
+}
+
+export function prepareRuleBatch(
+  existing: CustomStringRuleSchema[],
+  text: string,
+  match_type: CustomStringRuleSchema['match_type'],
+  scope: CustomStringRuleSchema['scope'],
+) {
+  const seen = new Set(existing.map(ruleSignature))
+  const additions: CustomStringRuleSchema[] = []
+  const invalidLines: number[] = []
+  const sourceLines: number[] = []
+  let duplicates = 0
+  text.split(/\r\n?|\n/).forEach((line, index) => {
+    const pattern = line.trim()
+    if (!pattern) return
+    if (pattern.includes('[[RDX:v2:')) {
+      invalidLines.push(index + 1)
+      return
+    }
+    const rule = { pattern, match_type, scope }
+    const key = ruleSignature(rule)
+    if (seen.has(key)) {
+      duplicates++
+      return
+    }
+    seen.add(key)
+    additions.push(rule)
+    sourceLines.push(index + 1)
+  })
+  return { additions, duplicates, invalidLines, sourceLines }
 }
 
 function rulePatternKey(rule: { pattern: string }): string {
@@ -54,11 +69,8 @@ export function findRuleWarnings(
   }
   return rules.map((rule) => {
     const trimmed = rule.pattern.trim()
-    if (!trimmed) return EMPTY_RULE_WARNING
-    const { invalidRegex } = validateCustomStringRule(
-      rule.pattern,
-      rule.match_type,
-    )
+    if (!trimmed) return { ...EMPTY_RULE_WARNING, invalidPattern: true }
+    const invalidPattern = trimmed.includes('[[RDX:v2:')
     const signature = ruleSignature(rule)
     const pattern = rulePatternKey(rule)
     const signatureCount = signatures.get(signature) ?? 0
@@ -67,7 +79,7 @@ export function findRuleWarnings(
       duplicate: signatureCount > 1,
       conflict:
         !signatureCount || signatureCount === 1 ? patternCount > 1 : false,
-      invalidRegex,
+      invalidPattern,
     }
   })
 }

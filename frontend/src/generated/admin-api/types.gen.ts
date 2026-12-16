@@ -442,11 +442,15 @@ export type CreateUserRequest = {
     password: string;
 };
 
-export type CustomStringMatchSchema = 'exact' | 'contains' | 'regex';
+export type CustomStringMatchSchema = 'exact' | 'contains' | 'regex' | 'word' | 'whole_line' | 'wildcard';
 
 export type CustomStringRuleSchema = {
     created_at?: string | null;
+    disabled?: boolean;
+    id?: string | null;
     match_type: CustomStringMatchSchema;
+    name?: string;
+    note?: string;
     pattern: string;
     scope: CustomStringScopeSchema;
     updated_at?: string | null;
@@ -1613,6 +1617,7 @@ export type RedactionInputKindSchema = 'text' | 'git_diff';
 
 export type RedactionPreviewRequestSchema = {
     custom_strings: Array<CustomStringRuleSchema>;
+    effective_user_id?: number | null;
     enabled: boolean;
     input_kind: RedactionInputKindSchema;
     rules: RedactionRulesSchema;

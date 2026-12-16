@@ -7,6 +7,7 @@ import type {
 export type RedactionRuleOptionView = {
   key: keyof RedactionConfigSchema['rules']
   label: string
+  example: string
 }
 
 export type RedactionOptionView<T = string> = {
@@ -23,7 +24,9 @@ export type RedactionWorkspaceView = {
   enabled_rule_count: number
   rule_options: RedactionRuleOptionView[]
   input_kind_options: RedactionOptionView<RedactionInputKindSchema>[]
-  match_type_options: RedactionOptionView<'exact' | 'contains' | 'regex'>[]
+  match_type_options: RedactionOptionView<
+    'exact' | 'contains' | 'regex' | 'word' | 'whole_line' | 'wildcard'
+  >[]
   scope_options: RedactionOptionView<'text' | 'line'>[]
   preview_stats: RedactionPreviewStatView[]
   findings_count: number
@@ -36,15 +39,18 @@ export function createRedactionWorkspaceView(options: {
   t: TranslateFn
 }): RedactionWorkspaceView {
   const ruleOptions: RedactionRuleOptionView[] = [
-    { key: 'secret', label: options.t('ruleSecret') },
-    { key: 'domain', label: options.t('ruleDomain') },
-    { key: 'url', label: options.t('ruleUrl') },
-    { key: 'email', label: options.t('ruleEmail') },
-    { key: 'ip', label: options.t('ruleIp') },
-    { key: 'cidr', label: options.t('ruleCidr') },
-    { key: 'phone', label: options.t('rulePhone') },
-    { key: 'person', label: options.t('rulePerson') },
-    { key: 'organization', label: options.t('ruleOrganization') },
+    {
+      key: 'secret',
+      label: options.t('ruleSecret'),
+      example: 'Authorization: Bearer …',
+    },
+    {
+      key: 'email',
+      label: options.t('ruleEmail'),
+      example: 'alice@example.com',
+    },
+    { key: 'ip', label: options.t('ruleIp'), example: '192.168.1.10' },
+    { key: 'cidr', label: options.t('ruleCidr'), example: '10.0.0.0/8' },
   ]
   const stats = options.previewResult?.stats
   return {
@@ -60,6 +66,9 @@ export function createRedactionWorkspaceView(options: {
       { label: options.t('exact'), value: 'exact' },
       { label: options.t('contains'), value: 'contains' },
       { label: options.t('regex'), value: 'regex' },
+      { label: options.t('wordMatch'), value: 'word' },
+      { label: options.t('wholeLineMatch'), value: 'whole_line' },
+      { label: options.t('wildcardMatch'), value: 'wildcard' },
     ],
     scope_options: [
       { label: options.t('textScope'), value: 'text' },

@@ -11,7 +11,6 @@ import type {
 import {
   getRedactionSettingOptions,
   getRedactionSettingQueryKey,
-  listRedactionCustomStringsOptions,
   listUserOptionsOptions,
   previewRedactionMutation,
   setRedactionSettingMutation,
@@ -51,14 +50,10 @@ import {
   REDACTION_PAGE_SIZE_KEY,
   REDACTION_PREVIEW_KEY,
   REDACTION_RULES_KEY,
-  redactionCustomStringsQuery,
   redactionIdentityKey,
-  redactionPageRows,
-  redactionPageTotal,
   redactionPreviewBody,
   redactionSaveBody,
   redactionTargetQuery,
-  refreshRedactionCustomStrings,
   refreshRedactionSetting,
   retainRedactionDraft,
   sameRedactionConfig,
@@ -139,6 +134,7 @@ export function RedactionPage() {
     defaultValues: initialDraft
       ? cloneRedactionConfig(initialDraft.config)
       : emptyRedactionDraft(),
+    listeners: { onChange: () => setPreviewResult(null) },
     onSubmit: async ({ value }) => {
       await save(value)
     },
@@ -150,11 +146,16 @@ export function RedactionPage() {
           text: initialDraft.previewText,
         }
       : defaultRedactionPreviewForm(),
+    listeners: { onChange: () => setPreviewResult(null) },
     onSubmit: async ({ value }) => {
       await runPreview(value)
     },
   })
   const config = useStore(rulesForm.store, (state) => state.values)
+  const warnings = useMemo(() => customStringRuleWarnings(config), [config])
+  const duplicates = warnings.flatMap((warning, index) =>
+    warning.duplicate ? [index + 1] : [],
+  )
   const previewValues = useStore(previewForm.store, (state) => state.values)
 
   useEffect(
@@ -197,21 +198,11 @@ export function RedactionPage() {
   const settingQuery = useQuery({
     ...getRedactionSettingOptions({ query: targetQuery }),
     enabled: identityReady && !suppressInitialLoad,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
-  const pageQueryParams = redactionCustomStringsQuery(
-    targetQuery,
-    first,
-    rows,
-    search,
-  )
-  const pageQuery = useQuery({
-    ...listRedactionCustomStringsOptions({ query: pageQueryParams }),
-    enabled:
-      identityReady &&
-      !dirty &&
-      !suppressInitialLoad &&
-      settingQuery.data !== undefined,
-  })
+  const [effective, setEffective] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const userOptionsQuery = useQuery({
     ...listUserOptionsOptions(),
     enabled: identityReady && isAdmin,
@@ -223,14 +214,14 @@ export function RedactionPage() {
 
   const saving = asyncAction.isPending(REDACTION_RULES_KEY)
   const previewing = asyncAction.isPending(REDACTION_PREVIEW_KEY)
-  const loading = settingQuery.isFetching
+  const loading = refreshing || settingQuery.isFetching
   const ready =
     identityReady && (suppressInitialLoad || settingQuery.data !== undefined)
   const loadError =
     !suppressInitialLoad &&
     settingQuery.isError &&
     settingQuery.data === undefined
-  const pageError = dirty ? pageFailed : pageFailed || pageQuery.isError
+  const pageError = pageFailed
 
   draftSnapshot.current =
     identityKey === null || isRetired()
@@ -244,7 +235,7 @@ export function RedactionPage() {
           epoch: mountEpochRef.current,
           loaded: ready,
           previewInputKind: previewValues.input_kind,
-          previewResult,
+          previewResult: effective ? null : previewResult,
           previewText: previewValues.text,
           scope,
           search,
@@ -252,15 +243,11 @@ export function RedactionPage() {
           validationError,
         }
 
-  const rowsData = useMemo(
-    () =>
-      redactionPageRows({ config, dirty, first, rows, search }, pageQuery.data),
-    [config, dirty, first, pageQuery.data, rows, search],
+  const page = useMemo(
+    () => localRedactionPage({ config, first, rows, search }),
+    [config, first, rows, search],
   )
-  const total = useMemo(
-    () => redactionPageTotal({ config, dirty, search }, pageQuery.data),
-    [config, dirty, pageQuery.data, search],
-  )
+  const { items: rowsData, total } = page
 
   function reportApiError(cause: unknown): void {
     if (cause && typeof cause === 'object') {
@@ -282,6 +269,7 @@ export function RedactionPage() {
     setTargetUserId(isAdmin ? null : userId)
     setFirst(0)
     setSearch('')
+    setEffective(false)
     setDirty(false)
     setRevealAll(false)
     setValidationError(false)
@@ -293,7 +281,7 @@ export function RedactionPage() {
   }, [epoch, identityKey, isAdmin, userId])
 
   useEffect(() => {
-    if (suppressInitialLoad) return
+    if (suppressInitialLoad || dirty) return
     if (!settingQuery.data) return
     if (skipSettingReset.current === settingQuery.data) {
       skipSettingReset.current = null
@@ -315,36 +303,12 @@ export function RedactionPage() {
   }, [settingQuery.error])
 
   useEffect(() => {
-    if (pageQuery.error) reportApiError(pageQuery.error)
-  }, [pageQuery.error])
-
-  useEffect(() => {
-    if (pageQuery.isSuccess) setPageFailed(false)
-  }, [pageQuery.isSuccess, pageQuery.dataUpdatedAt])
-
-  useEffect(() => {
     if (userOptionsQuery.error) reportApiError(userOptionsQuery.error)
   }, [userOptionsQuery.error])
 
   useEffect(() => {
-    if (dirty || pageQuery.isFetching) return
-    const page = pageQuery.data
-    if (!page) return
-    if (
-      page.items.length === 0 &&
-      page.total > 0 &&
-      firstRef.current >= page.total
-    ) {
-      const corrected =
-        Math.floor((page.total - 1) / (page.rows || rowsRef.current)) *
-        (page.rows || rowsRef.current)
-      if (corrected !== firstRef.current) setFirst(corrected)
-      return
-    }
-    if (page.rows > 0 && page.rows !== rowsRef.current) {
-      setRows(page.rows)
-    }
-  }, [dirty, pageQuery.data, pageQuery.isFetching, setRows])
+    if (first !== page.first) setFirst(page.first)
+  }, [first, page.first])
 
   useEffect(() => {
     if (!isAdmin || scope !== 'user') return
@@ -365,6 +329,16 @@ export function RedactionPage() {
   ): void {
     if (nextScope === 'user' && nextUserId === null) return
     if (scope === nextScope && targetUserId === nextUserId) return
+    if (
+      refreshing ||
+      saving ||
+      previewing ||
+      (dirty && !window.confirm(t('discardRules')))
+    )
+      return
+    setEffective(false)
+    setSearch('')
+    setPreviewFormValues(defaultRedactionPreviewForm())
     setScope(nextScope)
     setTargetUserId(nextUserId)
     setFirst(0)
@@ -393,8 +367,10 @@ export function RedactionPage() {
   }
 
   async function refresh(): Promise<void> {
-    if (!identityReady) return
-    if (isRetired()) return
+    if (!identityReady || refreshing || saving || previewing) return
+    if (isRetired() || (dirty && !window.confirm(t('discardRules')))) return
+    setPreviewResult(null)
+    setRefreshing(true)
     const target = redactionTargetQuery(
       scopeRef.current,
       targetUserIdRef.current,
@@ -409,38 +385,29 @@ export function RedactionPage() {
       setRevealAll(false)
       setValidationError(false)
       setPageFailed(false)
-      await refreshRedactionCustomStrings(
-        queryClient,
-        target,
-        firstRef.current,
-        rowsRef.current,
-        searchRef.current,
-      )
-      if (isRetired()) return
-      setPageFailed(false)
     } catch (cause) {
       if (isRetired()) return
       setPageFailed(true)
       reportApiError(cause)
+    } finally {
+      setRefreshing(false)
     }
   }
 
   async function save(value: RedactionConfigSchema): Promise<void> {
-    if (!ready || saving) return
+    if (!ready || saving || loading || previewing || (isPreview && effective))
+      return
     if (isRetired()) return
-    const warnings = customStringRuleWarnings(value)
-    if (warnings.some((warning) => warning.invalidRegex)) {
+    const submittedWarnings = customStringRuleWarnings(value)
+    if (submittedWarnings.some((warning) => warning.duplicate)) return
+    if (submittedWarnings.some((warning) => warning.invalidPattern)) {
       setValidationError(true)
       return
     }
     const submitted = redactionSaveBody(value)
-    const normalizedChanged =
-      JSON.stringify(value.custom_strings) !==
-      JSON.stringify(submitted.custom_strings)
     const target = redactionTargetQuery(scope, targetUserId)
     setValidationError(false)
-    setRulesFormValues(submitted)
-    setDirty((current) => current || normalizedChanged)
+    setPreviewResult(null)
     try {
       const outcome = await asyncAction.run(
         REDACTION_RULES_KEY,
@@ -455,18 +422,11 @@ export function RedactionPage() {
             getRedactionSettingQueryKey({ query: target }),
             response,
           )
-          const applied = sameRedactionConfig(rulesForm.state.values, submitted)
+          const applied = sameRedactionConfig(rulesForm.state.values, value)
           setRevealAll(false)
           if (applied) {
             setRulesFormValues(normalizeRedactionConfig(response.config))
             setDirty(false)
-            await refreshRedactionCustomStrings(
-              queryClient,
-              target,
-              firstRef.current,
-              rowsRef.current,
-              searchRef.current,
-            )
           }
           return normalizeRedactionConfig(response.config)
         },
@@ -484,6 +444,7 @@ export function RedactionPage() {
 
   async function runPreview(value: RedactionPreviewFormValues): Promise<void> {
     if (isRetired()) return
+    if (!effective && duplicates.length) return
     const capturedConfig = cloneRedactionConfig(rulesForm.state.values)
     const capturedScope = scopeRef.current
     const capturedTarget = targetUserIdRef.current
@@ -495,10 +456,19 @@ export function RedactionPage() {
         async () => {
           setPreviewResult(null)
           const response = await previewMutation.mutateAsync({
-            body: redactionPreviewBody(capturedConfig, {
-              input_kind: capturedKind,
-              text: capturedText,
-            }),
+            body: {
+              ...redactionPreviewBody(
+                effective ? emptyRedactionDraft() : capturedConfig,
+                {
+                  input_kind: capturedKind,
+                  text: capturedText,
+                },
+              ),
+              effective_user_id:
+                effective && isAdmin && capturedScope === 'user'
+                  ? capturedTarget
+                  : undefined,
+            },
           })
           if (isRetired()) return response.preview
           if (
@@ -531,12 +501,12 @@ export function RedactionPage() {
     setRows(nextRows)
   }
 
-  function addRule(): void {
-    const next: RedactionConfigSchema['custom_strings'] = [
-      ...rulesForm.state.values.custom_strings,
-      { match_type: 'contains', pattern: '', scope: 'text' },
-    ]
+  function addRules(additions: RedactionConfigSchema['custom_strings']): void {
+    const next = [...rulesForm.state.values.custom_strings, ...additions]
+    setRevealAll(false)
+    setPreviewResult(null)
     rulesForm.setFieldValue('custom_strings', next)
+    setSearch('')
     setDirty(true)
     setValidationError(false)
     setFirst(0)
@@ -559,6 +529,7 @@ export function RedactionPage() {
       search: searchRef.current,
     })
     setFirst(localized.first)
+    setPreviewResult(null)
     setDirty(true)
     setValidationError(false)
   }
@@ -639,7 +610,14 @@ export function RedactionPage() {
 
           <Button
             className="text-sm [&_svg]:size-4"
-            disabled={!ready || loading || saving}
+            disabled={
+              !ready ||
+              loading ||
+              saving ||
+              previewing ||
+              duplicates.length > 0 ||
+              (isPreview && effective)
+            }
             onClick={() => void rulesForm.handleSubmit()}
             type="button"
           >
@@ -652,8 +630,8 @@ export function RedactionPage() {
           </Button>
           <Button
             className="text-sm [&_svg]:size-4"
-            disabled={saving}
-            onClick={() => void refresh()}
+            disabled={saving || loading || previewing}
+            onClick={refresh}
             type="button"
             variant="outline"
           >
@@ -670,10 +648,17 @@ export function RedactionPage() {
                 <Checkbox
                   aria-label={t('redaction')}
                   checked={field.state.value}
-                  disabled={!ready}
-                  onCheckedChange={(checked) =>
-                    field.handleChange(checked === true)
+                  disabled={
+                    !ready ||
+                    loading ||
+                    saving ||
+                    previewing ||
+                    (isPreview && effective)
                   }
+                  onCheckedChange={(checked) => {
+                    setDirty(true)
+                    field.handleChange(checked === true)
+                  }}
                 />
               )}
             </rulesForm.Field>
@@ -682,6 +667,12 @@ export function RedactionPage() {
         </div>
       </HeaderActions>
 
+      {ready && duplicates.length > 0 && !(isPreview && effective) && (
+        <p role="alert" className="text-sm text-destructive break-words">
+          {t('ruleDuplicateHint')} {t('ruleNumbers')}
+          {duplicates.join(', ')}
+        </p>
+      )}
       {!ready ? (
         loadError ? (
           <div className="flex flex-wrap items-center gap-3" role="alert">
@@ -705,12 +696,30 @@ export function RedactionPage() {
           </div>
         )
       ) : isPreview ? (
-        <RedactionPreviewPanel
-          config={config}
-          form={previewForm as RedactionPreviewForm}
-          previewResult={previewResult}
-          previewing={previewing}
-        />
+        <>
+          {isAdmin && scope === 'user' && targetUserId !== null && (
+            <label className="flex gap-2 items-center text-sm">
+              <input
+                type="checkbox"
+                checked={effective}
+                disabled={previewing || saving || loading}
+                onChange={(event) => {
+                  setEffective(event.target.checked)
+                  setPreviewResult(null)
+                }}
+              />
+              {t('savedEffective')}
+            </label>
+          )}
+          <RedactionPreviewPanel
+            effective={effective}
+            config={config}
+            form={previewForm as RedactionPreviewForm}
+            previewResult={previewResult}
+            busy={saving || loading || (!effective && duplicates.length > 0)}
+            previewing={previewing}
+          />
+        </>
       ) : (
         <RedactionRulesPanel
           customStringDirty={dirty}
@@ -719,8 +728,12 @@ export function RedactionPage() {
           customStringRows={rows}
           customStringSearch={search}
           form={rulesForm as RedactionRulesForm}
-          onAddRule={addRule}
+          key={`${identityKey}:${scope}:${targetUserId}`}
+          addingDisabled={saving || loading}
+          onAddRules={addRules}
+          onUpdateRule={updateRule}
           onEditRule={() => {
+            setPreviewResult(null)
             setDirty(true)
             setValidationError(false)
           }}
@@ -747,6 +760,7 @@ export function RedactionPage() {
           rows={rowsData}
           total={total}
           validationError={validationError}
+          warnings={warnings}
         />
       )}
     </div>

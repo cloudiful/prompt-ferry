@@ -3171,6 +3171,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "cloudiful-redactor",
+ "regex",
  "serde",
  "serde_json",
  "tokio",
