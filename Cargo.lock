@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "prompt-ferry"
-version = "1.47.1"
+version = "1.47.2"
 dependencies = [
  "anyhow",
  "argon2",
