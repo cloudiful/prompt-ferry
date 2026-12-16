@@ -3125,6 +3125,7 @@ dependencies = [
  "prompt-ferry-redact-upstream",
  "prompt-ferry-runtime-env",
  "prompt-ferry-upstream-presets",
+ "prompt-ferry-web-assets",
  "proptest",
  "rand 0.10.4",
  "rcgen",
@@ -3213,6 +3214,13 @@ name = "prompt-ferry-upstream-presets"
 version = "0.1.0"
 dependencies = [
  "reqwest",
+]
+
+[[package]]
+name = "prompt-ferry-web-assets"
+version = "0.1.0"
+dependencies = [
+ "include_dir",
 ]
 
 [[package]]
