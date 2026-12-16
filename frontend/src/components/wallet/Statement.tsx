@@ -20,6 +20,7 @@ import {
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { useLocale } from '@/lib/i18n'
 import { useSessionStore } from '@/lib/session'
+import { walletMoney } from './money'
 import { Adjustment } from './Adjustment'
 import { Details } from './Details'
 import { Loading, Pager, pageSize, Retry, Timestamp } from './Shared'
@@ -35,10 +36,10 @@ function Summary({ data: d }: { data: WalletView }) {
             <span className="text-xs text-muted-foreground">{t('bwZone')}</span>
           </div>
           <strong className="break-all text-3xl tracking-tight">
-            ¥{d.balance}
+            {walletMoney(d.balance)}
           </strong>
           <span className="break-all text-xs text-muted-foreground">
-            {t('bwHeld')} ¥{d.reserved}
+            {t('bwHeld')} {walletMoney(d.reserved)}
           </span>
         </div>
         <dl className="grid grid-cols-2 gap-3">
@@ -48,7 +49,9 @@ function Summary({ data: d }: { data: WalletView }) {
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="break-all text-lg font-medium">¥{value}</dd>
+              <dd className="break-all text-lg font-medium">
+                {walletMoney(value)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -65,7 +68,7 @@ function Summary({ data: d }: { data: WalletView }) {
           ].map(([label, value]) => (
             <div className="flex justify-between gap-2 sm:block" key={label}>
               <dt className="shrink-0 text-muted-foreground">{label}</dt>
-              <dd className="break-all font-medium">¥{value}</dd>
+              <dd className="break-all font-medium">{walletMoney(value)}</dd>
             </div>
           ))}
         </dl>
@@ -85,8 +88,7 @@ function StatementTable({ lines }: { lines: WalletLine[] }) {
     )
   const amount = (r: WalletLine) => (
     <strong className="break-all tabular-nums">
-      {r.kind === 'credit' ? '+' : ''}
-      {r.delta}
+      {walletMoney(r.delta, 'delta')}
     </strong>
   )
   const type = (r: WalletLine) => (
@@ -112,7 +114,7 @@ function StatementTable({ lines }: { lines: WalletLine[] }) {
       id: 'balance',
       header: t('bwBalance'),
       cell: ({ row }) => (
-        <span className="tabular-nums">{row.original.after}</span>
+        <span className="tabular-nums">{walletMoney(row.original.after)}</span>
       ),
     },
     {
@@ -141,7 +143,7 @@ function StatementTable({ lines }: { lines: WalletLine[] }) {
             <div className="flex flex-wrap justify-between gap-x-3">
               {amount(r)}
               <span className="break-all text-xs text-muted-foreground">
-                {t('bwBalance')} ¥{r.after}
+                {t('bwBalance')} {walletMoney(r.after)}
               </span>
             </div>
             <Timestamp value={r.time} />
