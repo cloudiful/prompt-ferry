@@ -146,14 +146,19 @@ export function defaultRedactionPreviewForm(): RedactionPreviewFormValues {
 export function normalizeRedactionConfig(
   config: RedactionConfigSchema,
 ): RedactionConfigSchema {
-  const seen = new Set<string>()
+  const positions = new Map<string, number>()
   const customStrings: CustomStringRuleSchema[] = []
   for (const rule of config.custom_strings) {
     const pattern = rule.pattern.trim()
     if (!pattern) continue
     const signature = `${pattern}::${rule.match_type}::${rule.scope}`
-    if (seen.has(signature)) continue
-    seen.add(signature)
+    const index = positions.get(signature)
+    if (index !== undefined) {
+      if (customStrings[index]?.disabled && !rule.disabled)
+        customStrings[index] = { ...rule, pattern }
+      continue
+    }
+    positions.set(signature, customStrings.length)
     customStrings.push({ ...rule, pattern })
   }
   return {
@@ -185,6 +190,9 @@ export function sameRedactionConfig(
       rule.pattern === other.pattern &&
       rule.match_type === other.match_type &&
       rule.scope === other.scope &&
+      rule.name === other.name &&
+      rule.note === other.note &&
+      rule.disabled === other.disabled &&
       rule.created_at === other.created_at &&
       rule.updated_at === other.updated_at,
     )
@@ -194,7 +202,7 @@ export function sameRedactionConfig(
 export function redactionSaveBody(
   config: RedactionConfigSchema,
 ): RedactionConfigSchema {
-  return cloneRedactionConfig(normalizeRedactionConfig(config))
+  return cloneRedactionConfig(config)
 }
 
 export function redactionPreviewBody(
@@ -241,13 +249,21 @@ export function localRedactionPage(options: {
   const all = options.config.custom_strings
     .map((rule, array_index) => ({
       array_index,
+      name: rule.name,
+      note: rule.note,
       created_at: rule.created_at ?? null,
       match_type: rule.match_type,
       pattern: rule.pattern,
       scope: rule.scope,
       updated_at: rule.updated_at ?? null,
     }))
-    .filter((rule) => !query || rule.pattern.toLowerCase().includes(query))
+    .filter(
+      (rule) =>
+        !query ||
+        [rule.pattern, rule.name, rule.note].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
+    )
     .sort((left, right) => right.array_index - left.array_index)
   const first = clampRedactionPageFirst(options.first, options.rows, all.length)
   return {

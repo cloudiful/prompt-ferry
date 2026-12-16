@@ -2,7 +2,6 @@ use super::token_for;
 use crate::{redact_text_with_stateful_session, restore_text};
 use prompt_ferry_redact::test_support::domain_redaction;
 use prompt_ferry_redact::{RedactionConfig, apply_config, policy_generation};
-use redactor::RedactionRules;
 
 #[test]
 fn toggle_and_concurrency() {
@@ -29,15 +28,7 @@ fn toggle_and_concurrency() {
         ..RedactionConfig::default()
     })
     .expect("disable");
-    apply_config(&RedactionConfig {
-        enabled: true,
-        rules: RedactionRules {
-            domain: true,
-            ..RedactionRules::default()
-        },
-        custom_strings: Vec::new(),
-    })
-    .expect("enable");
+    apply_config(&prompt_ferry_redact::test_support::domain_config()).expect("enable");
     assert!(policy_generation() > generation);
 
     let rebuilt = redact_text_with_stateful_session(

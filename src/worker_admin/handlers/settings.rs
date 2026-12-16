@@ -109,6 +109,9 @@ pub(super) async fn set_redaction_setting(
         Err(err) => return internal(&state, err),
     };
 
+    if let Err(err) = body.0.validate() {
+        return bad_request(&err.to_string());
+    }
     let mut config = body.0.normalized();
     stamp_custom_string_timestamps(
         &previous.normalized().custom_strings,
@@ -116,9 +119,6 @@ pub(super) async fn set_redaction_setting(
         &mut config.custom_strings,
         Utc::now(),
     );
-    if let Err(err) = config.validate() {
-        return bad_request(&err.to_string());
-    }
     let result = match scope {
         RedactionScope::Global => db::set_redaction_config(&state.pool, &config).await,
         RedactionScope::User => {
@@ -170,12 +170,47 @@ pub(super) async fn preview_redaction(
     headers: HeaderMap,
     Json(body): Json<RedactionPreviewRequestBody>,
 ) -> Response {
-    if let Err(response) = ensure_user(&state, &headers, UserAction::SettingsRead).await {
-        return response.into_response();
+    let user = match ensure_user(&state, &headers, UserAction::SettingsRead).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    let mut request = body.request;
+    if let Some(user_id) = body.effective_user_id {
+        for scope in [RedactionScope::Global, RedactionScope::User] {
+            let query = RedactionSettingQuery {
+                scope: Some(scope),
+                user_id: Some(user_id),
+            };
+            if let Err(response) =
+                resolve_redaction_scope(&state, &user, query, UserAction::SettingsRead)
+            {
+                return response.into_response();
+            }
+        }
+        let Ok((global, private)) = tokio::try_join!(
+            db::get_redaction_config(&state.pool),
+            db::get_user_redaction_config(&state.pool, user_id)
+        ) else {
+            return bad_request("saved preview unavailable");
+        };
+        let effective = global.effective_with(&private);
+        request.enabled = effective.enabled;
+        request.rules = effective.rules;
+        request.custom_strings = effective.custom_strings;
+        for rule in &mut request.custom_strings {
+            rule.id = None;
+        }
     }
-    let request = RedactionPreviewRequestBody(body.0.normalized());
-    match redact::preview(&request.0) {
-        Ok(preview) => Json(RedactionPreviewResponseBody { preview }).into_response(),
+    match redact::preview(&request) {
+        Ok(mut preview) => {
+            if body.effective_user_id.is_some() {
+                for finding in &mut preview.findings {
+                    finding.normalized_key.clear();
+                }
+            }
+            Json(RedactionPreviewResponseBody { preview }).into_response()
+        }
+        Err(_) if body.effective_user_id.is_some() => bad_request("saved preview unavailable"),
         Err(err) => bad_request(&err.to_string()),
     }
 }

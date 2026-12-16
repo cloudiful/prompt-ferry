@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useStore, type ReactFormExtendedApi } from '@tanstack/react-form'
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 import type {
@@ -21,10 +21,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLocale } from '@/lib/i18n'
-import { customStringRuleWarnings } from '@/lib/redaction'
+import type { CustomStringRuleWarning } from '@/redaction-rules'
 import { createRedactionWorkspaceView } from '@/models/redaction'
 import { STANDARD_PAGE_SIZE_OPTIONS } from '@/models/pagination'
+import { BatchRulesDialog } from './BatchRulesDialog'
 import { DeleteRuleConfirmDialog } from './DeleteRuleConfirmDialog'
+import { EditRuleDialog } from './EditRuleDialog'
 import { RuleWarningBadge } from './RuleWarningBadge'
 
 export type RedactionRulesForm = ReactFormExtendedApi<
@@ -49,7 +51,12 @@ type RedactionRulesPanelProps = {
   customStringRows: number
   customStringSearch: string
   form: RedactionRulesForm
-  onAddRule: () => void
+  addingDisabled: boolean
+  onAddRules: (rules: RedactionConfigSchema['custom_strings']) => void
+  onUpdateRule: (
+    index: number,
+    patch: Partial<RedactionConfigSchema['custom_strings'][number]>,
+  ) => void
   onEditRule: () => void
   onPage: (first: number, rows: number) => void
   onRemoveRule: (arrayIndex: number) => void
@@ -59,6 +66,7 @@ type RedactionRulesPanelProps = {
   rows: RedactionCustomStringRuleRowSchema[]
   total: number
   validationError: boolean
+  warnings: CustomStringRuleWarning[]
 }
 
 export function RedactionRulesPanel({
@@ -68,7 +76,9 @@ export function RedactionRulesPanel({
   customStringRows,
   customStringSearch,
   form,
-  onAddRule,
+  addingDisabled,
+  onAddRules,
+  onUpdateRule,
   onEditRule,
   onPage,
   onRemoveRule,
@@ -78,11 +88,13 @@ export function RedactionRulesPanel({
   rows,
   total,
   validationError,
+  warnings,
 }: RedactionRulesPanelProps) {
   const { locale, t } = useLocale()
+  const editTriggerId = useId()
+  const [editIndex, setEditIndex] = useState<number | null>(null)
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null)
   const config = useStore(form.store, (state) => state.values)
-  const warnings = useMemo(() => customStringRuleWarnings(config), [config])
   const workspace = useMemo(
     () =>
       createRedactionWorkspaceView({
@@ -101,6 +113,48 @@ export function RedactionRulesPanel({
   const columns: Array<DataTableColumnDef<RedactionCustomStringRuleRowSchema>> =
     [
       {
+        id: 'ruleEnabled',
+        header: t('ruleEnabled'),
+        cell: ({ row }) => {
+          const index = row.original.array_index
+          const rule = config.custom_strings[index]
+          return (
+            <Checkbox
+              aria-label={`${t('ruleEnabled')} ${rule?.name || index + 1}`}
+              checked={!!rule && !rule.disabled}
+              disabled={addingDisabled || !rule}
+              onCheckedChange={(checked) =>
+                onUpdateRule(index, { disabled: checked !== true })
+              }
+            />
+          )
+        },
+      },
+      {
+        id: 'ruleName',
+        header: t('name'),
+        cell: ({ row }) => {
+          const index = row.original.array_index
+          const rule = config.custom_strings[index]
+          return (
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-w-28 max-w-48 text-sm"
+              disabled={addingDisabled || !rule}
+              aria-label={`${t('editCustomRule')} ${rule?.name || index + 1}`}
+              id={`${editTriggerId}-${index}`}
+              onClick={() => setEditIndex(index)}
+            >
+              <span className="shrink-0 text-muted-foreground tabular-nums whitespace-nowrap">
+                #{index + 1}
+              </span>
+              <span className="truncate">{rule?.name || t('edit')}</span>
+            </Button>
+          )
+        },
+      },
+      {
         id: 'pattern',
         header: t('pattern'),
         cell: ({ row }) => {
@@ -108,7 +162,7 @@ export function RedactionRulesPanel({
           const warning = warnings[arrayIndex] ?? {
             duplicate: false,
             conflict: false,
-            invalidRegex: false,
+            invalidPattern: false,
           }
           const errorId = `redaction-invalid-regex-${arrayIndex}`
           return (
@@ -116,10 +170,11 @@ export function RedactionRulesPanel({
               <form.Field name={`custom_strings[${arrayIndex}].pattern`}>
                 {(field) => (
                   <Input
+                    disabled={addingDisabled}
                     aria-describedby={
-                      warning.invalidRegex ? errorId : undefined
+                      warning.invalidPattern ? errorId : undefined
                     }
-                    aria-invalid={warning.invalidRegex || undefined}
+                    aria-invalid={warning.invalidPattern || undefined}
                     aria-label={`${t('pattern')} ${arrayIndex + 1}`}
                     autoComplete="off"
                     className="w-full md:text-sm font-mono"
@@ -133,7 +188,7 @@ export function RedactionRulesPanel({
                   />
                 )}
               </form.Field>
-              {warning.invalidRegex && (
+              {warning.invalidPattern && (
                 <span className="sr-only" id={errorId} role="alert">
                   {t('ruleInvalidRegex')}
                 </span>
@@ -151,10 +206,14 @@ export function RedactionRulesPanel({
             <form.Field name={`custom_strings[${arrayIndex}].match_type`}>
               {(field) => (
                 <Select
+                  disabled={addingDisabled}
                   onValueChange={(value) => {
                     if (
                       value !== 'exact' &&
                       value !== 'contains' &&
+                      value !== 'word' &&
+                      value !== 'whole_line' &&
+                      value !== 'wildcard' &&
                       value !== 'regex'
                     )
                       return
@@ -191,6 +250,7 @@ export function RedactionRulesPanel({
             <form.Field name={`custom_strings[${arrayIndex}].scope`}>
               {(field) => (
                 <Select
+                  disabled={addingDisabled}
                   onValueChange={(value) => {
                     if (value !== 'text' && value !== 'line') return
                     field.handleChange(value)
@@ -237,7 +297,7 @@ export function RedactionRulesPanel({
                 warnings[row.original.array_index] ?? {
                   duplicate: false,
                   conflict: false,
-                  invalidRegex: false,
+                  invalidPattern: false,
                 }
               }
             />
@@ -251,6 +311,7 @@ export function RedactionRulesPanel({
           <Button
             className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
             aria-label={`${t('deleteRuleConfirmSubmit')} ${row.original.array_index + 1}`}
+            disabled={addingDisabled}
             onClick={() => setDeleteIndex(row.original.array_index)}
             type="button"
             variant="ghost"
@@ -273,19 +334,26 @@ export function RedactionRulesPanel({
         >
           {t('redactionRules')}
         </h2>
-        <div className="grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {workspace.rule_options.map((option) => (
             <form.Field key={option.key} name={`rules.${option.key}`}>
               {(field) => (
-                <label className="flex min-h-9 items-center gap-2 rounded-md border px-3 text-sm">
+                <label className="flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm hover:bg-muted/50">
                   <Checkbox
                     aria-label={option.label}
                     checked={field.state.value}
-                    onCheckedChange={(checked) =>
+                    disabled={addingDisabled}
+                    onCheckedChange={(checked) => {
+                      onEditRule()
                       field.handleChange(checked === true)
-                    }
+                    }}
                   />
-                  <span>{option.label}</span>
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className="font-medium">{option.label}</span>
+                    <code className="break-all text-xs text-muted-foreground">
+                      {option.example}
+                    </code>
+                  </span>
                 </label>
               )}
             </form.Field>
@@ -329,10 +397,10 @@ export function RedactionRulesPanel({
           </div>
           <div className="flex min-w-0 flex-wrap items-end gap-2">
             <label className="grid min-w-40 gap-1 text-xs text-muted-foreground">
-              <span>{t('pattern')}</span>
+              <span>{t('searchRules')}</span>
               <Input
                 className="w-full md:text-sm"
-                aria-label={t('pattern')}
+                aria-label={t('searchRules')}
                 autoComplete="off"
                 onChange={(event) => onSearch(event.currentTarget.value)}
                 type="search"
@@ -341,13 +409,24 @@ export function RedactionRulesPanel({
             </label>
             <Button
               className="text-sm [&_svg]:size-4"
-              onClick={onAddRule}
+              disabled={addingDisabled}
+              onClick={() =>
+                onAddRules([
+                  { match_type: 'contains', pattern: '', scope: 'text' },
+                ])
+              }
               type="button"
               variant="outline"
             >
               <Plus aria-hidden="true" />
               {t('addRule')}
             </Button>
+            <BatchRulesDialog
+              disabled={addingDisabled}
+              existing={config.custom_strings}
+              workspace={workspace}
+              onAdd={onAddRules}
+            />
           </div>
         </div>
 
@@ -372,10 +451,13 @@ export function RedactionRulesPanel({
           </p>
         ) : (
           <DataTable
-            className="min-w-[900px]"
+            className="relative min-w-[900px]"
             columns={columns}
             data={rows}
-            getRowId={(row) => String(row.array_index)}
+            getRowId={(row) =>
+              config.custom_strings[row.array_index]?.id ??
+              String(row.array_index)
+            }
             label={t('customStrings')}
             rowAttributes={(row) => ({
               'data-redaction-array-index': row.array_index,
@@ -394,6 +476,19 @@ export function RedactionRulesPanel({
         />
       </section>
 
+      {editIndex !== null && config.custom_strings[editIndex] && (
+        <EditRuleDialog
+          triggerId={`${editTriggerId}-${editIndex}`}
+          rule={config.custom_strings[editIndex]}
+          rules={config.custom_strings}
+          workspace={workspace}
+          onClose={() => setEditIndex(null)}
+          onApply={(value) => {
+            onUpdateRule(editIndex, value)
+            setEditIndex(null)
+          }}
+        />
+      )}
       <DeleteRuleConfirmDialog
         onConfirm={confirmDelete}
         onOpenChange={(open) => {

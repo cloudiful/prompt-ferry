@@ -3972,6 +3972,9 @@ components:
       - exact
       - contains
       - regex
+      - word
+      - whole_line
+      - wildcard
     CustomStringRuleSchema:
       type: object
       required:
@@ -3984,8 +3987,18 @@ components:
           - string
           - 'null'
           format: date-time
+        disabled:
+          type: boolean
+        id:
+          type:
+          - string
+          - 'null'
         match_type:
           $ref: '#/components/schemas/CustomStringMatchSchema'
+        name:
+          type: string
+        note:
+          type: string
         pattern:
           type: string
         scope:
@@ -6669,6 +6682,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CustomStringRuleSchema'
+        effective_user_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
         enabled:
           type: boolean
         input_kind:

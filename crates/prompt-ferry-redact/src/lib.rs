@@ -9,11 +9,22 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use redactor::{
-    AppliedReplacement, CustomStringMatch, CustomStringRule, CustomStringScope, Finding, InputKind,
-    RedactionPolicy, RedactionResult, RedactionRules, RedactionStats, Redactor, RedactorBuilder,
-    RedactorError,
+    AppliedReplacement, CustomStringRule, CustomStringScope, Finding, InputKind, RedactionPolicy,
+    RedactionResult, RedactionRules, RedactionStats, Redactor, RedactorBuilder, RedactorError,
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomStringMatch {
+    #[default]
+    Exact,
+    Contains,
+    Regex,
+    Word,
+    WholeLine,
+    Wildcard,
+}
 
 /// Persisted per-rule shape for [`RedactionConfig::custom_strings`].
 ///
@@ -23,7 +34,15 @@ use serde::{Deserialize, Serialize};
 /// [`RedactionPolicy`]: call [`RedactionCustomStringRule::runtime`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RedactionCustomStringRule {
+    #[serde(default)]
+    pub id: Option<String>,
     pub pattern: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub disabled: bool,
     #[serde(default)]
     pub match_type: CustomStringMatch,
     #[serde(default)]
@@ -36,9 +55,26 @@ pub struct RedactionCustomStringRule {
 
 impl RedactionCustomStringRule {
     pub fn runtime(&self) -> CustomStringRule {
+        use redactor::CustomStringMatch as Engine;
+        let literal = self.pattern.trim();
+        let (match_type, pattern) = match self.match_type {
+            CustomStringMatch::Exact => (Engine::Exact, literal.to_owned()),
+            CustomStringMatch::Contains => (Engine::Contains, literal.to_owned()),
+            CustomStringMatch::Regex => (Engine::Regex, literal.to_owned()),
+            CustomStringMatch::Word => (Engine::Regex, format!(r"\b{}\b", regex::escape(literal))),
+            CustomStringMatch::WholeLine => {
+                (Engine::Regex, format!(r"(?mR)^{}$", regex::escape(literal)))
+            }
+            CustomStringMatch::Wildcard => (
+                Engine::Regex,
+                regex::escape(literal)
+                    .replace(r"\*", r"[^\r\n]*?")
+                    .replace(r"\?", r"[^\r\n]"),
+            ),
+        };
         CustomStringRule {
-            pattern: self.pattern.clone(),
-            match_type: self.match_type,
+            pattern,
+            match_type,
             scope: self.scope,
         }
     }
@@ -48,6 +84,7 @@ impl RedactionCustomStringRule {
         self.pattern == other.pattern
             && self.match_type == other.match_type
             && self.scope == other.scope
+            && self.disabled == other.disabled
     }
 }
 
@@ -60,21 +97,36 @@ pub struct RedactionConfig {
     pub custom_strings: Vec<RedactionCustomStringRule>,
 }
 
+fn supported_rules(rules: RedactionRules) -> RedactionRules {
+    RedactionRules {
+        secret: rules.secret,
+        email: rules.email,
+        ip: rules.ip,
+        cidr: rules.cidr,
+        domain: false,
+        url: false,
+        phone: false,
+        person: false,
+        organization: false,
+    }
+}
+
 impl RedactionConfig {
     pub fn normalized(&self) -> RedactionConfig {
         RedactionConfig {
             enabled: self.enabled,
-            rules: self.rules,
+            rules: supported_rules(self.rules),
             custom_strings: normalize_custom_strings(&self.custom_strings),
         }
     }
 
     pub fn policy(&self) -> RedactionPolicy {
         RedactionPolicy {
-            rules: self.rules,
+            rules: supported_rules(self.rules),
             custom_strings: self
                 .custom_strings
                 .iter()
+                .filter(|rule| !rule.disabled)
                 .map(RedactionCustomStringRule::runtime)
                 .collect(),
             custom_files: Vec::new(),
@@ -98,14 +150,64 @@ impl RedactionConfig {
     }
 
     pub fn validate(&self) -> Result<(), RedactorError> {
-        for rule in &self.custom_strings {
-            if rule.pattern.contains("[[RDX:v2:") {
-                return Err(RedactorError::Validation(
-                    "pattern must not contain redaction token [[RDX:v2:".to_string(),
+        static WORD: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"^\w(?:.*\w)?$").unwrap());
+        let mut ids = HashSet::new();
+        let mut signatures = HashMap::new();
+        for (index, rule) in self.custom_strings.iter().enumerate() {
+            let invalid =
+                |reason: &str| RedactorError::Validation(format!("rule {}: {reason}", index + 1));
+            let pattern = rule.pattern.trim();
+            if let Some(first) =
+                signatures.insert((pattern, rule.match_type, rule.scope), index + 1)
+            {
+                return Err(invalid(&format!("duplicate of rule {first}")));
+            }
+            if rule
+                .id
+                .as_ref()
+                .is_some_and(|id| id.is_empty() || !ids.insert(id))
+            {
+                return Err(invalid("invalid or duplicate ID"));
+            }
+            if pattern.contains("[[RDX:v2:") {
+                return Err(invalid(
+                    "pattern must not contain redaction token [[RDX:v2:",
                 ));
             }
+            if pattern.is_empty() {
+                return Err(invalid("empty pattern"));
+            }
+            if matches!(
+                rule.match_type,
+                CustomStringMatch::Word
+                    | CustomStringMatch::WholeLine
+                    | CustomStringMatch::Wildcard
+            ) && pattern.contains(['\r', '\n'])
+            {
+                return Err(invalid("expected one line"));
+            }
+            if rule.match_type == CustomStringMatch::Word && !WORD.is_match(pattern) {
+                return Err(invalid("expected word characters at both ends"));
+            }
+            if rule.match_type == CustomStringMatch::Wildcard
+                && (pattern.starts_with('*')
+                    || pattern.ends_with('*')
+                    || pattern.trim_matches(['?', '*']).is_empty())
+            {
+                return Err(invalid(
+                    "wildcard needs literal text and cannot start or end with *",
+                ));
+            }
+            RedactionPolicy {
+                rules: supported_rules(self.rules),
+                custom_strings: vec![rule.runtime()],
+                custom_files: Vec::new(),
+            }
+            .validate()
+            .map_err(|_| invalid("invalid pattern"))?;
         }
-        self.policy().validate().map_err(RedactorError::Validation)
+        Ok(())
     }
 }
 
@@ -127,7 +229,7 @@ impl RedactionPreviewRequest {
             text: self.text.clone(),
             input_kind: self.input_kind,
             enabled: self.enabled,
-            rules: self.rules,
+            rules: supported_rules(self.rules),
             custom_strings: normalize_custom_strings(&self.custom_strings),
         }
     }
@@ -135,7 +237,7 @@ impl RedactionPreviewRequest {
     pub fn config(&self) -> RedactionConfig {
         RedactionConfig {
             enabled: self.enabled,
-            rules: self.rules,
+            rules: supported_rules(self.rules),
             custom_strings: self.custom_strings.clone(),
         }
         .normalized()
@@ -338,16 +440,21 @@ pub fn apply_user_config(user_id: i64, config: &RedactionConfig) -> Result<(), R
 fn normalize_custom_strings(
     custom_strings: &[RedactionCustomStringRule],
 ) -> Vec<RedactionCustomStringRule> {
-    let mut seen = HashSet::<(String, CustomStringMatch, CustomStringScope)>::new();
-    let mut normalized = Vec::new();
+    let mut positions = HashMap::new();
+    let mut normalized: Vec<RedactionCustomStringRule> = Vec::new();
     for rule in custom_strings {
         let mut rule = rule.clone();
         rule.pattern = rule.pattern.trim().to_owned();
         if rule.pattern.is_empty() {
             continue;
         }
-        if seen.insert((rule.pattern.clone(), rule.match_type, rule.scope)) {
+        let index = *positions
+            .entry((rule.pattern.clone(), rule.match_type, rule.scope))
+            .or_insert(normalized.len());
+        if index == normalized.len() {
             normalized.push(rule);
+        } else if normalized[index].disabled && !rule.disabled {
+            normalized[index] = rule;
         }
     }
     normalized
@@ -361,6 +468,7 @@ fn merge_normalized_custom_strings(
     global
         .iter()
         .chain(user)
+        .filter(|rule| !rule.disabled)
         .filter(|rule| seen.insert((rule.pattern.clone(), rule.match_type, rule.scope)))
         .cloned()
         .collect()
@@ -420,9 +528,14 @@ pub fn redact_text_for_user(text: &str, user_id: Option<i64>) -> String {
 pub fn preview(
     request: &RedactionPreviewRequest,
 ) -> Result<RedactionPreviewResponse, RedactorError> {
+    RedactionConfig {
+        enabled: request.enabled,
+        rules: request.rules,
+        custom_strings: request.custom_strings.clone(),
+    }
+    .validate()?;
     let config = request.config();
     if !config.enabled {
-        config.validate()?;
         return Ok(RedactionPreviewResponse {
             redacted_text: request.text.clone(),
             findings: Vec::new(),
@@ -519,8 +632,9 @@ pub fn truncate(text: &str, max_chars: usize) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use super::CustomStringMatch;
     use chrono::{DateTime, Utc};
-    use redactor::{CustomStringMatch, InputKind, RedactorError};
+    use redactor::{InputKind, RedactorError};
 
     use crate::test_support::{apply as apply_test_config, lock, secret_redaction};
     use crate::{
@@ -700,6 +814,7 @@ mod tests {
                     scope: redactor::CustomStringScope::Text,
                     created_at: Some(created),
                     updated_at: Some(updated),
+                    ..Default::default()
                 },
                 RedactionCustomStringRule {
                     pattern: "acme".to_string(),

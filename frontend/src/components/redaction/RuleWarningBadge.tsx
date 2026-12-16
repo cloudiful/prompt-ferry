@@ -8,11 +8,11 @@ export function RuleWarningBadge({
   warning: CustomStringRuleWarning
 }) {
   const { t } = useLocale()
-  if (!warning.invalidRegex && !warning.duplicate && !warning.conflict) {
+  if (!warning.invalidPattern && !warning.duplicate && !warning.conflict) {
     return null
   }
 
-  const invalid = warning.invalidRegex
+  const invalid = warning.invalidPattern
   const message = invalid
     ? t('ruleInvalidRegex')
     : warning.duplicate
@@ -33,7 +33,9 @@ export function RuleWarningBadge({
       ) : (
         <CircleAlert aria-hidden="true" className="size-3.5" />
       )}
-      <span>{message}</span>
+      <span>
+        {!invalid && warning.duplicate ? t('duplicateRule') : message}
+      </span>
     </span>
   )
 }

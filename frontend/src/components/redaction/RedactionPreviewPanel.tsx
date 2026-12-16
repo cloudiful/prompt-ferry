@@ -49,22 +49,48 @@ export type RedactionPreviewForm = ReactFormExtendedApi<
 >
 
 type RedactionPreviewPanelProps = {
+  effective: boolean
   config: RedactionConfigSchema
   form: RedactionPreviewForm
   previewResult: RedactionPreviewSchema | null
+  busy: boolean
   previewing: boolean
 }
 
 type PreviewPane = 'input' | 'output'
 
 export function RedactionPreviewPanel({
+  effective,
   config,
   form,
   previewResult,
+  busy,
   previewing,
 }: RedactionPreviewPanelProps) {
   const { t } = useLocale()
   const values = useStore(form.store, (state) => state.values)
+  const samples =
+    values.input_kind === 'git_diff'
+      ? [
+          {
+            label: 'Git Diff',
+            text: 'diff --git a/config b/config\n--- a/config\n+++ b/config\n@@ -1 +1 @@\n-host=192.0.2.1\n+host=192.0.2.2\n',
+          },
+        ]
+      : [
+          {
+            label: t('sampleCode'),
+            text: 'const name = user.name\nconst id = order.id\nconst email = "alice@example.com"',
+          },
+          {
+            label: t('sampleLog'),
+            text: 'GET https://example.com/status\nclient=192.0.2.42 network=192.0.2.0/24\nAuthorization: Bearer abcdef1234567890abcdefghijklmno',
+          },
+          {
+            label: 'JSON',
+            text: '{\n  "email": "bob@example.org",\n  "host": "198.51.100.10"\n}',
+          },
+        ]
   const findings = previewResult?.findings
   const [activeFindingIndex, setActiveFindingIndex] = useState<number | null>(
     null,
@@ -200,7 +226,7 @@ export function RedactionPreviewPanel({
       onSubmit={(event) => {
         event.preventDefault()
         event.stopPropagation()
-        if (previewing) return
+        if (previewing || busy) return
         void form.handleSubmit()
       }}
     >
@@ -239,7 +265,7 @@ export function RedactionPreviewPanel({
           </label>
           <Button
             className="text-sm [&_svg]:size-4"
-            disabled={previewing}
+            disabled={previewing || busy}
             type="submit"
           >
             {previewing ? (
@@ -251,6 +277,35 @@ export function RedactionPreviewPanel({
           </Button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">{t('appendSample')}</span>
+          {samples.map((sample) => (
+            <Button
+              key={sample.label}
+              type="button"
+              variant="outline"
+              disabled={previewing || busy}
+              onClick={() => {
+                const prefix =
+                  values.text && !values.text.endsWith('\n')
+                    ? `${values.text}\n`
+                    : values.text
+                form.setFieldValue('text', prefix + sample.text)
+                setActivePane('input')
+                setActiveFindingIndex(null)
+              }}
+            >
+              {sample.label}
+            </Button>
+          ))}
+          <span className="text-xs text-muted-foreground">
+            {effective
+              ? t('savedEffective')
+              : config.enabled
+                ? t('previewDraftOnly')
+                : t('previewDisabled')}
+          </span>
+        </div>
         {previewResult && (
           <div className="flex flex-wrap gap-2">
             {workspace.preview_stats.map((stat) => (

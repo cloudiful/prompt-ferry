@@ -27,27 +27,24 @@ pub async fn apply_async(config: &RedactionConfig) -> MutexGuard<'static, ()> {
     guard
 }
 
-pub fn domain_redaction() -> MutexGuard<'static, ()> {
-    apply(&RedactionConfig {
+pub fn domain_config() -> RedactionConfig {
+    RedactionConfig {
         enabled: true,
-        rules: RedactionRules {
-            domain: true,
-            ..RedactionRules::default()
-        },
-        custom_strings: Vec::new(),
-    })
+        custom_strings: vec![crate::RedactionCustomStringRule {
+            pattern: r"[a-zA-Z0-9-]+\.example\.com".into(),
+            match_type: crate::CustomStringMatch::Regex,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+pub fn domain_redaction() -> MutexGuard<'static, ()> {
+    apply(&domain_config())
 }
 
 pub async fn domain_redaction_async() -> MutexGuard<'static, ()> {
-    apply_async(&RedactionConfig {
-        enabled: true,
-        rules: RedactionRules {
-            domain: true,
-            ..RedactionRules::default()
-        },
-        custom_strings: Vec::new(),
-    })
-    .await
+    apply_async(&domain_config()).await
 }
 
 pub fn secret_redaction() -> MutexGuard<'static, ()> {

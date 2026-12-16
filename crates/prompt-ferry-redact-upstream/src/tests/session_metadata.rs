@@ -21,11 +21,10 @@ fn bumped_generation() -> u64 {
     apply_config(&RedactionConfig {
         enabled: true,
         rules: RedactionRules {
-            domain: true,
             secret: true,
             ..RedactionRules::default()
         },
-        custom_strings: Vec::new(),
+        ..prompt_ferry_redact::test_support::domain_config()
     })
     .expect("apply distinct redaction config");
     let bumped = policy_generation();

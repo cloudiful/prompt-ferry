@@ -43,6 +43,9 @@ pub(crate) enum CustomStringMatchSchema {
     Exact,
     Contains,
     Regex,
+    Word,
+    WholeLine,
+    Wildcard,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -54,7 +57,14 @@ pub(crate) enum CustomStringScopeSchema {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub(crate) struct CustomStringRuleSchema {
+    pub id: Option<String>,
     pub pattern: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub disabled: bool,
     pub match_type: CustomStringMatchSchema,
     pub scope: CustomStringScopeSchema,
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -102,6 +112,7 @@ pub(crate) struct RedactionCustomStringRulePageResponseSchema {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub(crate) struct RedactionPreviewRequestSchema {
+    pub effective_user_id: Option<i64>,
     pub text: String,
     pub input_kind: RedactionInputKindSchema,
     pub enabled: bool,

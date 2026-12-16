@@ -15,21 +15,52 @@ pub fn stamp_custom_string_timestamps(
     next: &mut [RedactionCustomStringRule],
     now: DateTime<Utc>,
 ) {
-    for (index, rule) in next.iter_mut().enumerate() {
-        let previous_rule = previous.get(index);
-        let unchanged = previous_rule.is_some_and(|previous| previous.same_content(rule));
+    let mut by_id = previous
+        .iter()
+        .filter_map(|rule| Some((rule.id.as_deref()?, rule)))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut legacy = previous
+        .iter()
+        .filter(|rule| rule.id.is_none())
+        .collect::<Vec<_>>();
+    for rule in next {
+        let previous_rule = match rule.id.as_deref() {
+            Some(id) => by_id.remove(id),
+            None => legacy
+                .iter()
+                .position(|old| {
+                    old.pattern == rule.pattern
+                        && old.match_type == rule.match_type
+                        && old.scope == rule.scope
+                })
+                .map(|pos| legacy.swap_remove(pos)),
+        };
+        rule.id = Some(
+            previous_rule
+                .and_then(|old| old.id.clone())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        );
+        let unchanged = previous_rule.is_some_and(|previous| {
+            previous.same_content(rule) && previous.name == rule.name && previous.note == rule.note
+        });
         let legacy_created_at = previous_rule.and(previous_blob_updated_at);
 
-        let created_at = rule
-            .created_at
-            .or_else(|| previous_rule.and_then(|previous| previous.created_at))
+        let created_at = previous_rule
+            .and_then(|previous| previous.created_at)
+            .or_else(|| {
+                previous
+                    .iter()
+                    .all(|old| old.id.is_none())
+                    .then_some(rule.created_at)
+                    .flatten()
+            })
             .or(legacy_created_at)
             .unwrap_or(now)
             .min(now);
 
         let updated_at = if unchanged {
-            rule.updated_at
-                .or_else(|| previous_rule.and_then(|previous| previous.updated_at))
+            previous_rule
+                .and_then(|previous| previous.updated_at)
                 .or(legacy_created_at)
                 .unwrap_or(now)
                 .min(now)
@@ -45,7 +76,8 @@ pub fn stamp_custom_string_timestamps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use redactor::{CustomStringMatch, CustomStringScope};
+    use crate::redact::CustomStringMatch;
+    use redactor::CustomStringScope;
 
     fn rule(pattern: &str) -> RedactionCustomStringRule {
         RedactionCustomStringRule {

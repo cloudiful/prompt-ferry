@@ -10,9 +10,10 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use crate::redact::CustomStringMatch;
 use crate::redact::{RedactionConfig, RedactionCustomStringRule, apply_config};
 use crate::redact_upstream::{UpstreamRedactionProcessor, UpstreamRedactionSession};
-use redactor::{CustomStringMatch, CustomStringScope, InputKind, RedactionRules};
+use redactor::{CustomStringScope, InputKind, RedactionRules};
 
 const CONTEXT_CHARS: usize = 100_000;
 const SECRET_COUNT: usize = 50;
