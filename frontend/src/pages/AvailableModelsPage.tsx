@@ -23,7 +23,7 @@ import type {
   AvailableModel,
   AvailableModelsResponse,
 } from '@/generated/admin-api'
-import { Rate } from '@/components/wallet/Details'
+import { CatalogPrice as Price } from '@/components/models/CatalogPrice'
 
 function PublicModel({ model }: { model: AvailableModel }) {
   return (
@@ -43,10 +43,6 @@ function Routes({ model }: { model: AvailableModel }) {
       ))}
     </div>
   )
-}
-function Price({ model }: { model: AvailableModel }) {
-  const { t } = useLocale()
-  return model.rate ? <Rate rate={model.rate} /> : t('bwFree')
 }
 
 export function AvailableModelsPage() {
@@ -149,6 +145,10 @@ export function AvailableModelsPage() {
       </HeaderActions>
       <div className="min-w-0">
         <DataTable
+          className="table-fixed"
+          headerAttributes={({ id }) => ({
+            className: id === 'price' ? 'w-2/5' : undefined,
+          })}
           columns={columns}
           data={models}
           getRowId={(model) => model.id}

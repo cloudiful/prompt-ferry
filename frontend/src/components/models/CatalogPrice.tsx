@@ -1,0 +1,84 @@
+import type { AvailableModel } from '@/generated/admin-api'
+import { useLocale } from '@/lib/i18n'
+
+function decimal(value?: string | null) {
+  const [whole, fraction = ''] = (value || '0').split('.')
+  return `${whole.replace(/^0+/, '') || '0'}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`
+}
+
+function Amount({ value }: { value: string }) {
+  const { t } = useLocale()
+  if (value.startsWith('0.0000')) {
+    return (
+      <details className="group inline-block font-medium text-foreground">
+        <summary className="cursor-pointer underline decoration-dotted underline-offset-4">
+          <span className="group-open:hidden">
+            {'<¥0.01'}
+            <span className="sr-only">{t('catalogExact')}</span>
+          </span>
+          <span className="hidden group-open:inline">¥{value}</span>
+        </summary>
+      </details>
+    )
+  }
+  return (
+    <span className="font-medium text-foreground">
+      {value === '0.00' ? t('bwFree') : `¥${value}`}
+    </span>
+  )
+}
+
+export function CatalogPrice({ model: { rate } }: { model: AvailableModel }) {
+  const { t } = useLocale()
+  const free = <span className="font-medium">{t('bwFree')}</span>
+  if (!rate) return free
+  if (rate.mode === 'per_hour' || rate.mode === 'per_call') {
+    const hourly = rate.mode === 'per_hour'
+    const value = decimal(hourly ? rate.per_hour : rate.per_call)
+    if (value === '0.00') return free
+    return (
+      <div className="whitespace-normal tabular-nums">
+        <Amount value={value} />
+        <span className="text-xs text-muted-foreground">
+          {' / '}
+          {hourly ? t('catalogHour') : t('catalogCall')}
+        </span>
+      </div>
+    )
+  }
+
+  const input = decimal(rate.input)
+  const output = decimal(rate.output)
+  const read = decimal(rate.cache_read ?? rate.input)
+  const write = decimal(rate.cache_write ?? rate.input)
+  if ([input, output, read, write].every((v) => v === '0.00')) return free
+
+  const item = (label: string, value: string) => (
+    <div className="flex items-baseline gap-1">
+      {label} <Amount value={value} />
+    </div>
+  )
+  return (
+    <div className="space-y-1 whitespace-normal text-muted-foreground tabular-nums">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          {item(t('catalogInput'), input)}
+          {item(t('bwOutput'), output)}
+        </div>
+        <span className="text-xs">{t('catalogMillion')}</span>
+      </div>
+      {(read !== input || write !== input) && (
+        <div className="flex flex-wrap gap-x-3 text-xs">
+          {read === write ? (
+            item(t('catalogCache'), read)
+          ) : (
+            <>
+              {read !== input && item(t('bwRead'), read)}
+              {write !== input && item(t('bwWrite'), write)}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
