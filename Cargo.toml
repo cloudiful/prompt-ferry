@@ -1,6 +1,6 @@
 [workspace]
-members = [".", "tools/db-init", "crates/prompt-ferry-upstream-presets", "crates/prompt-ferry-redact", "crates/prompt-ferry-runtime-env", "crates/prompt-ferry-redact-upstream"]
-default-members = [".", "tools/db-init", "crates/prompt-ferry-upstream-presets", "crates/prompt-ferry-redact", "crates/prompt-ferry-runtime-env", "crates/prompt-ferry-redact-upstream"]
+members = [".", "tools/db-init", "crates/prompt-ferry-upstream-presets", "crates/prompt-ferry-redact", "crates/prompt-ferry-runtime-env", "crates/prompt-ferry-redact-upstream", "crates/prompt-ferry-web-assets"]
+default-members = [".", "tools/db-init", "crates/prompt-ferry-upstream-presets", "crates/prompt-ferry-redact", "crates/prompt-ferry-runtime-env", "crates/prompt-ferry-redact-upstream", "crates/prompt-ferry-web-assets"]
 
 [package]
 name = "prompt-ferry"
@@ -27,7 +27,14 @@ path = "src/bin/export-openapi.rs"
 
 [features]
 default = ["embedded-frontend"]
-embedded-frontend = ["dep:include_dir"]
+embedded-frontend = ["dep:include_dir", "dep:prompt-ferry-web-assets"]
+
+[package.metadata.native-release]
+frontend-in-binary = true
+
+[dependencies.prompt-ferry-web-assets]
+path = "crates/prompt-ferry-web-assets"
+optional = true
 
 [dependencies]
 anyhow = "1.0.104"

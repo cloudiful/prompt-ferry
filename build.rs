@@ -10,6 +10,7 @@
 use std::path::Path;
 
 fn main() {
+    println!("cargo::rerun-if-changed=build.rs");
     #[cfg(feature = "embedded-frontend")]
     ensure_dist();
 }
@@ -18,10 +19,15 @@ fn main() {
 fn ensure_dist() {
     let dist = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("frontend/dist");
-    if dist.is_dir() {
-        return;
-    }
     std::fs::create_dir_all(&dist)
         .unwrap_or_else(|error| panic!("failed to create {}: {error}", dist.display()));
-    println!("cargo::rerun-if-changed=frontend/dist");
+    let mut entries = dist.read_dir().expect("read frontend/dist");
+    if entries.next().is_none() {
+        let marker = dist.join(".rebuild-on-vite-clean");
+        match std::fs::File::create_new(&marker) {
+            Ok(_) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(error) => panic!("failed to create {}: {error}", marker.display()),
+        }
+    }
 }
