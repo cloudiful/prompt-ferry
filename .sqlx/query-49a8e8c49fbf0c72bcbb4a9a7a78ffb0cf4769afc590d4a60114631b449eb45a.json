@@ -112,6 +112,17 @@
             "name": "cache_write"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "per_hour",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "model_prices",
+            "name": "per_hour"
+          }
+        }
       }
     ],
     "parameters": {
@@ -127,6 +138,7 @@
       false,
       false,
       false,
+      true,
       true,
       true,
       true,

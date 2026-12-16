@@ -67,7 +67,8 @@ pub use routes::{
     normalize_request_windows, parse_stored_windows, resolve_model_route,
     resolve_model_route_with_fallback, schedule_unavailable_message, snapshot_keys, storage_value,
     stored_is_active_at, summarize_effective_stored, summarize_stored, summarize_windows,
-    update_model_endpoint_rule, worker_local_hhmm_now, worker_local_minutes_now,
+    update_model_endpoint_rule, winning_model_route, worker_local_hhmm_now,
+    worker_local_minutes_now,
 };
 pub use routing_state::{
     clear_conversation_endpoint_key_override, delete_conversation_endpoint_override,

@@ -24,17 +24,6 @@ fn million(n: i64) -> String {
     decimal(n, 3)
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ModelRate {
-    model: String,
-    mode: String,
-    per_call: Option<String>,
-    input: Option<String>,
-    output: Option<String>,
-    cache_read: Option<String>,
-    cache_write: Option<String>,
-}
 impl ModelRate {
     fn parse(&self) -> anyhow::Result<Rates> {
         use pricing::parse_per_million as parse;
@@ -43,17 +32,25 @@ impl ModelRate {
             self.per_call.as_deref(),
             self.input.as_deref(),
             self.output.as_deref(),
+            self.per_hour.as_deref(),
         ) {
-            ("per_call", Some(n), None, None)
+            ("per_hour", None, None, None, Some(n))
+                if self.cache_read.is_none() && self.cache_write.is_none() =>
+            {
+                Ok(Rates::PerHour {
+                    per_hour: pricing::parse_rmb(n)?,
+                })
+            }
+            ("per_call", Some(n), None, None, None)
                 if self.cache_read.is_none() && self.cache_write.is_none() =>
             {
                 Ok(Rates::PerCall {
                     per_call: pricing::parse_rmb(n)?,
                 })
             }
-            ("tokens", None, Some(i), Some(o)) => Ok(Rates::Tokens {
+            ("tokens", None, Some(i), o, None) => Ok(Rates::Tokens {
                 input: parse(i)?,
-                output: parse(o)?,
+                output: parse(o.unwrap_or("0"))?,
                 cache_read: self.cache_read.as_deref().map(parse).transpose()?,
                 cache_write: self.cache_write.as_deref().map(parse).transpose()?,
             }),
@@ -67,18 +64,23 @@ pub struct PriceVersion {
     time: String,
     rate: ModelRate,
 }
-impl From<pricing::Price> for PriceVersion {
+impl From<pricing::Price> for ModelRate {
     fn from(p: pricing::Price) -> Self {
         let mut rate = ModelRate {
             model: p.model,
             mode: "per_call".into(),
             per_call: None,
+            per_hour: None,
             input: None,
             output: None,
             cache_read: None,
             cache_write: None,
         };
         match p.rates {
+            Rates::PerHour { per_hour } => {
+                rate.mode = "per_hour".into();
+                rate.per_hour = Some(rmb(per_hour));
+            }
             Rates::PerCall { per_call } => rate.per_call = Some(rmb(per_call)),
             Rates::Tokens {
                 input,
@@ -93,10 +95,15 @@ impl From<pricing::Price> for PriceVersion {
                 rate.cache_write = cache_write.map(million);
             }
         }
+        rate
+    }
+}
+impl From<pricing::Price> for PriceVersion {
+    fn from(p: pricing::Price) -> Self {
         Self {
             version: p.version_id.to_string(),
             time: p.created_at.to_rfc3339(),
-            rate,
+            rate: p.into(),
         }
     }
 }
@@ -107,6 +114,7 @@ pub struct CostDetail {
     shortfall: Option<String>,
     collected: Option<String>,
     reason: Option<String>,
+    audio_seconds: Option<String>,
     ordinary_input: Option<i64>,
     output: Option<i64>,
     cache_read: Option<i64>,
@@ -121,6 +129,7 @@ fn cost(price: &Value, d: &Value) -> anyhow::Result<CostDetail> {
         shortfall: d["shortfall"].as_i64().map(rmb),
         collected: d["collected"].as_i64().map(rmb),
         reason: d["reason"].as_str().map(str::to_owned),
+        audio_seconds: d["audio_seconds"].as_str().map(str::to_owned),
         ordinary_input: m["ordinary_input"].as_i64(),
         output: m["output"].as_i64(),
         cache_read: m["cache_read"].as_i64(),

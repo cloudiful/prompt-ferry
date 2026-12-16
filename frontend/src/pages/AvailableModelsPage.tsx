@@ -19,7 +19,35 @@ import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { useSessionStore } from '@/lib/session'
 import { meListModelsOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
-import type { AvailableModelsResponse } from '@/generated/admin-api'
+import type {
+  AvailableModel,
+  AvailableModelsResponse,
+} from '@/generated/admin-api'
+import { Rate } from '@/components/wallet/Details'
+
+function PublicModel({ model }: { model: AvailableModel }) {
+  return (
+    <div className="break-all whitespace-normal font-medium">
+      {model.id}
+      {model.name !== model.id && (
+        <div className="text-muted-foreground">{model.name}</div>
+      )}
+    </div>
+  )
+}
+function Routes({ model }: { model: AvailableModel }) {
+  return (
+    <div className="break-all whitespace-normal">
+      {model.upstream_models.map((name) => (
+        <div key={name}>{name}</div>
+      ))}
+    </div>
+  )
+}
+function Price({ model }: { model: AvailableModel }) {
+  const { t } = useLocale()
+  return model.rate ? <Rate rate={model.rate} /> : t('bwFree')
+}
 
 export function AvailableModelsPage() {
   const { t } = useLocale()
@@ -81,27 +109,18 @@ export function AvailableModelsPage() {
     () => [
       {
         id: 'id',
-        header: t('id'),
-        cell: ({ row }) => (
-          <span
-            className="block max-w-[20rem] truncate"
-            title={row.original.id}
-          >
-            {row.original.id}
-          </span>
-        ),
+        header: t('bwPublic'),
+        cell: ({ row }) => <PublicModel model={row.original} />,
       },
       {
-        id: 'name',
-        header: t('name'),
-        cell: ({ row }) => (
-          <span
-            className="block max-w-[24rem] truncate"
-            title={row.original.name}
-          >
-            {row.original.name}
-          </span>
-        ),
+        id: 'routes',
+        header: t('bwCandidates'),
+        cell: ({ row }) => <Routes model={row.original} />,
+      },
+      {
+        id: 'price',
+        header: t('bwPrice'),
+        cell: ({ row }) => <Price model={row.original} />,
       },
     ],
     [t],
@@ -135,6 +154,18 @@ export function AvailableModelsPage() {
           getRowId={(model) => model.id}
           label={t('availableModels')}
           loading={query.isPending}
+          renderCard={(model) => (
+            <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
+              <PublicModel model={model} />
+              <div>
+                <span className="text-xs text-muted-foreground">
+                  {t('bwCandidates')}
+                </span>
+                <Routes model={model} />
+              </div>
+              <Price model={model} />
+            </article>
+          )}
         />
       </div>
       <TablePagination

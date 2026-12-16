@@ -6,6 +6,9 @@ use crate::usage::TokenUsage;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Rates {
+    PerHour {
+        per_hour: i64,
+    },
     PerCall {
         per_call: i64,
     },
@@ -62,6 +65,7 @@ pub fn parse_per_million(text: &str) -> Result<i64> {
 impl Rates {
     pub(super) fn effective(self) -> Result<[i64; 4]> {
         let rates = match self {
+            Self::PerHour { per_hour } => [per_hour, 0, 0, 0],
             Self::PerCall { per_call } => [per_call, 0, 0, 0],
             Self::Tokens {
                 input,
@@ -83,8 +87,23 @@ impl Rates {
         Ok(self.effective()? == [0; 4])
     }
 
-    pub fn calculate(self, usage: &TokenUsage) -> Result<Option<Charge>> {
+    pub fn calculate(
+        self,
+        usage: &TokenUsage,
+        audio: super::AudioDuration,
+    ) -> Result<Option<Charge>> {
         let rates = self.effective()?;
+        if let Self::PerHour { per_hour } = self {
+            let super::AudioDuration::Micros(us) = audio else {
+                return Ok(None);
+            };
+            ensure!(us > 0, "invalid duration");
+            let amount = (i128::from(us) * i128::from(per_hour) + 1_800_000_000) / 3_600_000_000;
+            return Ok(Some(Charge {
+                amount: i64::try_from(amount)?.max(i64::from(per_hour > 0)),
+                meters: None,
+            }));
+        }
         if matches!(self, Self::PerCall { .. }) || rates == [0; 4] {
             return Ok(Some(Charge {
                 amount: rates[0],

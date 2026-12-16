@@ -40,9 +40,13 @@ pub(in crate::worker::runtime) async fn process_request(
         request_ctx.request_id,
         request_ctx.created_at,
     );
+    let mut json_transcription = false;
     if crate::audio_transcriptions::is_path(&request.path) {
         match crate::audio_transcriptions::parse(&request.headers, &request.body) {
-            Ok(parsed) => request_ctx.request_model = Some(parsed.model.to_string()),
+            Ok(parsed) => {
+                json_transcription = parsed.json_response;
+                request_ctx.request_model = Some(parsed.model.to_string());
+            }
             Err(err) => {
                 return Box::pin(respond_with_local_error(
                     services,
@@ -94,6 +98,7 @@ pub(in crate::worker::runtime) async fn process_request(
         .await;
     }
 
+    use super::super::billing::Payment;
     let rejection = match request_ctx
         .request_model
         .as_deref()
@@ -105,22 +110,29 @@ pub(in crate::worker::runtime) async fn process_request(
             "missing_model",
             "A public model is required",
         )),
-        Some(model) => match Box::pin(services.admit_payment(&request_ctx, model)).await {
-            Ok(true) => None,
-            Ok(false) => Some((
-                StatusCode::PAYMENT_REQUIRED,
-                "insufficient_balance",
-                "Insufficient available wallet balance",
-            )),
-            Err(error) => {
-                tracing::error!(%error,request_id=%request_ctx.request_id,"wallet admission failed");
-                Some((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "billing_unavailable",
-                    "Billing unavailable",
-                ))
+        Some(model) => {
+            match Box::pin(services.admit_payment(&request_ctx, model, json_transcription)).await {
+                Ok(Payment::Accepted) => None,
+                Ok(Payment::Unsupported) => Some((
+                    StatusCode::BAD_REQUEST,
+                    "hourly_transcription_required",
+                    "Hourly pricing requires audio transcription with json or verbose_json output",
+                )),
+                Ok(Payment::Denied) => Some((
+                    StatusCode::PAYMENT_REQUIRED,
+                    "insufficient_balance",
+                    "Insufficient available wallet balance",
+                )),
+                Err(error) => {
+                    tracing::error!(%error,request_id=%request_ctx.request_id,"wallet admission failed");
+                    Some((
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "billing_unavailable",
+                        "Billing unavailable",
+                    ))
+                }
             }
-        },
+        }
     };
     if let Some((status, code, message)) = rejection {
         return Box::pin(respond_with_local_error(

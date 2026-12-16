@@ -84,7 +84,7 @@ async fn run_realtime_session(
     services: &RuntimeServices,
 ) -> anyhow::Result<()> {
     let state = services.admin_state().context("pricing unavailable")?;
-    if crate::db::wallet::settlement::paid_price(&state.pool, &request.model)
+    if crate::db::wallet::settlement::restricted_realtime_price(&state.pool, &request.model)
         .await
         .map_err(|_| anyhow!("missing model or pricing unavailable"))?
         .is_some()
