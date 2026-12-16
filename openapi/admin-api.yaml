@@ -7587,6 +7587,10 @@ components:
             Canonical MCP provider preset id for the row's server
             (`context7`/`firecrawl`/`minimax`); `None` for AI rows and for
             generic/legacy MCP servers.
+        spend_rmb:
+          type:
+          - string
+          - 'null'
         status:
           type:
           - integer

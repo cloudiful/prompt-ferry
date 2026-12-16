@@ -17,6 +17,7 @@ pub struct RequestRecordRedactionSummary {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RequestRecordListRow {
+    pub spend_rmb: Option<String>,
     pub record_id: i64,
     pub request_id: Uuid,
     pub request_category: RequestRecordCategory,
