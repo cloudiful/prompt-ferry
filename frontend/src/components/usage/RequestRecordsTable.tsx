@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react'
+import { formatRequestSpend } from './spend'
 import {
   ArrowDown,
   ArrowUp,
@@ -264,6 +265,15 @@ export function RequestRecordsTable({
         cell: ({ row }) => (
           <span className="whitespace-nowrap">
             {`${formatUsageTokenQuantity(row.original.total_tokens, locale)} · ${formatUsagePercent(row.original.cache_rate)}`}
+          </span>
+        ),
+      },
+      {
+        id: 'spend',
+        header: t('spend'),
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap tabular-nums">
+            {formatRequestSpend(row.original.spend_rmb)}
           </span>
         ),
       },

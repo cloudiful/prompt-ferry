@@ -1911,6 +1911,7 @@ export type RequestRecordListRow = {
      * generic/legacy MCP servers.
      */
     server_provider_kind?: string | null;
+    spend_rmb?: string | null;
     status?: number | null;
     storage_sanitized: boolean;
     storage_sanitized_nul_count: number;

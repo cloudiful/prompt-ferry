@@ -24,6 +24,13 @@ SELECT
     rr.input_tokens,
     rr.output_tokens,
     rr.total_tokens,
+    CASE WHEN rr.request_category = 'ai' THEN (
+        SELECT (-wl.delta::numeric * 0.000000001)::text
+        FROM wallet_ledger wl
+        WHERE wl.request_id = rr.request_id
+          AND wl.user_id = rr.user_id
+          AND wl.kind = 'consumption'
+    ) END AS spend_rmb,
     rr.cached_tokens,
     rr.cache_read_tokens,
     rr.cache_write_tokens,
