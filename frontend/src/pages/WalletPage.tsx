@@ -8,6 +8,7 @@ import {
 } from '@/components/shared/DataTable'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { walletMoney } from '@/components/wallet/money'
 import { Details } from '@/components/wallet/Details'
 import { UserMenu, UserActions } from '@/components/wallet/UserMenu'
 import { Statement } from '@/components/wallet/Statement'
@@ -27,15 +28,6 @@ import { useLocale } from '@/lib/i18n'
 
 export function WalletPage() {
   return <Statement />
-}
-
-function listBalance(value: string) {
-  const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
-  const cents =
-    BigInt(whole + fraction.padEnd(2, '0').slice(0, 2)) +
-    (fraction.charAt(2) >= '5' ? 1n : 0n)
-  const digits = cents.toString().padStart(3, '0')
-  return `${value.startsWith('-') && cents !== 0n ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
 
 function Users() {
@@ -67,7 +59,7 @@ function Users() {
       header: t('bwBalance'),
       cell: ({ row }) => (
         <span className="tabular-nums">
-          ¥{listBalance(row.original.balance)}
+          {walletMoney(row.original.balance, 'list')}
         </span>
       ),
     },
@@ -94,7 +86,7 @@ function Users() {
                 <div className="grid min-w-0 gap-1">
                   {name(r)}
                   <strong className="break-all tabular-nums">
-                    ¥{listBalance(r.balance)}
+                    {walletMoney(r.balance, 'list')}
                   </strong>
                 </div>
                 <ChevronRight className="size-4 shrink-0" />
