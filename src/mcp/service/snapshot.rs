@@ -22,12 +22,13 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
     server: &McpServer,
 ) -> anyhow::Result<ServerCatalogSnapshot> {
     let timeout = Duration::from_millis(server.timeout_ms.max(100) as u64);
-    tokio::time::timeout(timeout, async {
+    let deadline = tokio::time::Instant::now() + timeout;
+    tokio::time::timeout_at(deadline, async {
         if server.transport == "builtin_minimax" {
             return Ok(crate::mcp::builtin::catalog());
         }
         let client = transport::connect(storage, server, None).await?;
-        let result = async {
+        let result = tokio::time::timeout_at(deadline, async {
             let capabilities = client
                 .peer()
                 .peer_info()
@@ -83,8 +84,9 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
                 resource_templates,
                 prompts,
             })
-        }
-        .await;
+        })
+        .await
+        .map_err(|_| rmcp::ServiceError::Timeout { timeout })?;
         let cancel_result = client.cancel().await.context("failed to close mcp client");
         match (result, cancel_result) {
             (Ok(snapshot), Ok(_)) => Ok(snapshot),
