@@ -26,8 +26,56 @@ import {
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { useLocale } from '@/lib/i18n'
 
+import { CopyButton } from '@cloudiful/ui/feedback'
+import { HeaderActions } from '@/components/layout/HeaderActions'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
+import { useSessionStore } from '@/lib/session'
+
 export function WalletPage() {
-  return <Statement />
+  const { t } = useLocale()
+  const userId = useSessionStore((state) => state.me?.user_id)
+  const epoch = useSessionStore((state) => state.epoch)
+  return (
+    <>
+      {userId !== undefined && Number.isSafeInteger(userId) && (
+        <HeaderActions>
+          <Dialog key={epoch}>
+            <DialogTrigger asChild>
+              <Button size="sm">{t('bwTopUp')}</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-sm">
+              <DialogHeader className="text-left">
+                <DialogTitle>{t('bwTopUp')}</DialogTitle>
+                <DialogDescription>{t('bwTopUpGuide')}</DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="grid gap-1">
+                  {t('bwYourId')}
+                  <strong className="select-all font-mono">{userId}</strong>
+                </div>
+                <CopyButton
+                  value={String(userId)}
+                  labels={{
+                    idle: t('bwCopyId'),
+                    copied: t('copyDone'),
+                    failed: t('copyFailed'),
+                  }}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        </HeaderActions>
+      )}
+      <Statement />
+    </>
+  )
 }
 
 function Users() {
