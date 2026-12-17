@@ -35,9 +35,7 @@ jobs:
       runtime_expose: "8787"
       inline_cache_tag: latest-amd64
 
-  mirror-ghcr:
+  mirror-hub:
     needs: build-and-publish
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build-and-publish.result == 'success'
-    uses: actions/workflows/.forgejo/workflows/docker-ghcr.yml@main
-    secrets:
-      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+    uses: actions/workflows/.forgejo/workflows/docker-hub.yml@main
