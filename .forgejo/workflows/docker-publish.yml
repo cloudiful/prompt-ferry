@@ -34,4 +34,10 @@ jobs:
       runtime_packages: '["bash"]'
       runtime_expose: "8787"
       inline_cache_tag: latest-amd64
-      publish_latest: "false"
+
+  mirror-ghcr:
+    needs: build-and-publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build-and-publish.result == 'success'
+    uses: actions/workflows/.forgejo/workflows/docker-ghcr.yml@main
+    secrets:
+      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
