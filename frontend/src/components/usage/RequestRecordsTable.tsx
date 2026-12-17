@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { useTable } from '@tanstack/react-table'
 import { EmptyState, LoadingState, ErrorState } from '@cloudiful/ui/feedback'
-import { DataTableView, TablePagination } from '@cloudiful/ui/table'
+import { DataTableView, ListLayout, TablePagination } from '@cloudiful/ui/table'
 import type { RequestRecordListRow } from '@/generated/admin-api'
 import {
   dataTableFeatures,
@@ -54,7 +54,7 @@ type RequestRecordsTableProps = {
   rows: number
   sortField: string
   sortOrder: UsageSortOrder
-  total: number
+  total: number | undefined
 }
 
 const COLUMN_WIDTHS: Record<string, string> = {
@@ -358,9 +358,26 @@ export function RequestRecordsTable({
   }
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-3">
+    <ListLayout
+      pagination={
+        <TablePagination
+          hideSinglePageNavigation
+          hideWhenEmpty
+          total={total}
+          className="border-t px-3"
+          label={t('paginationPageCurrent', { page: currentPage })}
+          labels={labels}
+          onPageChange={(index) => onPage(index * rows, rows)}
+          onPageSizeChange={(size) => onPage(0, size)}
+          pageCount={Math.ceil((total ?? 0) / rows)}
+          pageIndex={Math.floor(first / rows)}
+          pageSize={rows}
+          pageSizeOptions={USAGE_PAGE_SIZE_OPTIONS}
+        />
+      }
+    >
       <DataTableView
-        className="pf-data-table"
+        fill
         loadingContent={
           <LoadingState density="compact">{t('loading')}</LoadingState>
         }
@@ -388,19 +405,7 @@ export function RequestRecordsTable({
           className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
         }}
       />
-      <TablePagination
-        hideSinglePageNavigation
-        className="border-t px-3"
-        label={t('paginationPageCurrent', { page: currentPage })}
-        labels={labels}
-        onPageChange={(index) => onPage(index * rows, rows)}
-        onPageSizeChange={(size) => onPage(0, size)}
-        pageCount={Math.ceil(total / rows)}
-        pageIndex={Math.floor(first / rows)}
-        pageSize={rows}
-        pageSizeOptions={USAGE_PAGE_SIZE_OPTIONS}
-      />
-    </div>
+    </ListLayout>
   )
 }
 
