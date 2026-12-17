@@ -263,7 +263,7 @@ export function UsagePage() {
   })
 
   const records = recordsQuery.data?.records ?? []
-  const total = recordsQuery.data?.total ?? 0
+  const total = recordsQuery.data?.total
   const currentFirst = recordsQuery.data?.first ?? first
   const currentRows = recordsQuery.data?.rows ?? rows
   const facets = facetsQuery.data ?? emptyUsageFacets()
@@ -774,7 +774,7 @@ export function UsagePage() {
   return (
     <section
       aria-label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
-      className="grid min-w-0 grid-cols-1 gap-3"
+      className={mode === 'records' ? 'h-full min-h-0 min-w-0' : 'grid min-w-0 grid-cols-1 gap-3'}
       data-foundation-route-id={
         category === 'ai' ? 'R-USAGE-AI' : 'R-USAGE-MCP'
       }
@@ -824,7 +824,7 @@ export function UsagePage() {
           scope={scope}
         />
       ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-3">
+        <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3">
           <RequestRecordsToolbar
             appliedCount={advancedCount}
             category={category}
