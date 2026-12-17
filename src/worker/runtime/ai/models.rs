@@ -13,8 +13,10 @@ use anyhow::{Context, anyhow};
 use chrono::Utc;
 use futures::StreamExt;
 use reqwest::{Client, StatusCode};
-use std::{collections::HashSet, time::Instant};
+use std::time::Instant;
 use tracing::warn;
+
+mod catalog;
 
 pub(super) struct ModelsRequestContext<'a> {
     pub(super) state: &'a AdminState,
@@ -63,8 +65,12 @@ pub(super) async fn process_models_request(
         return Err(anyhow!("route not found"));
     }
 
-    let mut merged = Vec::<serde_json::Value>::new();
-    let mut seen_ids = HashSet::<String>::new();
+    let candidates = if anthropic {
+        Vec::new()
+    } else {
+        db::model_route_candidates(&state.pool, user_id).await?
+    };
+    let mut catalog = catalog::Catalog::new(&routes);
     let mut success = false;
     let mut last_error_status = StatusCode::BAD_GATEWAY;
     let mut last_error_body = String::new();
@@ -81,21 +87,23 @@ pub(super) async fn process_models_request(
         })
         .collect::<Vec<_>>();
 
-    let mut requests = futures::stream::iter(catalog_requests.into_iter().map(|(route, url)| {
-        let client = client.clone();
-        // Issue #1052 P1: an OpenCode endpoint answers the catalog read only
-        // with a routing session, so the client model listing carries the
-        // caller's own session or the request's stable one.
-        let session = resolve_opencode_session(request_headers, None, request_id);
-        async move {
-            let request = catalog_request(&client, &route, &url, request_headers, &session);
-            let response = request.send().await;
-            (route, response)
-        }
-    }))
+    let mut requests = futures::stream::iter(catalog_requests.into_iter().enumerate().map(
+        |(index, (route, url))| {
+            let client = client.clone();
+            // Issue #1052 P1: an OpenCode endpoint answers the catalog read only
+            // with a routing session, so the client model listing carries the
+            // caller's own session or the request's stable one.
+            let session = resolve_opencode_session(request_headers, None, request_id);
+            async move {
+                let request = catalog_request(&client, &route, &url, request_headers, &session);
+                let response = request.send().await;
+                (index, route, response)
+            }
+        },
+    ))
     .buffer_unordered(8);
 
-    while let Some((route, response)) = requests.next().await {
+    while let Some((index, route, response)) = requests.next().await {
         let response = match response {
             Ok(response) => response,
             Err(err) => {
@@ -115,21 +123,23 @@ pub(super) async fn process_models_request(
             continue;
         }
         success = true;
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body)
-            && let Some(items) = value.get("data").and_then(serde_json::Value::as_array)
+        if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&body)
+            && let Some(items) = value
+                .get_mut("data")
+                .and_then(serde_json::Value::as_array_mut)
         {
-            for item in items {
-                let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
-                    continue;
-                };
-                if seen_ids.insert(id.to_string()) {
-                    merged.push(item.clone());
-                }
+            for item in items.drain(..) {
+                catalog.insert(route.route_id, index, item);
             }
         }
     }
 
-    if !success {
+    let whitelist = !anthropic
+        && state
+            .model_route_whitelist_enabled
+            .load(std::sync::atomic::Ordering::SeqCst);
+    let merged = catalog.discover(&candidates, whitelist, db::worker_local_minutes_now());
+    if !success && merged.is_empty() {
         let body = if anthropic {
             serde_json::json!({
                 "type": "error",
@@ -215,11 +225,6 @@ pub(super) async fn process_models_request(
         return Ok(());
     }
 
-    merged.sort_by(|left, right| {
-        left.get("id")
-            .and_then(serde_json::Value::as_str)
-            .cmp(&right.get("id").and_then(serde_json::Value::as_str))
-    });
     let body = if anthropic {
         let data = merged
             .into_iter()

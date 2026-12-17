@@ -177,7 +177,7 @@ on every release commit.
 
 ## Pull Requests
 
-Keep changes focused and include unit regression coverage for behavior changes.
+Keep changes focused.
 Run `cargo fmt --all -- --check`, `bash scripts/ci/run-tests.sh`, and the
 frontend typecheck/build before opening a pull request. Never include real
 credentials, provider keys, private URLs, or local filesystem paths in source,
