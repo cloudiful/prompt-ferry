@@ -46,6 +46,11 @@ fn logging_layer(level: &str) -> impl Layer<Registry> + Send + Sync {
         }))
 }
 
+#[tokio::main]
+pub async fn run() -> anyhow::Result<()> {
+    run_cli().await
+}
+
 pub async fn run_cli() -> anyhow::Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()

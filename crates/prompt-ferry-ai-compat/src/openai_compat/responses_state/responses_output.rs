@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) fn output_items_to_assistant_message(
+pub fn output_items_to_assistant_message(
     output_items: &[Value],
     fallback: Option<&Value>,
 ) -> Result<Value, CompatError> {
@@ -79,15 +79,11 @@ pub(crate) fn output_items_to_assistant_message(
     Ok(Value::Object(message))
 }
 
-pub(crate) fn assistant_message_to_output_items(
-    message: &Value,
-) -> Result<Vec<Value>, CompatError> {
+pub fn assistant_message_to_output_items(message: &Value) -> Result<Vec<Value>, CompatError> {
     chat_output_items_from_message(message)
 }
 
-pub(crate) fn extract_output_items_from_responses_value(
-    value: &Value,
-) -> Result<Vec<Value>, CompatError> {
+pub fn extract_output_items_from_responses_value(value: &Value) -> Result<Vec<Value>, CompatError> {
     Ok(value
         .get("output")
         .and_then(Value::as_array)
@@ -95,7 +91,7 @@ pub(crate) fn extract_output_items_from_responses_value(
         .unwrap_or_default())
 }
 
-pub(crate) fn persisted_artifact(
+pub fn persisted_artifact(
     assistant_message: Option<Value>,
     output_items: Vec<Value>,
 ) -> Option<(Value, bool, bool)> {
@@ -154,7 +150,7 @@ fn sync_tool_calls_with_output_items(
     assistant_message
 }
 
-pub(crate) fn persisted_output_items(message_json: &Value) -> Result<Vec<Value>, CompatError> {
+pub fn persisted_output_items(message_json: &Value) -> Result<Vec<Value>, CompatError> {
     if let Some(version) = message_json.get("version").and_then(Value::as_i64)
         && version == 1
     {
@@ -167,7 +163,7 @@ pub(crate) fn persisted_output_items(message_json: &Value) -> Result<Vec<Value>,
     assistant_message_to_output_items(message_json)
 }
 
-pub(crate) fn responses_stream_output_items(chunks: &[Value]) -> Result<Vec<Value>, CompatError> {
+pub fn responses_stream_output_items(chunks: &[Value]) -> Result<Vec<Value>, CompatError> {
     let mut output_by_index = HashMap::<usize, Value>::new();
     let mut completed_output = None;
     for value in chunks {

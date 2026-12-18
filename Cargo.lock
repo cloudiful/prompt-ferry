@@ -3211,6 +3211,8 @@ dependencies = [
  "hyper",
  "include_dir",
  "ipnet",
+ "prompt-ferry-ai-compat",
+ "prompt-ferry-entities",
  "prompt-ferry-redact",
  "prompt-ferry-redact-upstream",
  "prompt-ferry-runtime-env",
@@ -3247,6 +3249,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "prompt-ferry-ai-compat"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "http",
+ "serde_json",
+ "sha2 0.11.1",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "prompt-ferry-db-init"
 version = "0.1.0"
 dependencies = [
@@ -3255,6 +3269,13 @@ dependencies = [
  "prompt-ferry",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "prompt-ferry-entities"
+version = "0.1.0"
+dependencies = [
+ "sea-orm",
 ]
 
 [[package]]

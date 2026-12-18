@@ -11,7 +11,7 @@ pub(crate) fn extract_reasoning_text(value: &Value) -> String {
     }
 }
 
-pub(crate) fn reasoning_details_from_text(text: &str) -> Value {
+pub fn reasoning_details_from_text(text: &str) -> Value {
     Value::Array(vec![json!({
         "text": text,
     })])
@@ -41,7 +41,7 @@ pub(crate) fn extract_chat_delta_reasoning_text(value: &Value) -> String {
         .join("")
 }
 
-pub(crate) fn extract_text(value: &Value) -> String {
+pub fn extract_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().map(extract_text).collect::<Vec<_>>().join(""),

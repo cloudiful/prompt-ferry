@@ -17,7 +17,7 @@ fn is_present_encrypted_content(value: Option<&Value>) -> bool {
 
 /// Strip legacy echoes and opaque upstream blobs for self-summarization.
 /// Returns true when a nonblank blob was present.
-pub(crate) fn strip_encrypted_content_for_compact(item: &mut Value) -> bool {
+pub fn strip_encrypted_content_for_compact(item: &mut Value) -> bool {
     let Some(object) = item.as_object_mut() else {
         return false;
     };
@@ -50,7 +50,7 @@ fn ferry_reasoning_echo_source(value: &Value) -> Option<&str> {
 /// `content[].reasoning_text` is backfilled from the plaintext `summary` when
 /// the echo omitted it. Bodies without a reserved legacy token are borrowed
 /// byte-for-byte, so prefix caches are never disturbed for untouched requests.
-pub(crate) fn restore_reasoning_echoes(body: &[u8]) -> Cow<'_, [u8]> {
+pub fn restore_reasoning_echoes(body: &[u8]) -> Cow<'_, [u8]> {
     let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
         return Cow::Borrowed(body);
     };

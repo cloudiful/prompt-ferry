@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub(crate) fn normalize_response_error(body_text: &str) -> Value {
+pub fn normalize_response_error(body_text: &str) -> Value {
     if let Ok(value) = serde_json::from_str::<Value>(body_text) {
         if value.get("error").is_some() {
             return value;

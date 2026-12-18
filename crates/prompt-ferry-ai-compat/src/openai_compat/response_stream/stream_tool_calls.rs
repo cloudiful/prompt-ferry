@@ -90,6 +90,7 @@ impl ChatResponseStreamAdapter {
                 )?;
                 if repair_status == ToolCallArgumentRepairStatus::Repaired {
                     warn!(
+                        target: "prompt_ferry::openai_compat::response_stream::stream_tool_calls",
                         model = self.model.as_deref().unwrap_or("unknown"),
                         tool_name = state.name.as_deref().unwrap_or(""),
                         streaming = true,

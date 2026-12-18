@@ -29,12 +29,12 @@ pub(crate) fn raw_responses_input_items_from_body(body: &[u8]) -> Result<Vec<Val
     input_items_from_object(&object)
 }
 
-pub(crate) fn validate_raw_responses_request_body(body: &[u8]) -> Result<(), CompatError> {
+pub fn validate_raw_responses_request_body(body: &[u8]) -> Result<(), CompatError> {
     let items = raw_responses_input_items_from_body(body)?;
     validate::validate_raw_responses_passthrough(&items)
 }
 
-pub(crate) fn validate_raw_compact_request_body(body: &[u8]) -> Result<(), CompatError> {
+pub fn validate_raw_compact_request_body(body: &[u8]) -> Result<(), CompatError> {
     validate::validate_raw_compact_request_body(body)
 }
 

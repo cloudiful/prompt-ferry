@@ -3,7 +3,7 @@ pub mod config_revision;
 mod connection;
 pub mod downstream;
 mod endpoints;
-pub mod entities;
+pub use prompt_ferry_entities as entities;
 pub mod gate;
 pub(crate) mod initial_admin;
 mod mcp;

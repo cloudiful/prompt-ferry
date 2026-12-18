@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::extract_text;
 /// Fill missing reasoning summaries while preserving unchanged bodies byte-for-byte.
-pub(crate) fn normalize_responses_reasoning_body(body: Vec<u8>) -> Vec<u8> {
+pub fn normalize_responses_reasoning_body(body: Vec<u8>) -> Vec<u8> {
     let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
         return body;
     };
@@ -21,7 +21,7 @@ fn normalize_responses_reasoning_summaries(value: &mut Value) -> bool {
     }
 }
 
-pub(crate) fn ensure_reasoning_summary(item: &mut Value, fallback_text: Option<&str>) -> bool {
+pub fn ensure_reasoning_summary(item: &mut Value, fallback_text: Option<&str>) -> bool {
     if item.get("type").and_then(Value::as_str) != Some("reasoning") {
         return false;
     }

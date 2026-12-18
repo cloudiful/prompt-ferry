@@ -207,6 +207,7 @@ pub(crate) fn chat_output_items_from_message(message: &Value) -> Result<Vec<Valu
             normalize_tool_call_arguments(&tool_call.name, &tool_call.arguments, &assistant_text)?;
         if repair_status == ToolCallArgumentRepairStatus::Repaired {
             warn!(
+                target: "prompt_ferry::openai_compat::response_items::messages",
                 tool_name = %tool_call.name,
                 streaming = false,
                 "repaired invalid upstream tool call arguments from assistant text"
