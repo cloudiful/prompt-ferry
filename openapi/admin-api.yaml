@@ -1401,6 +1401,18 @@ paths:
           description: Not authenticated
         '403':
           description: Administrator access required
+  /api/v1/admin/openrouter-models:
+    get:
+      tags:
+      - settings
+      operationId: list_openrouter_models
+      responses:
+        '200':
+          description: OpenRouter model catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenRouterCatalogResponse'
   /api/v1/admin/request-records:
     get:
       tags:
@@ -6616,6 +6628,37 @@ components:
           - number
           - 'null'
           format: double
+    OpenRouterCatalogModel:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        context_length:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        id:
+          type: string
+        name:
+          type: string
+    OpenRouterCatalogResponse:
+      type: object
+      required:
+      - automatic
+      - available
+      - models
+      properties:
+        automatic:
+          type: boolean
+        available:
+          type: boolean
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpenRouterCatalogModel'
     OpenRouterSpend:
       type: object
       required:
@@ -8635,6 +8678,10 @@ components:
           type:
           - string
           - 'null'
+        openrouter_model:
+          type:
+          - string
+          - 'null'
         output_modalities:
           type:
           - array
@@ -8654,6 +8701,17 @@ components:
           - boolean
           - 'null'
       additionalProperties: false
+    RouteOpenRouterStatus:
+      type: string
+      enum:
+      - auto_matched
+      - auto_no_match
+      - auto_multiple
+      - manual_matched
+      - manual_missing
+      - disabled
+      - catalog_unavailable
+      - global_disabled
     RoutePreviewDraft:
       type: object
       required:
@@ -8662,6 +8720,10 @@ components:
       properties:
         model_pattern:
           type: string
+        openrouter_model:
+          type:
+          - string
+          - 'null'
         targets:
           type: array
           items:
@@ -8696,6 +8758,14 @@ components:
           type: boolean
         inherited:
           $ref: '#/components/schemas/RouteCapabilities'
+        openrouter_model:
+          type:
+          - string
+          - 'null'
+        openrouter_status:
+          oneOf:
+          - $ref: '#/components/schemas/RouteOpenRouterStatus'
+          - type: 'null'
     RoutePreviewTarget:
       type: object
       required:

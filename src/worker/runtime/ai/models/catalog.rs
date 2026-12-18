@@ -55,11 +55,11 @@ impl Catalog {
             .into_iter()
             .filter_map(|id| {
                 let Some(rule) = db::winning_model_route(candidates, id) else {
-                    return originals
-                        .get(id)
-                        .filter(|_| !whitelist)
-                        .map(|item| self.enrich(id, Some(&item.1)));
+                    return originals.get(id).filter(|_| !whitelist).map(|item| {
+                        self.enrich(id, Some(&item.1), super::metadata::ReferenceMode::Auto)
+                    });
                 };
+                let mode = super::metadata::reference_mode(rule.capability_overrides.as_ref());
                 let mut sources = Vec::new();
                 let mut advertised = false;
                 let mut rewritten = false;
@@ -74,12 +74,17 @@ impl Catalog {
                     let name = upstream.as_deref().unwrap_or(id);
                     rewritten |= name != id;
                     advertised |= models.contains_key(id);
-                    sources.push(self.enrich(name, models.get(name).map(|(_, item)| item)));
+                    sources.push(self.enrich(name, models.get(name).map(|(_, item)| item), mode));
                 }
                 if sources.is_empty() || (rule.model_pattern.contains('*') && !advertised) {
                     return None;
                 }
                 let mut model = merge(id, sources, rewritten);
+                if let super::metadata::ReferenceMode::Manual(reference) = mode
+                    && let Some(metadata) = &self.metadata
+                {
+                    metadata.apply_reference(id, reference, &mut model);
+                }
                 if let Some(entry) = &rule.capability_overrides {
                     super::metadata::apply_fields(id, &mut model, Some(entry), &Value::Null);
                 }
@@ -113,12 +118,22 @@ impl Catalog {
         discovered
     }
 
-    fn enrich(&self, id: &str, item: Option<&Value>) -> Value {
+    fn enrich(
+        &self,
+        id: &str,
+        item: Option<&Value>,
+        mode: super::metadata::ReferenceMode<'_>,
+    ) -> Value {
         let mut model = item.cloned().unwrap_or_else(
             || json!({"id":id,"name":id,"object":"model","owned_by":"prompt-ferry"}),
         );
         if let Some(metadata) = &self.metadata {
-            metadata.apply(id, &mut model);
+            match mode {
+                super::metadata::ReferenceMode::Auto => metadata.apply(id, &mut model),
+                super::metadata::ReferenceMode::Off | super::metadata::ReferenceMode::Manual(_) => {
+                    metadata.apply_legacy(id, &mut model)
+                }
+            }
         }
         model
     }

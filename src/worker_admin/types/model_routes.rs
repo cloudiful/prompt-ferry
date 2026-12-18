@@ -453,6 +453,19 @@ where
     Option::<i32>::deserialize(deserializer).map(Some)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteOpenRouterStatus {
+    AutoMatched,
+    AutoNoMatch,
+    AutoMultiple,
+    ManualMatched,
+    ManualMissing,
+    Disabled,
+    CatalogUnavailable,
+    GlobalDisabled,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ModelRouteTestRequest {
     pub rule_id: Uuid,

@@ -16,6 +16,8 @@ pub struct RoutePreviewRequest {
 pub struct RoutePreviewDraft {
     model_pattern: String,
     targets: Vec<RoutePreviewTarget>,
+    #[serde(default)]
+    openrouter_model: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -36,6 +38,8 @@ pub struct RoutePreviewResponse {
 pub struct RoutePreviewResult {
     inherited: db::RouteCapabilities,
     incomplete: bool,
+    openrouter_model: Option<String>,
+    openrouter_status: Option<RouteOpenRouterStatus>,
 }
 
 struct Source {
@@ -75,6 +79,11 @@ pub(super) async fn preview_model_routes(
     let mut ids = HashMap::<Uuid, bool>::new();
     for route in &mut body.routes {
         if route.model_pattern.len() > 512 {
+            return invalid();
+        }
+        if let Some(model) = route.openrouter_model.as_deref()
+            && db::RouteCapabilities::validate_openrouter_model(model).is_err()
+        {
             return invalid();
         }
         for target in &mut route.targets {
@@ -206,7 +215,10 @@ impl RoutePreviewDraft {
                     .and_then(|c| c.capabilities.get(name)),
             ));
         }
-        result.inherited = preview_capabilities(id, active, metadata);
+        let outcome = preview_capabilities(id, active, metadata, self.openrouter_model.as_deref());
+        result.inherited = outcome.capabilities;
+        result.openrouter_model = outcome.openrouter_model;
+        result.openrouter_status = outcome.openrouter_status;
         result
     }
 }

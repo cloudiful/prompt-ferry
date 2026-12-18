@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
+pub const OPENROUTER_MODEL_OFF: &str = "off";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RouteCapabilities {
@@ -25,6 +27,8 @@ pub struct RouteCapabilities {
     pub prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub openrouter_model: Option<String>,
 }
 
 impl RouteCapabilities {
@@ -32,6 +36,41 @@ impl RouteCapabilities {
         let fields: Self = serde_json::from_value(Value::Object(patch.clone()))?;
         fields.validate().map_err(anyhow::Error::msg)?;
         Ok(fields)
+    }
+
+    pub(crate) fn validate_openrouter_model(value: &str) -> Result<(), &'static str> {
+        if value == OPENROUTER_MODEL_OFF {
+            return Ok(());
+        }
+        if value.len() > 512
+            || value.trim() != value
+            || value.contains(char::is_control)
+            || value.chars().any(char::is_whitespace)
+        {
+            return Err("invalid openrouter model");
+        }
+        let mut segments = value.split('/');
+        let Some(provider) = segments.next() else {
+            return Err("invalid openrouter model");
+        };
+        let Some(model) = segments.next() else {
+            return Err("invalid openrouter model");
+        };
+        let provider = provider.strip_prefix('~').unwrap_or(provider);
+        if segments.next().is_some()
+            || provider.is_empty()
+            || model.is_empty()
+            || !provider
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            || !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'@'))
+            || model.split(':').any(str::is_empty)
+        {
+            return Err("invalid openrouter model");
+        }
+        Ok(())
     }
 
     pub(crate) fn extract(item: &Value) -> Self {
@@ -84,6 +123,7 @@ impl RouteCapabilities {
             output_modalities: modalities("output_modalities", false),
             prompt: price("prompt"),
             completion: price("completion"),
+            openrouter_model: None,
         }
     }
     pub fn storage(&self) -> anyhow::Result<Option<Value>> {

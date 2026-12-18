@@ -18,15 +18,36 @@ use tracing::warn;
 
 mod catalog;
 mod metadata;
+use crate::worker_admin_types::RouteOpenRouterStatus;
 pub(crate) use metadata::Metadata;
+pub(crate) use metadata::openrouter_catalog;
+
+#[derive(Default)]
+pub(crate) struct PreviewCapabilities {
+    pub(crate) capabilities: db::RouteCapabilities,
+    pub(crate) openrouter_model: Option<String>,
+    pub(crate) openrouter_status: Option<RouteOpenRouterStatus>,
+}
 
 pub(crate) fn preview_capabilities(
     id: &str,
     sources: Vec<(&str, Option<&db::RouteCapabilities>)>,
     metadata: Option<&Metadata>,
-) -> db::RouteCapabilities {
-    if sources.is_empty() || id.contains('*') {
-        return Default::default();
+    openrouter_model: Option<&str>,
+) -> PreviewCapabilities {
+    if id.is_empty() || id.contains('*') {
+        return PreviewCapabilities::default();
+    }
+    let mode = metadata::reference_mode_value(openrouter_model);
+    let names = sources.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    if sources.is_empty() {
+        let (openrouter_model, openrouter_status) =
+            preview_openrouter_status(mode, &names, metadata);
+        return PreviewCapabilities {
+            capabilities: Default::default(),
+            openrouter_model,
+            openrouter_status,
+        };
     }
     let rewritten = sources.iter().any(|(name, _)| *name != id);
     let values = sources
@@ -35,12 +56,94 @@ pub(crate) fn preview_capabilities(
             let mut item = serde_json::json!({"id":name});
             metadata::apply_fields(name, &mut item, fields, &serde_json::Value::Null);
             if let Some(metadata) = metadata {
-                metadata.apply(name, &mut item);
+                match mode {
+                    metadata::ReferenceMode::Auto => metadata.apply(name, &mut item),
+                    metadata::ReferenceMode::Off | metadata::ReferenceMode::Manual(_) => {
+                        metadata.apply_legacy(name, &mut item)
+                    }
+                }
             }
             item
         })
         .collect();
-    db::RouteCapabilities::extract(&catalog::merge(id, values, rewritten))
+    let mut merged = catalog::merge(id, values, rewritten);
+    if let metadata::ReferenceMode::Manual(reference) = mode
+        && let Some(metadata) = metadata
+    {
+        metadata.apply_reference(id, reference, &mut merged);
+    }
+    let (openrouter_model, openrouter_status) = preview_openrouter_status(mode, &names, metadata);
+    PreviewCapabilities {
+        capabilities: db::RouteCapabilities::extract(&merged),
+        openrouter_model,
+        openrouter_status,
+    }
+}
+
+fn preview_openrouter_status(
+    mode: metadata::ReferenceMode<'_>,
+    names: &[&str],
+    metadata: Option<&Metadata>,
+) -> (Option<String>, Option<RouteOpenRouterStatus>) {
+    match mode {
+        metadata::ReferenceMode::Off => (None, Some(RouteOpenRouterStatus::Disabled)),
+        metadata::ReferenceMode::Manual(reference) => match metadata {
+            None => (None, Some(RouteOpenRouterStatus::CatalogUnavailable)),
+            Some(metadata) => match metadata.resolve_reference(reference) {
+                metadata::ReferenceLookup::Matched(id) => {
+                    (Some(id), Some(RouteOpenRouterStatus::ManualMatched))
+                }
+                metadata::ReferenceLookup::Missing => {
+                    (None, Some(RouteOpenRouterStatus::ManualMissing))
+                }
+                metadata::ReferenceLookup::Ambiguous => {
+                    (None, Some(RouteOpenRouterStatus::ManualMissing))
+                }
+                metadata::ReferenceLookup::Disabled => {
+                    (None, Some(RouteOpenRouterStatus::GlobalDisabled))
+                }
+                metadata::ReferenceLookup::CatalogUnavailable => {
+                    (None, Some(RouteOpenRouterStatus::CatalogUnavailable))
+                }
+            },
+        },
+        metadata::ReferenceMode::Auto => match metadata {
+            None => (None, Some(RouteOpenRouterStatus::CatalogUnavailable)),
+            Some(metadata) if !metadata.automatic_enabled() => {
+                (None, Some(RouteOpenRouterStatus::GlobalDisabled))
+            }
+            Some(metadata) if !metadata.has_directory() => {
+                (None, Some(RouteOpenRouterStatus::CatalogUnavailable))
+            }
+            Some(metadata) => {
+                let mut matched = std::collections::BTreeSet::new();
+                let mut ambiguous = false;
+                for name in names {
+                    match metadata.resolve_auto(name) {
+                        metadata::ReferenceLookup::Matched(id) => {
+                            matched.insert(id);
+                        }
+                        metadata::ReferenceLookup::Missing => {}
+                        metadata::ReferenceLookup::Ambiguous => ambiguous = true,
+                        metadata::ReferenceLookup::Disabled => {
+                            return (None, Some(RouteOpenRouterStatus::GlobalDisabled));
+                        }
+                        metadata::ReferenceLookup::CatalogUnavailable => {
+                            return (None, Some(RouteOpenRouterStatus::CatalogUnavailable));
+                        }
+                    }
+                }
+                if matched.len() == 1 && !ambiguous {
+                    let id = matched.into_iter().next().expect("one match");
+                    (Some(id), Some(RouteOpenRouterStatus::AutoMatched))
+                } else if matched.len() > 1 || ambiguous {
+                    (None, Some(RouteOpenRouterStatus::AutoMultiple))
+                } else {
+                    (None, Some(RouteOpenRouterStatus::AutoNoMatch))
+                }
+            }
+        },
+    }
 }
 
 pub(super) struct ModelsRequestContext<'a> {

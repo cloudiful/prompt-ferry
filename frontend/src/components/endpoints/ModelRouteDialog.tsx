@@ -9,7 +9,7 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react'
-import { useRef, useState, type ComponentProps } from 'react'
+import { useId, useRef, useState, type ComponentProps } from 'react'
 import type { NativeApi, ProviderEndpoint, User } from '@/generated/admin-api'
 import { createEmptyModelRouteForm } from '@/admin-mappers/forms/model-route'
 import type { ModelRouteForm, ModelRouteTargetForm } from '@/models'
@@ -131,10 +131,15 @@ export function ModelRouteDialog({
   })
   const values = useStore(form.store, (state) => state.values)
   const [draft, setDraft] = useState<CapabilityDraft>({})
-  const preview = useRoutePreview([values], 350)
-  const inherited = preview.data?.[0]?.inherited ?? {}
   const original = initialForm.originalCapabilities ?? {}
+  const reference =
+    draft.openrouter_model !== undefined
+      ? draft.openrouter_model
+      : (original.openrouter_model ?? null)
+  const preview = useRoutePreview([values], 350, [reference])
+  const inherited = preview.data?.[0]?.inherited ?? {}
   const patch = capabilityPatch(draft, original, inherited)
+  const formId = useId()
   const orderedTargets = values.targets
   const drag = useModelRouteTargetDrag(orderedTargets, (targets) =>
     form.setFieldValue('targets', targets),
@@ -261,10 +266,35 @@ export function ModelRouteDialog({
               </span>
             </DialogTitle>
           }
+          footer={
+            <DialogFooter className="w-full">
+              <Button
+                className="text-sm"
+                disabled={savePending}
+                onClick={() =>
+                  selectedTarget ? backToTargets() : onOpenChange(false)
+                }
+                type="button"
+                variant="outline"
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                className="text-sm [&_svg]:size-4"
+                disabled={!canSubmit || savePending || patch.invalid.size > 0}
+                form={formId}
+                type="submit"
+              >
+                {savePending ? <LoaderCircle className="animate-spin" /> : null}
+                {t('save')}
+              </Button>
+            </DialogFooter>
+          }
         >
           <form
             autoComplete="off"
             className="grid min-w-0 gap-4"
+            id={formId}
             noValidate
             onSubmit={(event) => {
               event.preventDefault()
@@ -311,8 +341,8 @@ export function ModelRouteDialog({
                 </>
               ) : (
                 <>
-                  <div className="grid min-w-0 gap-3 sm:grid-cols-[auto_minmax(0,1fr)_14rem_auto] sm:items-end">
-                    <label className="grid gap-1 text-xs font-medium">
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(7rem,auto)_minmax(0,1fr)_minmax(12rem,14rem)_auto] sm:items-end">
+                    <label className="grid min-w-0 gap-1 text-xs font-medium">
                       <span>{t('scope')}</span>
                       <Select
                         onValueChange={(value) => {
@@ -327,7 +357,10 @@ export function ModelRouteDialog({
                         }}
                         value={values.scope}
                       >
-                        <SelectTrigger aria-label={t('scope')}>
+                        <SelectTrigger
+                          aria-label={t('scope')}
+                          className="w-full min-w-0"
+                        >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -344,7 +377,7 @@ export function ModelRouteDialog({
                         {(field) => (
                           <Input
                             aria-label={t('modelPattern')}
-                            className="w-full md:text-sm min-w-0"
+                            className="w-full min-w-0"
                             onChange={(event) =>
                               field.handleChange(event.currentTarget.value)
                             }
@@ -353,59 +386,64 @@ export function ModelRouteDialog({
                         )}
                       </form.Field>
                     </label>
-                    <Select
-                      onValueChange={(value) =>
-                        setPreferredTarget(
-                          value === 'auto' ? null : Number(value),
-                        )
-                      }
-                      value={
-                        preferredTargetIndex < 0
-                          ? 'auto'
-                          : String(preferredTargetIndex)
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label={t('modelRouteNewSessionPreference')}
-                        className="w-full min-w-0"
+                    <label className="grid min-w-0 gap-1 text-xs font-medium">
+                      <span>{t('modelRouteNewSessionPreference')}</span>
+                      <Select
+                        onValueChange={(value) =>
+                          setPreferredTarget(
+                            value === 'auto' ? null : Number(value),
+                          )
+                        }
+                        value={
+                          preferredTargetIndex < 0
+                            ? 'auto'
+                            : String(preferredTargetIndex)
+                        }
                       >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="auto">
-                          {t('modelRouteNewSessionAutomatic')}
-                        </SelectItem>
-                        {orderedTargets.map((target, index) =>
-                          target.enabled ? (
-                            <SelectItem
-                              key={targetKey(target)}
-                              value={String(index)}
-                            >
-                              {target.endpoint_id
-                                ? (endpointOptionFor(target.endpoint_id)
-                                    ?.label ?? target.endpoint_id)
-                                : `${t('target')} ${index + 1}`}
-                              {' · '}
-                              {target.upstream_model?.trim() ||
-                                t('modelRouteTargetInheritedModel')}
-                            </SelectItem>
-                          ) : null,
-                        )}
-                      </SelectContent>
-                    </Select>
-                    <div className="flex items-center gap-2 pb-2">
-                      <span className="text-xs font-medium">{t('status')}</span>
-                      <form.Field name="enabled">
-                        {(field) => (
-                          <Switch
-                            aria-label={t('status')}
-                            checked={field.state.value}
-                            onCheckedChange={(enabled) =>
-                              field.handleChange(enabled === true)
-                            }
-                          />
-                        )}
-                      </form.Field>
+                        <SelectTrigger
+                          aria-label={t('modelRouteNewSessionPreference')}
+                          className="w-full min-w-0"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">
+                            {t('modelRouteNewSessionAutomatic')}
+                          </SelectItem>
+                          {orderedTargets.map((target, index) =>
+                            target.enabled ? (
+                              <SelectItem
+                                key={targetKey(target)}
+                                value={String(index)}
+                              >
+                                {target.endpoint_id
+                                  ? (endpointOptionFor(target.endpoint_id)
+                                      ?.label ?? target.endpoint_id)
+                                  : `${t('target')} ${index + 1}`}
+                                {' · '}
+                                {target.upstream_model?.trim() ||
+                                  t('modelRouteTargetInheritedModel')}
+                              </SelectItem>
+                            ) : null,
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </label>
+                    <div className="grid gap-1 text-xs font-medium">
+                      <span>{t('status')}</span>
+                      <div className="flex h-9 items-center">
+                        <form.Field name="enabled">
+                          {(field) => (
+                            <Switch
+                              aria-label={t('status')}
+                              checked={field.state.value}
+                              onCheckedChange={(enabled) =>
+                                field.handleChange(enabled === true)
+                              }
+                            />
+                          )}
+                        </form.Field>
+                      </div>
                     </div>
                   </div>
                   {values.scope === 'user' ? (
@@ -451,6 +489,7 @@ export function ModelRouteDialog({
                       setDraft,
                       patch,
                       preview,
+                      disabled: savePending,
                     }}
                   />
                   <section
@@ -655,27 +694,6 @@ export function ModelRouteDialog({
                 </>
               )}
             </fieldset>
-            <DialogFooter>
-              <Button
-                className="text-sm"
-                disabled={savePending}
-                onClick={() =>
-                  selectedTarget ? backToTargets() : onOpenChange(false)
-                }
-                type="button"
-                variant="outline"
-              >
-                {t('cancel')}
-              </Button>
-              <Button
-                className="text-sm [&_svg]:size-4"
-                disabled={!canSubmit || savePending || patch.invalid.size > 0}
-                type="submit"
-              >
-                {savePending ? <LoaderCircle className="animate-spin" /> : null}
-                {t('save')}
-              </Button>
-            </DialogFooter>
           </form>
         </DialogFrame>
       </DialogContent>

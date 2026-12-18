@@ -1504,6 +1504,18 @@ export type OpenRouterBalance = {
     total_usage?: number | null;
 };
 
+export type OpenRouterCatalogModel = {
+    context_length?: number | null;
+    id: string;
+    name: string;
+};
+
+export type OpenRouterCatalogResponse = {
+    automatic: boolean;
+    available: boolean;
+    models: Array<OpenRouterCatalogModel>;
+};
+
 export type OpenRouterSpend = {
     daily: number;
     monthly: number;
@@ -2243,14 +2255,18 @@ export type RouteCapabilities = {
     input_modalities?: Array<string> | null;
     max_completion_tokens?: number | null;
     name?: string | null;
+    openrouter_model?: string | null;
     output_modalities?: Array<string> | null;
     prompt?: string | null;
     reasoning?: boolean | null;
     tools?: boolean | null;
 };
 
+export type RouteOpenRouterStatus = 'auto_matched' | 'auto_no_match' | 'auto_multiple' | 'manual_matched' | 'manual_missing' | 'disabled' | 'catalog_unavailable' | 'global_disabled';
+
 export type RoutePreviewDraft = {
     model_pattern: string;
+    openrouter_model?: string | null;
     targets: Array<RoutePreviewTarget>;
 };
 
@@ -2265,6 +2281,8 @@ export type RoutePreviewResponse = {
 export type RoutePreviewResult = {
     incomplete: boolean;
     inherited: RouteCapabilities;
+    openrouter_model?: string | null;
+    openrouter_status?: RouteOpenRouterStatus | null;
 };
 
 export type RoutePreviewTarget = {
@@ -3990,6 +4008,22 @@ export type ListNodesResponses = {
 };
 
 export type ListNodesResponse = ListNodesResponses[keyof ListNodesResponses];
+
+export type ListOpenrouterModelsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/openrouter-models';
+};
+
+export type ListOpenrouterModelsResponses = {
+    /**
+     * OpenRouter model catalog
+     */
+    200: OpenRouterCatalogResponse;
+};
+
+export type ListOpenrouterModelsResponse = ListOpenrouterModelsResponses[keyof ListOpenrouterModelsResponses];
 
 export type ListRequestRecordsData = {
     body?: never;
