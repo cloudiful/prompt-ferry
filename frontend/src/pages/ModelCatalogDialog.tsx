@@ -203,7 +203,6 @@ function CatalogSettings({ close }: { close: () => void }) {
             />
             {t('discoveryAuto')}
           </label>
-          <p className="text-muted-foreground">{t('discoveryHint')}</p>
           <div className="flex flex-wrap items-center gap-2">
             {row ? (
               <Select
