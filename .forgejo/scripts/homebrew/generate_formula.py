@@ -303,6 +303,15 @@ def check_existing_formula(text: str, version: tuple[int, int, int]) -> None:
         )
 
 
+def allows_same_version_sha_refresh(existing: str, generated: str) -> bool:
+    if os.environ.get("OVERWRITE_RELEASE") != "true":
+        return False
+    pattern = r'(?m)^(\s*sha256 ")[0-9a-f]{64}(")$'
+    existing_parts = re.split(pattern, existing)
+    generated_parts = re.split(pattern, generated)
+    return len(generated_parts) > 1 and existing_parts == generated_parts
+
+
 def write_formula(path: Path, text: str) -> None:
     fd, temporary = tempfile.mkstemp(
         dir=path.parent, prefix=".prompt-ferry-", suffix=".rb"
@@ -383,7 +392,9 @@ def main(argv: list[str] | None = None) -> int:
             formula_path = args.tap / FORMULA_PATH
             if formula_path.exists():
                 existing_text = formula_path.read_text(encoding="utf-8")
-                if existing_text != text:
+                if existing_text != text and not allows_same_version_sha_refresh(
+                    existing_text, text
+                ):
                     check_existing_formula(existing_text, version)
             elif not formula_path.parent.is_dir():
                 raise FormulaError(
