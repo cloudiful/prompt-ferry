@@ -1,6 +1,7 @@
 pub mod config_repository;
 pub mod config_revision;
 mod connection;
+pub mod downstream;
 mod endpoints;
 pub mod entities;
 pub mod gate;

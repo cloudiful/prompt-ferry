@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mcp_downstream_grants WHERE issuer=$1 AND user_id=$2 AND id=ANY($3)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9348ec179afdf77b4d8f2dea7704361189f6d2351d7fd00df7cc816afe4b2b5"
+}

@@ -25,10 +25,27 @@ use crate::worker_admin::state::AdminExecutionTracker;
 pub fn router(state: AdminState) -> Router {
     Router::new()
         .nest("/api/v1", api_router(state.clone()))
-        .with_state(state)
+        .with_state(state.clone())
         .merge(crate::web_assets_server::frontend_routes())
         .layer(CorsLayer::permissive())
         .layer(response_compression_layer())
+        .merge(
+            downstream::routes()
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    track_admin_execution,
+                ))
+                .with_state(state),
+        )
+        .layer(middleware::from_fn(|req: Request, next: Next| async move {
+            let consent = req.uri().path().trim_end_matches('/') == "/oauth/consent";
+            let response = next.run(req).await;
+            if consent {
+                downstream::protect(response).await
+            } else {
+                response
+            }
+        }))
 }
 
 fn response_compression_layer() -> CompressionLayer<impl Predicate + Send + 'static> {

@@ -14,6 +14,8 @@ use std::{sync::Arc, time::Duration};
 /// The backend is optional by construction: a deployment without a redirect
 /// base still builds, and only personal OAuth reports the missing setting.
 fn attach_mcp_oauth(state: AdminState, config: &crate::config::WorkerConfig) -> AdminState {
+    let mut state = state;
+    state.downstream_base = config.mcp_oauth_redirect_base.clone();
     let shared_key_missing = config.mcp_oauth_shared_key_missing();
     let mut service = crate::mcp::oauth::McpOAuthService::new(
         state.config_repository.clone(),

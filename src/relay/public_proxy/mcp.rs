@@ -1,4 +1,7 @@
+use crate::mcp::targeting::{downstream_challenge, downstream_origin, downstream_resource};
 use crate::protocol::{BridgeMessage, McpRequestChunk, McpRequestEnd, McpRequestStart};
+use axum::extract::OriginalUri;
+use axum::http::Uri;
 
 use super::super::{
     request_compression::{HttpRequestCompressionContext, HttpRequestTransferStats},
@@ -28,6 +31,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 pub(super) async fn proxy_mcp_root(
+    OriginalUri(uri): OriginalUri,
     State(state): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
     Extension(compression): Extension<HttpRequestCompressionContext>,
@@ -36,6 +40,7 @@ pub(super) async fn proxy_mcp_root(
     body: Body,
 ) -> Response {
     proxy_mcp_request(
+        uri,
         state,
         peer_addr.0.ip(),
         headers,
@@ -48,6 +53,7 @@ pub(super) async fn proxy_mcp_root(
 }
 
 pub(super) async fn proxy_mcp_server(
+    OriginalUri(uri): OriginalUri,
     State(state): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
     axum::extract::Path(server): axum::extract::Path<String>,
@@ -57,6 +63,7 @@ pub(super) async fn proxy_mcp_server(
     body: Body,
 ) -> Response {
     proxy_mcp_request(
+        uri,
         state,
         peer_addr.0.ip(),
         headers,
@@ -69,6 +76,7 @@ pub(super) async fn proxy_mcp_server(
 }
 
 async fn proxy_mcp_request(
+    uri: Uri,
     state: AppState,
     peer_ip: IpAddr,
     headers: HeaderMap,
@@ -103,7 +111,7 @@ async fn proxy_mcp_request(
         server_name = server_name.as_deref().unwrap_or("-"),
         accept = accept.as_deref().unwrap_or("-"),
         content_type = content_type.as_deref().unwrap_or("-"),
-        mcp_session_id = mcp_session_id.as_deref().unwrap_or("-"),
+        has_session = mcp_session_id.is_some(),
         mcp_protocol_version = mcp_protocol_version.as_deref().unwrap_or("-"),
         user_agent = user_agent.as_deref().unwrap_or("-"),
         "mcp request received"
@@ -112,9 +120,70 @@ async fn proxy_mcp_request(
     if let Err(err) = enforce_public_ip_policy(&state, peer_ip, &headers).await {
         return err.into_response();
     }
-    let route = match authorize_client(&state, &headers).await {
-        Ok(route) => route,
-        Err(err) => return err.into_response(),
+    let base = &state.config.mcp_oauth_redirect_base;
+    let deny = || {
+        let mut response = ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_token",
+            "MCP authentication required",
+        )
+        .into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        if let Some(value) = downstream_challenge(base, uri.path(), server_name.as_deref())
+            .and_then(|v| v.parse().ok())
+        {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, value);
+        }
+        response
+    };
+    if headers.get_all(header::AUTHORIZATION).iter().count() != 1
+        || headers.contains_key("x-api-key")
+        || headers.get_all("mcp-session-id").iter().count() > 1
+    {
+        return deny();
+    }
+    let bearer = headers[header::AUTHORIZATION]
+        .to_str()
+        .ok()
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, v)| v);
+    let (route, downstream) = if let Some(token) = bearer.filter(|v| v.starts_with("pfmcp_")) {
+        let Some(resource) = downstream_resource(base, uri.path(), server_name.as_deref()) else {
+            return deny();
+        };
+        if !matches_origin(base, &uri, &headers)
+            || uri.query().is_some()
+            || token.len() != 49
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            return deny();
+        }
+        (
+            None,
+            Some(crate::protocol::DownstreamAccess {
+                token_hash: crate::keys::hash_client_key(token),
+                resource,
+            }),
+        )
+    } else {
+        match authorize_client(&state, &headers).await {
+            Ok(route) => (route, None),
+            Err(err)
+                if err.status() == StatusCode::UNAUTHORIZED
+                    && downstream_origin(base).is_some() =>
+            {
+                return deny();
+            }
+            Err(err) => return err.into_response(),
+        }
     };
     let selection = match choose_worker(&state).await {
         Some(selection) => selection,
@@ -151,6 +220,7 @@ async fn proxy_mcp_request(
     let request_headers = forwardable_mcp_headers(&headers);
     let client_key_hash = route.as_ref().map(|route| route.key_hash.clone());
     let start = McpRequestStart {
+        downstream,
         request_id: request_id.clone(),
         server_name: server_name.clone(),
         method: method.to_string(),
@@ -407,6 +477,31 @@ fn forwardable_mcp_headers(headers: &HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
+fn matches_origin(base: &str, uri: &Uri, headers: &HeaderMap) -> bool {
+    let Some(authority) = downstream_origin(base).and_then(|s| s.strip_prefix("https://")) else {
+        return false;
+    };
+    let hosts = headers.get_all(header::HOST);
+    if hosts.iter().count() > 1 || uri.scheme_str().is_some_and(|s| s != "https") {
+        return false;
+    }
+    let mut values = hosts
+        .iter()
+        .map(|h| h.to_str().unwrap_or_default())
+        .chain(uri.authority().map(|a| a.as_str()))
+        .peekable();
+    let default_port = authority
+        .parse::<axum::http::uri::Authority>()
+        .is_ok_and(|a| a.port().is_none());
+    values.peek().is_some()
+        && values.all(|v| {
+            v.eq_ignore_ascii_case(authority)
+                || default_port
+                    && v.strip_suffix(":443")
+                        .is_some_and(|a| a.eq_ignore_ascii_case(authority))
+        })
+}
+
 async fn send_mcp_request_start(
     worker: &WorkerSender,
     start: McpRequestStart,
@@ -518,6 +613,7 @@ mod tests {
         headers.insert(header::AUTHORIZATION, "Bearer test-token".parse().unwrap());
 
         let response = proxy_mcp_request(
+            "/mcp".parse().unwrap(),
             state,
             "127.0.0.1".parse().unwrap(),
             headers,
@@ -605,6 +701,7 @@ mod tests {
         headers.insert(header::AUTHORIZATION, "Bearer test-token".parse().unwrap());
 
         let response = proxy_mcp_request(
+            "/mcp".parse().unwrap(),
             state,
             "127.0.0.1".parse().unwrap(),
             headers,
@@ -645,6 +742,7 @@ mod tests {
         headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
         let body = Body::from(vec![b'x'; crate::mcp::MAX_MCP_REQUEST_BODY_BYTES + 1]);
         let response = proxy_mcp_request(
+            "/mcp".parse().unwrap(),
             state,
             "127.0.0.1".parse().unwrap(),
             headers,
@@ -692,6 +790,7 @@ mod tests {
         let state_for_proxy = state.clone();
         let proxy = tokio::spawn(async move {
             proxy_mcp_request(
+                "/mcp".parse().unwrap(),
                 state_for_proxy,
                 "127.0.0.1".parse().unwrap(),
                 headers,

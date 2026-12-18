@@ -454,6 +454,7 @@ pub struct AdminState {
     pub(crate) openai_org_usage: OpenAiOrgUsageCache,
     pub(crate) quota_inference: QuotaInferenceCache,
     pub(crate) chatgpt_quota_service: Option<Arc<ChatGptQuotaService>>,
+    pub(crate) downstream_base: String,
     /// Personal MCP OAuth backend. `None` disables personal OAuth only; no
     /// other auth mode or MCP behavior depends on it.
     pub(crate) mcp_oauth: Option<Arc<crate::mcp::oauth::McpOAuthService>>,
@@ -774,6 +775,7 @@ impl AdminState {
             openai_org_usage: OpenAiOrgUsageCache::default(),
             quota_inference: QuotaInferenceCache::default(),
             chatgpt_quota_service: None,
+            downstream_base: String::new(),
             mcp_oauth: None,
         }
     }

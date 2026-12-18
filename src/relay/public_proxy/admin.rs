@@ -18,6 +18,7 @@ use super::{
 };
 
 pub(super) async fn proxy_admin_ui(
+    secret: Option<Extension<crate::relay_secrets::RelaySecretManager>>,
     State(state): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
     Extension(compression): Extension<HttpRequestCompressionContext>,
@@ -30,18 +31,53 @@ pub(super) async fn proxy_admin_ui(
         return err.into_response();
     }
 
-    forward_to_worker(
+    use crate::bridge::oauth;
+    use axum::{body::to_bytes, http::StatusCode};
+    let protected = oauth::sensitive(uri.path());
+    let id = uuid::Uuid::new_v4();
+    let body = if protected {
+        if uri.query().is_some() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        let Some(Extension(key)) = &secret else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let Ok(payload) = to_bytes(body, 16384).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        let Ok(sealed) = oauth::seal(key, uri.path(), id, false, &payload) else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        Body::from(sealed)
+    } else {
+        body
+    };
+    let response = forward_to_worker(
         &state,
         WorkerRequest {
             method: &method,
-            path: &uri.to_string(),
+            path: uri.path_and_query().map_or("/", |p| p.as_str()),
             headers: &headers,
             compression,
             body,
         },
         || no_worker_response(false),
     )
-    .await
+    .await;
+    if !protected || !response.status().is_success() {
+        return response;
+    }
+    let Some(Extension(key)) = secret else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = to_bytes(body, 65536).await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    match oauth::open(&key, uri.path(), true, &bytes) {
+        Ok((nonce, plain)) if nonce == id => Response::from_parts(parts, Body::from(plain)),
+        _ => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }
 
 #[cfg(test)]

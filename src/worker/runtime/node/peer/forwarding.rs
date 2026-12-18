@@ -675,6 +675,9 @@ fn owned_message_bytes(message: &BridgeMessage) -> usize {
         RealtimeServerEvent(v) => sum(&[string(&v.request_id), string(&v.event_json)]),
         RealtimeSessionClose(v) => sum(&[string(&v.request_id), opt(&v.reason)]),
         McpRequestStart(v) => sum(&[
+            v.downstream
+                .as_ref()
+                .map_or(0, |a| sum(&[string(&a.token_hash), string(&a.resource)])),
             string(&v.request_id),
             opt(&v.server_name),
             string(&v.method),
@@ -5437,6 +5440,7 @@ mod tests {
         let path = PeerPath::new(vec![id(LOCAL), id(MAC), id(NAS)]).expect("a bounded path");
         for message in [
             BridgeMessage::McpRequestStart(crate::protocol::McpRequestStart {
+                downstream: None,
                 request_id: "mcp-1".to_string(),
                 server_name: None,
                 method: "POST".to_string(),
@@ -6014,6 +6018,7 @@ mod tests {
         let path = forwarded_path();
         for message in [
             BridgeMessage::McpRequestStart(crate::protocol::McpRequestStart {
+                downstream: None,
                 request_id: "mcp-error".to_string(),
                 server_name: None,
                 method: "POST".to_string(),
@@ -7932,6 +7937,7 @@ mod tests {
             (
                 FrameVariant::McpRequestStart,
                 BridgeMessage::McpRequestStart(crate::protocol::McpRequestStart {
+                    downstream: None,
                     request_id: id.clone(),
                     server_name: None,
                     method: "POST".to_string(),

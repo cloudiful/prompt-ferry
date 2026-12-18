@@ -3,6 +3,38 @@ use serde_json::Value;
 
 use super::protocol::{decode_resource_template_uri, decode_resource_uri};
 
+pub(crate) fn downstream_origin(base: &str) -> Option<&str> {
+    let origin = base.strip_suffix('/').unwrap_or(base);
+    let url = reqwest::Url::parse(origin).ok()?;
+    (url.scheme() == "https"
+        && url.origin().ascii_serialization() == origin
+        && url.port() != Some(0))
+    .then_some(origin)
+}
+
+pub(crate) fn downstream_resource(base: &str, path: &str, server: Option<&str>) -> Option<String> {
+    let origin = downstream_origin(base)?;
+    let matches = match server {
+        None => path == "/mcp",
+        Some(s) => {
+            !matches!(s, "" | "." | "..")
+                && s.len() <= 255
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+                && path.strip_prefix("/mcp/") == Some(s)
+        }
+    };
+    matches.then(|| format!("{origin}{path}"))
+}
+
+pub(crate) fn downstream_challenge(base: &str, path: &str, server: Option<&str>) -> Option<String> {
+    downstream_resource(base, path, server)?;
+    let origin = downstream_origin(base)?;
+    Some(format!(
+        "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{path}\", scope=\"mcp\""
+    ))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpRequestMetadata {
     pub server_name: Option<String>,
@@ -57,6 +89,7 @@ pub fn parse_resource_template_target(uri: &str) -> anyhow::Result<Option<Prefix
 pub fn is_forward_blocked_mcp_header(name: &str) -> bool {
     const BLOCKED: &[&str] = &[
         "authorization",
+        "x-api-key",
         "proxy-authorization",
         "cookie",
         "connection",

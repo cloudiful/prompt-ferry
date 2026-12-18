@@ -51,7 +51,11 @@ fn skip_websocket_upgrade(
     headers: &HeaderMap,
     _extensions: &Extensions,
 ) -> bool {
-    if status == StatusCode::SWITCHING_PROTOCOLS {
+    if status == StatusCode::SWITCHING_PROTOCOLS
+        || headers
+            .get(header::CACHE_CONTROL)
+            .is_some_and(|v| v == "no-store")
+    {
         return false;
     }
     if headers.contains_key(header::UPGRADE) {

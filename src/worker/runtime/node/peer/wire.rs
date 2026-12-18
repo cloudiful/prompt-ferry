@@ -436,6 +436,7 @@ mod tests {
 
     fn mcp_start() -> BridgeMessage {
         BridgeMessage::McpRequestStart(McpRequestStart {
+            downstream: None,
             request_id: "mcp-1".to_string(),
             server_name: Some("catalog".to_string()),
             method: "POST".to_string(),

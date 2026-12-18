@@ -32,8 +32,19 @@ pub(super) async fn process_admin_request(
     if let Some(headers) = builder.headers_mut() {
         apply_request_headers(headers, &request.headers);
     }
+    let (body, protection) = if crate::bridge::oauth::sensitive(&request.path) {
+        let key = state
+            .relay_secret_manager
+            .clone()
+            .context("missing OAuth bridge key")?;
+        let (id, plain) = crate::bridge::oauth::open(&key, &request.path, false, &request.body)
+            .map_err(|_| anyhow::anyhow!("invalid OAuth request envelope"))?;
+        (plain, Some((key, id)))
+    } else {
+        (request.body, None)
+    };
     let admin_request = builder
-        .body(Body::from(request.body))
+        .body(Body::from(body))
         .context("failed to build admin proxy request")?;
 
     let response = crate::worker_admin::router(state)
@@ -41,6 +52,16 @@ pub(super) async fn process_admin_request(
         .await
         .context("admin router failed")?;
 
+    let response = if let Some((key, id)) = protection
+        && response.status().is_success()
+    {
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, 32768).await?;
+        let sealed = crate::bridge::oauth::seal(&key, &request.path, id, true, &bytes)?;
+        axum::response::Response::from_parts(parts, Body::from(sealed))
+    } else {
+        response
+    };
     stream_admin_response(&services.out_tx, &request.request_id, response).await
 }
 

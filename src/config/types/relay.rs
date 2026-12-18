@@ -5,6 +5,7 @@ use super::{BridgeEncryptionMode, TlsMode};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RelayConfig {
+    pub mcp_oauth_redirect_base: String,
     pub bind: String,
     pub worker_bind: String,
     pub client_token: String,
@@ -37,6 +38,7 @@ impl Default for RelayConfig {
         Self {
             bind: "127.0.0.1:8787".to_string(),
             worker_bind: "127.0.0.1:8788".to_string(),
+            mcp_oauth_redirect_base: String::new(),
             client_token: "change-me-client-token".to_string(),
             worker_token: "change-me-worker-token".to_string(),
             request_timeout_seconds: 300,

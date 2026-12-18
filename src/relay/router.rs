@@ -38,7 +38,8 @@ pub(crate) fn node_apps(
         managed_only_auth: true,
     };
     let public_app = public_api_router(state.clone());
-    let app = merge_node_router(admin_router, public_app);
+    let app = merge_node_router(admin_router, public_app)
+        .layer(axum::middleware::from_fn(restrict_mcp_token));
     (app, state)
 }
 
@@ -68,7 +69,47 @@ pub(crate) async fn node_edge_apps(config: RelayConfig) -> anyhow::Result<(Route
         ),
         edge_recovery,
     ));
-    Ok((app, state))
+    Ok((
+        app.layer(axum::middleware::from_fn(restrict_mcp_token)),
+        state,
+    ))
+}
+
+async fn restrict_mcp_token(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+    let path = request.uri().path();
+    let mcp = path == "/mcp"
+        || path
+            .strip_prefix("/mcp/")
+            .is_some_and(|s| !s.is_empty() && !s.contains('/'));
+    let contains_token = |bytes: &[u8]| {
+        bytes.windows(49).any(|s| {
+            s.starts_with(b"pfmcp_")
+                && s[6..]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(b))
+        })
+    };
+    if request.headers().iter().any(|(name, value)| {
+        if name == header::AUTHORIZATION || name == "x-api-key" {
+            return !(mcp && name == header::AUTHORIZATION)
+                && value.as_bytes().windows(6).any(|s| s == b"pfmcp_");
+        }
+        contains_token(value.as_bytes())
+    }) || request
+        .uri()
+        .path_and_query()
+        .is_some_and(|p| contains_token(p.as_str().as_bytes()))
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
 }
 
 async fn edge_recovery(

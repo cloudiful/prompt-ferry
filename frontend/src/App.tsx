@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { LoginPage } from '@/pages/LoginPage'
+import { ConsentPage } from '@/pages/ConsentPage'
 import { SetupPage } from '@/pages/SetupPage'
 import { NodesPage } from '@/pages/NodesPage'
 import { AppShell } from '@/layouts/AppShell'
@@ -34,7 +35,11 @@ function AppRouteElement({ route }: { route: AppRoute }) {
     case 'R-WALLET':
       return <WalletPage />
     case 'R-BILLING':
-      return <AdminGuard><BillingPage /></AdminGuard>
+      return (
+        <AdminGuard>
+          <BillingPage />
+        </AdminGuard>
+      )
     case 'R-USERS':
       return (
         <AdminGuard>
@@ -93,6 +98,7 @@ export default function App() {
               <Route element={<LoginPage />} path="/login" />
               <Route element={<SetupPage />} path="/setup" />
               <Route element={<SessionAuthGate />}>
+                <Route element={<ConsentPage />} path="/oauth/consent" />
                 <Route element={<AppShell />}>
                   <Route
                     element={<Navigate replace to="/api-keys" />}
