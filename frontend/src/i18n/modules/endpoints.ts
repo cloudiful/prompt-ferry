@@ -79,13 +79,10 @@ export const endpointMessages = {
     newModelRoute: '新增模型路由',
     discoveryTitle: '模型发现',
     discoveryAuto: '从 OpenRouter 自动补全',
-    discoveryHint:
-      '启用后，网关定期请求 OpenRouter 公开目录，不发送本地模型或凭据。留空或删除覆盖项时优先使用上游值，再使用公开目录。',
-    discoveryPrice:
-      '参考价（USD/token），不影响计费。输入和输出价格须同时填写或同时留空。',
+    discoveryPrice: '参考价（USD/token）',
     discoveryAdd: '新增覆盖项',
     discoveryEmpty: '暂无覆盖项',
-    discoveryId: '真实上游模型 ID',
+    discoveryId: '上游模型 ID',
     discoveryName: '显示名称',
     discoveryContext: '上下文长度（token）',
     discoveryOutput: '最大输出（token）',
@@ -102,8 +99,7 @@ export const endpointMessages = {
       'ID 必填、唯一且不能含 *。ID 和名称各限 256 字节，不能含控制字符。',
     discoveryLimit: 'Token 上限须为 1 至 100000000 的整数。',
     discoveryDecimal: '请同时填写两个非负十进制单价，每个最多 48 个字符。',
-    discoveryConflict:
-      '配置已更改。请复制草稿后关闭并重新打开，核对最新配置后再保存。',
+    discoveryConflict: '配置已更改。请先复制草稿，再重新打开弹窗。',
     noModelRoutes: '暂无模型路由',
     scopeAdmin: '公共',
     scopeUser: '私有',
@@ -445,13 +441,10 @@ export const endpointMessages = {
     newModelRoute: 'New model route',
     discoveryTitle: 'Model discovery',
     discoveryAuto: 'Fill missing fields from OpenRouter',
-    discoveryHint:
-      'When enabled, the gateway periodically fetches the public OpenRouter catalog without sending local models or credentials. Blank or removed overrides fall back to upstream values first, then the public catalog.',
-    discoveryPrice:
-      'Reference prices (USD/token) do not affect billing. Enter both prices or leave both blank.',
+    discoveryPrice: 'Reference prices (USD/token)',
     discoveryAdd: 'Add override',
     discoveryEmpty: 'No overrides',
-    discoveryId: 'Actual upstream model ID',
+    discoveryId: 'Upstream model ID',
     discoveryName: 'Display name',
     discoveryContext: 'Context length (tokens)',
     discoveryOutput: 'Max output (tokens)',
@@ -470,7 +463,7 @@ export const endpointMessages = {
     discoveryDecimal:
       'Enter both prices as nonnegative decimals of up to 48 characters each.',
     discoveryConflict:
-      'Settings changed. Copy your draft, close and reopen to compare with the latest settings before saving.',
+      'Settings changed. Copy your draft, then reopen the dialog.',
     noModelRoutes: 'No model routes',
     scopeAdmin: 'Public',
     scopeUser: 'Private',
