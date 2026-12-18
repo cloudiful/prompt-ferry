@@ -30,6 +30,25 @@ pub(super) async fn get_model_catalog(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/v1/admin/openrouter-models",
+    responses((status = 200, body = OpenRouterCatalogResponse, description = "OpenRouter model catalog")),
+    tag = "settings"
+)]
+pub(super) async fn list_openrouter_models(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Endpoint).await {
+        return response.into_response();
+    }
+    match crate::worker::openrouter_catalog(&state.config_repository).await {
+        Ok(catalog) => Json(catalog).into_response(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
     put,
     path = "/api/v1/admin/model-catalog-overrides",
     request_body = ModelCatalogSettings,

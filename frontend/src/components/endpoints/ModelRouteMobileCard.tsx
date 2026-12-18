@@ -32,6 +32,7 @@ import {
   modelRouteTestCounts,
 } from '@/models/endpoints/model-route-item'
 import { ModelRouteTargetsSummary } from './ModelRouteTargetsSummary'
+import { RouteLimitsSummary } from './RouteCapabilities'
 
 type ModelRouteMobileCardProps = {
   item: ModelRouteListItemView
@@ -140,7 +141,10 @@ export function ModelRouteMobileCard({
           >
             {item.model_pattern}
           </div>
-          {!readOnly && <RouteLimits {...item} />}
+          <RouteLimitsSummary
+            inherited={item.inherited}
+            original={item.original}
+          />
           {readOnly ? (
             <span
               className="text-xs text-muted-foreground"
@@ -150,25 +154,65 @@ export function ModelRouteMobileCard({
             </span>
           ) : null}
         </div>
-        {readOnly ? null : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <MenuTriggerButton
-                aria-label={`${t('actions')} ${item.model_pattern}`}
-                data-theme="dark"
-                ref={triggerRef}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {readOnly ? (
+            <Badge data-model-route-status={item.enabled ? 'on' : 'off'}>
+              {item.enabled ? t('active') : t('disabled')}
+            </Badge>
+          ) : (
+            <>
+              <Switch
+                aria-label={`${t('status')} ${item.model_pattern}`}
+                checked={item.enabled}
+                disabled={Boolean(pending)}
+                onCheckedChange={(enabled) => onToggle(item.rule_id, enabled)}
               />
-            </DropdownMenuTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuContent
-                data-theme="dark"
-                onContextMenu={(event) => event.stopPropagation()}
+              {pending === 'toggle' ? (
+                <LoaderCircle
+                  aria-label={t('loading')}
+                  className="size-4 animate-spin text-muted-foreground"
+                />
+              ) : null}
+              <TestResultPopover
+                anchored
+                detailLabel={
+                  counts.total ? `${counts.passed}/${counts.total}` : undefined
+                }
+                message={item.test_message}
+                onOpenChange={(open) => onResultOpenChange(resultKey, open)}
+                onSelect={() => onShowDetails(item.rule_id)}
+                open={openResultKey === resultKey}
+                severity={item.test_severity}
               >
-                {renderMenuItems(DropdownMenuItem)}
-              </DropdownMenuContent>
-            </DropdownMenuPortal>
-          </DropdownMenu>
-        )}
+                <span className="inline-flex size-4 items-center justify-center">
+                  {item.testing ? (
+                    <LoaderCircle
+                      aria-label={t('loading')}
+                      className="size-4 animate-spin"
+                    />
+                  ) : null}
+                </span>
+              </TestResultPopover>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <MenuTriggerButton
+                    aria-label={`${t('actions')} ${item.model_pattern}`}
+                    data-theme="dark"
+                    ref={triggerRef}
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuContent
+                    data-theme="dark"
+                    onContextMenu={(event) => event.stopPropagation()}
+                  >
+                    {renderMenuItems(DropdownMenuItem)}
+                  </DropdownMenuContent>
+                </DropdownMenuPortal>
+              </DropdownMenu>
+            </>
+          )}
+        </div>
       </div>
       <div className="grid min-w-0 gap-1">
         <span className="text-xs font-medium text-muted-foreground">
@@ -189,48 +233,6 @@ export function ModelRouteMobileCard({
           </span>
         ) : null}
       </div>
-      <div className="flex min-w-0 items-center justify-end gap-2">
-        {readOnly ? (
-          <Badge data-model-route-status={item.enabled ? 'on' : 'off'}>
-            {item.enabled ? t('active') : t('disabled')}
-          </Badge>
-        ) : (
-          <>
-            <Switch
-              aria-label={`${t('status')} ${item.model_pattern}`}
-              checked={item.enabled}
-              disabled={Boolean(pending)}
-              onCheckedChange={(enabled) => onToggle(item.rule_id, enabled)}
-            />
-            {pending === 'toggle' ? (
-              <LoaderCircle
-                aria-label={t('loading')}
-                className="size-4 animate-spin text-muted-foreground"
-              />
-            ) : null}
-            <TestResultPopover
-              anchored
-              detailLabel={
-                counts.total ? `${counts.passed}/${counts.total}` : undefined
-              }
-              message={item.test_message}
-              onOpenChange={(open) => onResultOpenChange(resultKey, open)}
-              onSelect={() => onShowDetails(item.rule_id)}
-              open={openResultKey === resultKey}
-              severity={item.test_severity}
-            >
-              <span className="inline-flex size-4 items-center justify-center">
-                {item.testing ? (
-                  <LoaderCircle
-                    aria-label={t('loading')}
-                    className="size-4 animate-spin"
-                  />
-                ) : null}
-              </span>
-            </TestResultPopover>
-          </>
-        )}
-      </div>
     </article>
   )
 
@@ -247,4 +249,3 @@ export function ModelRouteMobileCard({
     </ContextMenu>
   )
 }
-import { RouteLimits } from './RouteCapabilities'

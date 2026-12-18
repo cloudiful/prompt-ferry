@@ -1,6 +1,6 @@
 mod admin_proxy;
 mod ai;
-pub(crate) use ai::models::{Metadata, preview_capabilities};
+pub(crate) use ai::models::{Metadata, openrouter_catalog, preview_capabilities};
 mod background_job;
 mod billing;
 mod bootstrap;

@@ -9,12 +9,30 @@ import {
 } from '@/generated/admin-api'
 import type { ModelRouteForm } from '@/models'
 
+type PreviewRow = ModelEndpointRule | ModelRouteForm
+
+function previewOpenRouterModel(
+  row: PreviewRow,
+  index: number,
+  openrouterModels?: ReadonlyArray<string | null | undefined>,
+): string | null | undefined {
+  if (openrouterModels) return openrouterModels[index]
+  if ('capability_overrides' in row)
+    return row.capability_overrides?.openrouter_model
+  return 'originalCapabilities' in row
+    ? row.originalCapabilities?.openrouter_model
+    : undefined
+}
+
 export function useRoutePreview(
-  rows: (ModelEndpointRule | ModelRouteForm)[],
+  rows: PreviewRow[],
   delay = 0,
+  openrouterModels?: ReadonlyArray<string | null | undefined>,
 ) {
-  const routes: RoutePreviewDraft[] = rows.map((row) => ({
+  const routes: RoutePreviewDraft[] = rows.map((row, index) => ({
     model_pattern: row.model_pattern.trim(),
+    openrouter_model:
+      previewOpenRouterModel(row, index, openrouterModels) ?? null,
     targets: row.targets
       .filter((target) => target.enabled && target.endpoint_id)
       .map((target) => ({
@@ -73,17 +91,24 @@ export function useRoutePreview(
   })
   return {
     data: ready ? query.data : undefined,
-    loading: query.isFetching,
+    loading: ready && query.isFetching,
+    failed: ready && query.isError,
     retry:
       ready && (query.isError || query.data?.some((row) => row.incomplete))
-        ? query.refetch
+        ? () => query.refetch()
         : undefined,
+    refetch: ready ? () => query.refetch() : undefined,
   }
 }
 
 export type CapabilityKey = keyof RouteCapabilities
 export type CapabilityDraft = Partial<Record<CapabilityKey, string | null>>
 export const limits = ['context_length', 'max_completion_tokens'] as const
+export type RouteLimitKey = (typeof limits)[number]
+export type OpenRouterReferenceMode =
+  | { mode: 'auto'; model: null }
+  | { mode: 'off'; model: null }
+  | { mode: 'manual'; model: string }
 
 function decimal(text: string, shift: number) {
   if (!/^\d+(\.\d+)?$/.test(text)) return undefined
@@ -111,10 +136,29 @@ export function displayValue(key: CapabilityKey, source: RouteCapabilities) {
   return String(value)
 }
 
+export function isValidOpenRouterModel(value: string): boolean {
+  if (value === 'off') return true
+  const separator = value.indexOf('/')
+  if (separator <= 0 || separator === value.length - 1) return false
+  if (value.length > 512 || value.trim() !== value) return false
+  if (value.includes('*') || /\p{Cc}/u.test(value)) return false
+  return !/\s/u.test(value)
+}
+
+export function openRouterReferenceMode(
+  value: string | null | undefined,
+): OpenRouterReferenceMode {
+  if (value == null || value === '') return { mode: 'auto', model: null }
+  if (value === 'off') return { mode: 'off', model: null }
+  return { mode: 'manual', model: value }
+}
+
 function parse(key: CapabilityKey, raw: string) {
   const text = raw.trim()
   if (!text) return null
   switch (key) {
+    case 'openrouter_model':
+      return isValidOpenRouterModel(text) ? text : undefined
     case 'context_length':
     case 'max_completion_tokens': {
       const suffix = text.slice(-1).toLowerCase()
@@ -153,6 +197,17 @@ export function capabilityPatch(
   const invalid = new Set<CapabilityKey>()
   for (const key of Object.keys(draft) as CapabilityKey[]) {
     if (draft[key] === undefined) continue
+    if (key === 'openrouter_model') {
+      const value = parse(key, draft[key] ?? '')
+      if (value === undefined) {
+        invalid.add(key)
+        continue
+      }
+      const next = value as string | null
+      if ((original.openrouter_model ?? null) === next) continue
+      Object.assign(changes, { openrouter_model: next })
+      continue
+    }
     const value = parse(key, draft[key] ?? '')
     if (value === undefined) {
       invalid.add(key)
@@ -167,4 +222,35 @@ export function capabilityPatch(
       Object.assign(changes, { [key]: next })
   }
   return { changes: Object.keys(changes).length ? changes : undefined, invalid }
+}
+
+export function formatTokenCount(
+  value: number | null | undefined,
+): string | null {
+  if (value == null) return null
+  if (!Number.isFinite(value)) return String(value)
+  const integer = Math.trunc(value)
+  const magnitude = Math.abs(integer)
+  if (magnitude >= 1000) {
+    const thousands = Math.round(integer / 1000)
+    if (Math.abs(thousands) >= 1000) {
+      const millions = Number((integer / 1000000).toFixed(2))
+      return `${millions}M`
+    }
+    return `${thousands}K`
+  }
+  return integer.toLocaleString('en-US')
+}
+
+export type RouteLimit = { value: number; source: 'manual' | 'auto' }
+
+export function routeLimit(
+  item: { original?: RouteCapabilities; inherited?: RouteCapabilities },
+  key: RouteLimitKey,
+): RouteLimit | null {
+  const original = item.original?.[key]
+  if (original != null) return { value: original, source: 'manual' }
+  const inherited = item.inherited?.[key]
+  if (inherited != null) return { value: inherited, source: 'auto' }
+  return null
 }

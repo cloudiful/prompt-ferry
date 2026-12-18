@@ -109,6 +109,23 @@ impl crate::db::RouteCapabilities {
         {
             return Err("both USD token prices must be unsigned decimals");
         }
+        if let Some(model) = &self.openrouter_model {
+            Self::validate_openrouter_model(model)?;
+        }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OpenRouterCatalogModel {
+    pub id: String,
+    pub name: String,
+    pub context_length: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OpenRouterCatalogResponse {
+    pub automatic: bool,
+    pub available: bool,
+    pub models: Vec<OpenRouterCatalogModel>,
 }

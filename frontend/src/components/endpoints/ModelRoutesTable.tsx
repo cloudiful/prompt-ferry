@@ -52,6 +52,11 @@ import {
 } from '@/models/pagination'
 import { ModelRouteMobileCard } from './ModelRouteMobileCard'
 import { ModelRouteTargetsSummary } from './ModelRouteTargetsSummary'
+import {
+  formatTokenCount,
+  routeLimit,
+  type RouteLimitKey,
+} from '@/lib/route-capabilities'
 
 type ModelRoutesTableProps = {
   first: number
@@ -295,13 +300,52 @@ function ModelRoutePatternCell({ cell }: { cell: ModelRouteCell }) {
       >
         {item.model_pattern}
       </span>
-      {!menu.readOnly && <RouteLimits {...item} />}
       {menu.readOnly ? (
         <span className="text-xs text-muted-foreground" data-model-route-scope>
           {item.scope_label}
         </span>
       ) : null}
     </div>
+  )
+}
+
+function ModelRouteLimitCell({
+  cell,
+  field,
+}: {
+  cell: ModelRouteCell
+  field: RouteLimitKey
+}) {
+  const menu = useModelRoutesMenu()
+  const limit = routeLimit(cell.row.original, field)
+  const label = menu.t(
+    field === 'context_length' ? 'routeContext' : 'routeOutput',
+  )
+  if (!limit) {
+    const aria = menu.t('routeLimitUnknownAria', { label })
+    return (
+      <span aria-label={aria} className="text-muted-foreground/60" title={aria}>
+        —
+      </span>
+    )
+  }
+  const source =
+    limit.source === 'manual' ? menu.t('routeManual') : menu.t('routeAuto')
+  const aria = menu.t('routeLimitAria', {
+    label,
+    value: limit.value,
+    source,
+  })
+  return (
+    <span
+      aria-label={aria}
+      className={
+        limit.source === 'manual' ? 'text-foreground' : 'text-muted-foreground'
+      }
+      title={aria}
+    >
+      {formatTokenCount(limit.value)}
+    </span>
   )
 }
 
@@ -332,6 +376,8 @@ function ModelRouteEndpointCell({ cell }: { cell: ModelRouteCell }) {
 const modelRouteColumns = (
   t: Translate,
   readOnly: boolean,
+  showContext: boolean,
+  showOutput: boolean,
 ): Array<DataTableColumnDef<ModelRouteListItemView>> => {
   const result: Array<DataTableColumnDef<ModelRouteListItemView>> = [
     {
@@ -344,12 +390,32 @@ const modelRouteColumns = (
       header: t('endpoint'),
       cell: (cell) => <ModelRouteEndpointCell cell={cell} />,
     },
-    {
-      id: 'status',
-      header: t('status'),
-      cell: (cell) => <ModelRouteStatusCell cell={cell} />,
-    },
   ]
+
+  if (showContext) {
+    result.push({
+      id: 'context_length',
+      header: t('routeContext'),
+      cell: (cell) => (
+        <ModelRouteLimitCell cell={cell} field="context_length" />
+      ),
+    })
+  }
+  if (showOutput) {
+    result.push({
+      id: 'max_completion_tokens',
+      header: t('routeOutput'),
+      cell: (cell) => (
+        <ModelRouteLimitCell cell={cell} field="max_completion_tokens" />
+      ),
+    })
+  }
+
+  result.push({
+    id: 'status',
+    header: t('status'),
+    cell: (cell) => <ModelRouteStatusCell cell={cell} />,
+  })
 
   if (readOnly) return result
 
@@ -412,7 +478,16 @@ export function ModelRoutesTable({
     t,
   }
 
-  const columns = useMemo(() => modelRouteColumns(t, readOnly), [readOnly, t])
+  const showContext =
+    loading || items.some((item) => routeLimit(item, 'context_length') !== null)
+  const showOutput =
+    loading ||
+    items.some((item) => routeLimit(item, 'max_completion_tokens') !== null)
+
+  const columns = useMemo(
+    () => modelRouteColumns(t, readOnly, showContext, showOutput),
+    [readOnly, showContext, showOutput, t],
+  )
 
   return (
     <section className="grid min-w-0 gap-3">
@@ -424,6 +499,17 @@ export function ModelRoutesTable({
           getRowId={(item) => item.rule_id}
           label={t('modelPattern')}
           loading={loading}
+          headerAttributes={({ id }) =>
+            id === 'context_length' || id === 'max_completion_tokens'
+              ? { 'data-numeric': 'true' }
+              : {}
+          }
+          cellAttributes={({ column }) =>
+            column.id === 'context_length' ||
+            column.id === 'max_completion_tokens'
+              ? { 'data-numeric': 'true' }
+              : {}
+          }
           renderCard={(item) => (
             <ModelRouteMobileCard
               item={item}
@@ -464,4 +550,3 @@ export function ModelRoutesTable({
     </section>
   )
 }
-import { RouteLimits } from './RouteCapabilities'
