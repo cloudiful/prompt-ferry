@@ -24,7 +24,7 @@ use crate::{
 const VALKEY_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub const REPLAY_VALKEY_KEY_PREFIX: &str = "pfy:replay:snapshot:";
-pub const SESSION_VALKEY_KEY_PREFIX: &str = "pfy:session:";
+pub const SESSION_VALKEY_KEY_PREFIX: &str = "pfy:v2:session:";
 pub const REQUEST_LEASE_VALKEY_KEY_PREFIX: &str = "pfy:req-lease:";
 pub const REPLAY_PG_TURN_THRESHOLD: i32 = 16;
 pub const REPLAY_PG_BYTES_THRESHOLD: usize = 64 * 1024;
@@ -71,6 +71,7 @@ struct RedisBackend {
 }
 
 struct LocalBackend {
+    attempts: Mutex<HashMap<String, (Instant, u64)>>,
     sessions: Mutex<HashMap<String, LocalSessionEntry>>,
     session_ttl: Duration,
     max_session_entries: usize,
@@ -93,6 +94,7 @@ struct LocalReplaySnapshotEntry {
 impl LocalBackend {
     fn new(session_ttl_seconds: u64, replay_ttl_seconds: u64, max_session_entries: usize) -> Self {
         Self {
+            attempts: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_ttl: Duration::from_secs(session_ttl_seconds.max(1)),
             max_session_entries: max_session_entries.max(1),
@@ -152,6 +154,54 @@ impl Default for ReplayCache {
 }
 
 impl ReplayCache {
+    pub(crate) async fn admit(
+        &self,
+        domain: &str,
+        subject: &str,
+        limit: u64,
+        seconds: u64,
+    ) -> Result<bool> {
+        let key = format!(
+            "pfy:auth:rate:{domain}:{}",
+            crate::keys::hash_client_key(subject)
+        );
+        match &self.backend {
+            ReplayCacheBackend::Disabled => Err(anyhow!("rate backend unavailable")),
+            ReplayCacheBackend::Redis(inner) => {
+                let mut manager = inner.manager.clone();
+                let (count, _): (u64, bool) = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    redis::pipe()
+                        .atomic()
+                        .cmd("INCR")
+                        .arg(&key)
+                        .cmd("EXPIRE")
+                        .arg(&key)
+                        .arg(seconds)
+                        .arg("NX")
+                        .query_async(&mut manager),
+                )
+                .await??;
+                Ok(count <= limit)
+            }
+            ReplayCacheBackend::Local(inner) => {
+                let mut entries = inner.attempts.lock().await;
+                let now = Instant::now();
+                if entries.len() >= 16384 && !entries.contains_key(&key) {
+                    entries.retain(|_, (end, _)| *end > now);
+                    if entries.len() >= 16384 {
+                        return Ok(false);
+                    }
+                }
+                let entry = entries.entry(key).or_insert((now, 0));
+                if entry.0 <= now {
+                    *entry = (now + Duration::from_secs(seconds), 0);
+                }
+                entry.1 = entry.1.saturating_add(1);
+                Ok(entry.1 <= limit)
+            }
+        }
+    }
     /// Process-local sessions for PostgreSQL when no shared Valkey is
     /// configured. Replay snapshots stay unavailable so the degraded mode keeps
     /// its existing replay behavior; only the admin session path changes.
@@ -733,6 +783,8 @@ mod tests {
 
     fn session_user(user_id: i64) -> SessionUser {
         SessionUser {
+            auth_version: uuid::Uuid::nil(),
+            issued_at: 0,
             user_id,
             login_name: format!("user-{user_id}"),
             display_name: format!("User {user_id}"),

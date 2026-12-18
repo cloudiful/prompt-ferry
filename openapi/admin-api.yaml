@@ -2639,6 +2639,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/me/totp:
+    get:
+      tags:
+      - auth
+      operationId: totp_status
+      responses:
+        '200':
+          description: Current enrollment and remaining recovery code count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpStatus'
+  /api/v1/me/totp/confirm:
+    post:
+      tags:
+      - auth
+      operationId: totp_confirm
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpConfirm'
+        required: true
+      responses:
+        '200':
+          description: Enrollment confirmed with single-use recovery codes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpCodes'
+  /api/v1/me/totp/disable:
+    post:
+      tags:
+      - auth
+      operationId: totp_disable
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpProof'
+        required: true
+      responses:
+        '204':
+          description: Disabled
+  /api/v1/me/totp/regenerate:
+    post:
+      tags:
+      - auth
+      operationId: totp_regenerate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpProof'
+        required: true
+      responses:
+        '200':
+          description: Replacement recovery codes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpCodes'
+  /api/v1/me/totp/start:
+    post:
+      tags:
+      - auth
+      operationId: totp_start
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpStart'
+        required: true
+      responses:
+        '200':
+          description: Pending enrollment valid for five minutes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpEnrollment'
   /api/v1/me/wallet:
     get:
       tags:
@@ -4793,6 +4873,10 @@ components:
       - login_name
       - password
       properties:
+        code:
+          type:
+          - string
+          - 'null'
         login_name:
           type: string
         password:
@@ -9107,6 +9191,60 @@ components:
           - integer
           - 'null'
           format: int64
+    TotpCodes:
+      type: object
+      required:
+      - recovery_codes
+      properties:
+        recovery_codes:
+          type: array
+          items:
+            type: string
+    TotpConfirm:
+      type: object
+      required:
+      - code
+      properties:
+        code:
+          type: string
+    TotpEnrollment:
+      type: object
+      required:
+      - secret
+      - qr_data_uri
+      properties:
+        qr_data_uri:
+          type: string
+        secret:
+          type: string
+    TotpProof:
+      type: object
+      required:
+      - password
+      - code
+      properties:
+        code:
+          type: string
+        password:
+          type: string
+    TotpStart:
+      type: object
+      required:
+      - password
+      properties:
+        password:
+          type: string
+    TotpStatus:
+      type: object
+      required:
+      - enabled
+      - remaining_codes
+      properties:
+        enabled:
+          type: boolean
+        remaining_codes:
+          type: integer
+          minimum: 0
     UpdateClientKeyRequest:
       type: object
       properties:

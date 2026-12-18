@@ -17,7 +17,7 @@ use sqlx::{PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::super::snapshot::{EndpointSnapshot, ModelRouteSnapshot, SnapshotDomains};
-use super::postgres_domains;
+use super::{ImportError, postgres_domains};
 use crate::db::entities::postgres::model_endpoint_rules;
 use crate::db::seaorm::PostgresNativeConnection;
 
@@ -43,7 +43,7 @@ pub(super) async fn apply(
     pool: &sqlx::PgPool,
     manager: &crate::relay_secrets::RelaySecretManager,
     domains: &SnapshotDomains,
-) -> Result<()> {
+) -> Result<(), ImportError> {
     let mut tx = pool
         .begin()
         .await
@@ -56,8 +56,50 @@ pub(super) async fn apply(
         .execute(&mut *conn)
         .await
         .context("failed to lock the identity tables for the configuration import")?;
+    let mut existing = std::collections::HashMap::new();
+    for row in sqlx::query_file!("src/sql/config_import/user_factors.sql")
+        .fetch_all(&mut *conn)
+        .await
+        .context("read current second factor bindings")?
+    {
+        if let Some(crate::db::totp::Factor::Enabled { binding, step, .. }) =
+            crate::db::totp::parse(row.totp.as_ref())?
+        {
+            existing.insert(row.user_id, (binding, step));
+        }
+    }
+    let mut factors = std::collections::HashMap::new();
+    for user in &domains.users {
+        if let Some(binding) = &user.totp_binding {
+            crate::db::totp::open(manager, user.user_id, &user.login_name, binding)
+                .map_err(|_| ImportError::InvalidArchive("invalid second factor binding"))?;
+            let mut step = chrono::Utc::now().timestamp() as u64 / 30 + 1;
+            if let Some((old, last)) = existing.remove(&user.user_id) {
+                if &old != binding {
+                    return Err(ImportError::InvalidArchive(
+                        "cannot remove or replace second factor binding",
+                    ));
+                }
+                step = step.max(last);
+            }
+            factors.insert(
+                user.user_id,
+                serde_json::to_value(crate::db::totp::Factor::Enabled {
+                    binding: binding.clone(),
+                    step,
+                    codes: vec![],
+                })
+                .context("encode restored second factor binding")?,
+            );
+        }
+    }
+    if !existing.is_empty() {
+        return Err(ImportError::InvalidArchive(
+            "cannot remove or replace second factor binding",
+        ));
+    }
     delete_configuration(conn).await?;
-    insert_users(conn, domains).await?;
+    insert_users(conn, domains, &factors).await?;
     insert_client_keys(conn, domains).await?;
     insert_endpoints(conn, domains).await?;
     postgres_domains::insert_user_endpoint_settings(conn, domains).await?;
@@ -174,13 +216,17 @@ fn client_key_id(key_id: Uuid) -> i64 {
     key_id.as_u64_pair().0 as i64
 }
 
-async fn insert_users(conn: &mut PgConnection, domains: &SnapshotDomains) -> Result<()> {
+async fn insert_users(
+    conn: &mut PgConnection,
+    domains: &SnapshotDomains,
+    factors: &std::collections::HashMap<i64, serde_json::Value>,
+) -> Result<()> {
     if domains.users.is_empty() {
         return Ok(());
     }
     let mut query = QueryBuilder::new(
         "INSERT INTO users (user_id, login_name, password_hash, display_name, is_admin, \
-         is_active, created_at, updated_at) ",
+         is_active, created_at, updated_at, totp) ",
     );
     query.push_values(&domains.users, |mut row, user| {
         row.push_bind(user.user_id)
@@ -190,7 +236,8 @@ async fn insert_users(conn: &mut PgConnection, domains: &SnapshotDomains) -> Res
             .push_bind(user.is_admin)
             .push_bind(user.is_active)
             .push_bind(user.created_at)
-            .push_bind(user.updated_at);
+            .push_bind(user.updated_at)
+            .push_bind(factors.get(&user.user_id).cloned());
     });
     run(conn, query).await
 }

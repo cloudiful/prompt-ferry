@@ -170,7 +170,13 @@ mod tests {
                 "is_admin",
                 "is_active",
             ],
-            ignored: &["user_id", "created_at", "updated_at"],
+            ignored: &[
+                "user_id",
+                "created_at",
+                "updated_at",
+                "auth_version",
+                "totp",
+            ],
         },
         TriggerTable {
             table: "client_keys",

@@ -199,6 +199,7 @@ impl NodeDbRuntime {
             .as_ref()
             .expect("validated master secret")
             .as_bytes();
+        admin_state.native_tls = self.config.tls_mode != crate::config::NodeTlsMode::Off;
         admin_state.node_setup = Some(Arc::new(crate::worker_admin_state::NodeSetupAuth::new(
             master,
         )));

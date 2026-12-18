@@ -20,6 +20,8 @@ pub struct RelayBridgeStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionUser {
+    pub auth_version: Uuid,
+    pub issued_at: i64,
     pub user_id: i64,
     pub login_name: String,
     pub display_name: String,
@@ -28,8 +30,37 @@ pub struct SessionUser {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LoginRequest {
+    pub code: Option<String>,
     pub login_name: String,
     pub password: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct TotpStart {
+    pub password: String,
+}
+#[derive(Deserialize, ToSchema)]
+pub struct TotpConfirm {
+    pub code: String,
+}
+#[derive(Deserialize, ToSchema)]
+pub struct TotpProof {
+    pub password: String,
+    pub code: String,
+}
+#[derive(Serialize, ToSchema)]
+pub struct TotpStatus {
+    pub enabled: bool,
+    pub remaining_codes: usize,
+}
+#[derive(Serialize, ToSchema)]
+pub struct TotpEnrollment {
+    pub secret: String,
+    pub qr_data_uri: String,
+}
+#[derive(Serialize, ToSchema)]
+pub struct TotpCodes {
+    pub recovery_codes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

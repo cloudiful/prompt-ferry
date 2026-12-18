@@ -117,6 +117,12 @@ impl std::fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+impl From<anyhow::Error> for ImportError {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Write(format!("{err:#}"))
+    }
+}
+
 impl From<ArchiveError> for ImportError {
     fn from(err: ArchiveError) -> Self {
         Self::Archive(err)
@@ -184,7 +190,10 @@ fn validate_snapshot(
     snapshot: &ConfigSnapshot,
     _backend: ConfigBackendKind,
 ) -> Result<(), ImportError> {
-    if snapshot.manifest.format_version != SNAPSHOT_FORMAT_VERSION {
+    if !matches!(
+        snapshot.manifest.format_version,
+        3 | SNAPSHOT_FORMAT_VERSION
+    ) {
         return Err(ImportError::InvalidArchive("unsupported format version"));
     }
     let names: Vec<&str> = snapshot
@@ -336,6 +345,24 @@ pub async fn preview_config_import(
         .map_err(|err| {
             ImportError::Write(format!("failed to read the current configuration: {err}"))
         })?;
+    let mut bindings = std::collections::HashMap::new();
+    for user in &archive.domains.users {
+        if let Some(binding) = &user.totp_binding {
+            let key = manager.ok_or(ImportError::InvalidArchive("missing second factor key"))?;
+            crate::db::totp::open(key, user.user_id, &user.login_name, binding)
+                .map_err(|_| ImportError::InvalidArchive("invalid second factor binding"))?;
+            bindings.insert(user.user_id, binding);
+        }
+    }
+    for user in &target.domains.users {
+        if let Some(binding) = &user.totp_binding
+            && bindings.get(&user.user_id).copied() != Some(binding)
+        {
+            return Err(ImportError::InvalidArchive(
+                "cannot remove or replace second factor binding",
+            ));
+        }
+    }
     let domains = diff::diff_domains(&archive.domains, &target.domains);
     let warnings = diff::import_warnings(&archive);
     Ok(ConfigImportPreview {
@@ -361,9 +388,7 @@ pub async fn apply_config_import(
         let import_manager = manager.ok_or(ImportError::InvalidArchive(
             "the worker has no configuration encryption key for relay secrets",
         ))?;
-        postgres::apply(repository.pool(), import_manager, &archive.domains)
-            .await
-            .map_err(|err| ImportError::Write(format!("{err:#}")))?;
+        postgres::apply(repository.pool(), import_manager, &archive.domains).await?;
     }
     Ok(ConfigImportApplied {
         backend_kind: archive.manifest.backend_kind,

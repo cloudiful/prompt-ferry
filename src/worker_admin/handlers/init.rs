@@ -12,15 +12,13 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
         return false;
     };
-    let Ok(origin) = origin.to_str().unwrap_or("").parse::<axum::http::Uri>() else {
+    let Ok(origin) = origin.to_str().unwrap_or("").parse::<reqwest::Url>() else {
         return false;
     };
-    matches!(origin.scheme_str(), Some("http" | "https"))
-        && origin
-            .authority()
-            .is_some_and(|a| !a.as_str().contains('@') && a.as_str().eq_ignore_ascii_case(host))
-        && origin.path() == "/"
-        && origin.query().is_none()
+    matches!(origin.scheme(), "http" | "https")
+        && !host.contains('@')
+        && reqwest::Url::parse(&format!("{}://{host}", origin.scheme()))
+            .is_ok_and(|expected| boundary::same_origin(headers, &expected, false))
 }
 
 fn valid(body: &SetupRequest) -> bool {
@@ -106,7 +104,7 @@ pub(super) async fn setup_initialize(
     if !valid(&body) {
         return bad_request("invalid setup fields");
     }
-    let hash = match hash_password(&body.password) {
+    let hash = match password_hash(&body.password).await {
         Ok(hash) => hash,
         Err(_) => {
             return error(

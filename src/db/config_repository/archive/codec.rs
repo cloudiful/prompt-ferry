@@ -231,7 +231,7 @@ fn decode_payload(
     let probe: PayloadProbe = serde_json::from_slice(plaintext)
         .map_err(|_| ArchiveError::InvalidPayload("unreadable snapshot"))?;
     let snapshot = match probe.manifest.format_version {
-        SNAPSHOT_FORMAT_VERSION => serde_json::from_slice::<ConfigSnapshot>(plaintext)
+        3 | SNAPSHOT_FORMAT_VERSION => serde_json::from_slice::<ConfigSnapshot>(plaintext)
             .map_err(|_| ArchiveError::InvalidPayload("unreadable snapshot"))?,
         legacy::LEGACY_FORMAT_VERSION => {
             legacy::normalize(plaintext).map_err(ArchiveError::InvalidPayload)?

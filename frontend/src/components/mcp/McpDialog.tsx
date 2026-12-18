@@ -210,6 +210,28 @@ export function McpDialog({
     command: `${idPrefix}-command`,
   }
 
+  if (!isAdmin)
+    return (
+      oauthServer && (
+        <Dialog onOpenChange={onOpenChange} open={open}>
+          <DialogContent
+            onCloseAutoFocus={onCloseAutoFocus}
+            showCloseButton={!oauthPending}
+            className="max-h-[92dvh] overflow-y-auto"
+          >
+            <DialogHeader>
+              <DialogTitle>{header}</DialogTitle>
+            </DialogHeader>
+            <McpOAuthPanel
+              onConnect={onOAuthConnect}
+              onDisconnect={onOAuthDisconnect}
+              pending={oauthPending}
+              server={oauthServer}
+            />
+          </DialogContent>
+        </Dialog>
+      )
+    )
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent

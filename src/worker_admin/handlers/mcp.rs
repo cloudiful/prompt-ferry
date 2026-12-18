@@ -43,7 +43,22 @@ pub(super) async fn list_mcp_servers(
         .await;
     match result {
         Ok((total, servers)) => Json(McpServerPageResponse {
-            servers: servers.iter().map(McpServer::from).collect(),
+            servers: servers
+                .iter()
+                .map(|server| {
+                    let mut row = McpServer::from(server);
+                    if !user.is_admin || row.owner_user_id.is_some_and(|id| id != user.user_id) {
+                        row.url = None;
+                        row.command = None;
+                        row.args = serde_json::json!([]);
+                        row.env_json = serde_json::json!({});
+                        row.bearer_tokens.clear();
+                        row.http_headers_json = serde_json::json!({});
+                        row.basic_username = None;
+                    }
+                    row
+                })
+                .collect(),
             total,
             first,
             rows,
@@ -65,7 +80,7 @@ pub(super) async fn create_mcp_server(
     headers: HeaderMap,
     Json(body): Json<McpServerRequest>,
 ) -> Response {
-    let user = match ensure_user(&state, &headers, UserAction::McpServerManage).await {
+    let user = match ensure_admin(&state, &headers, ControlAction::McpServer).await {
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
@@ -73,8 +88,6 @@ pub(super) async fn create_mcp_server(
         tracing::warn!(
             user_id = user.user_id,
             is_admin = user.is_admin,
-            name = %body.name,
-            transport = %body.transport,
             "mcp server create validation failed"
         );
         return response.into_response();
@@ -109,24 +122,13 @@ pub(super) async fn update_mcp_server(
     Path(server_id): Path<Uuid>,
     Json(body): Json<McpServerRequest>,
 ) -> Response {
-    let user = match ensure_user(&state, &headers, UserAction::McpServerManage).await {
+    let user = match ensure_admin(&state, &headers, ControlAction::McpServer).await {
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    let existing = if user.is_admin {
-        match state.config_repository.get_mcp_server(server_id).await {
-            Ok(server) => server,
-            Err(err) => return internal(&state, err),
-        }
-    } else {
-        match state
-            .config_repository
-            .get_user_mcp_server(user.user_id, server_id)
-            .await
-        {
-            Ok(server) => server,
-            Err(err) => return internal(&state, err),
-        }
+    let existing = match state.config_repository.get_mcp_server(server_id).await {
+        Ok(server) => server.filter(|s| s.owner_user_id.is_none_or(|id| id == user.user_id)),
+        Err(err) => return internal(&state, err),
     };
     let Some(existing) = existing else {
         return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found");
@@ -139,8 +141,6 @@ pub(super) async fn update_mcp_server(
             user_id = user.user_id,
             is_admin = user.is_admin,
             server_id = %server_id,
-            name = %body.name,
-            transport = %body.transport,
             "mcp server update validation failed"
         );
         return response.into_response();
@@ -174,20 +174,14 @@ pub(super) async fn delete_mcp_server(
     headers: HeaderMap,
     Path(server_id): Path<Uuid>,
 ) -> Response {
-    let user = match ensure_user(&state, &headers, UserAction::McpServerManage).await {
+    let user = match ensure_admin(&state, &headers, ControlAction::McpServer).await {
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    if !user.is_admin {
-        match state
-            .config_repository
-            .get_user_mcp_server(user.user_id, server_id)
-            .await
-        {
-            Ok(Some(_)) => {}
-            Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found"),
-            Err(err) => return internal(&state, err),
-        }
+    match state.config_repository.get_mcp_server(server_id).await {
+        Ok(Some(s)) if s.owner_user_id.is_none_or(|id| id == user.user_id) => {}
+        Ok(_) => return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found"),
+        Err(err) => return internal(&state, err),
     }
     match state.config_repository.delete_mcp_server(server_id).await {
         Ok(true) => {
@@ -211,24 +205,13 @@ pub(super) async fn test_mcp_server(
     headers: HeaderMap,
     Path(server_id): Path<Uuid>,
 ) -> Response {
-    let user = match ensure_user(&state, &headers, UserAction::McpServerManage).await {
+    let user = match ensure_admin(&state, &headers, ControlAction::McpServer).await {
         Ok(user) => user,
         Err(response) => return response.into_response(),
     };
-    let server = if user.is_admin {
-        match state.config_repository.get_mcp_server(server_id).await {
-            Ok(server) => server,
-            Err(err) => return internal(&state, err),
-        }
-    } else {
-        match state
-            .config_repository
-            .get_user_mcp_server(user.user_id, server_id)
-            .await
-        {
-            Ok(server) => server,
-            Err(err) => return internal(&state, err),
-        }
+    let server = match state.config_repository.get_mcp_server(server_id).await {
+        Ok(server) => server.filter(|s| s.owner_user_id.is_none_or(|id| id == user.user_id)),
+        Err(err) => return internal(&state, err),
     };
     let Some(server) = server else {
         return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found");

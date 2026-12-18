@@ -49,6 +49,7 @@ export function LoginPage() {
   const login = useSessionStore((state) => state.login)
   const { isPending, pendingOrigin } = useAsyncAction()
   const [showPassword, setShowPassword] = useState(false)
+  const [challenge, setChallenge] = useState(false)
   const busy = bootstrapping || isPending(SESSION_AUTH_KEY)
   const params = new URLSearchParams(location.search)
   const redirect = safeRedirectTarget(params.get('redirect'))
@@ -60,7 +61,7 @@ export function LoginPage() {
   usePageTitle('login')
 
   const form = useForm({
-    defaultValues: { login_name: initialLoginName(), password: '' },
+    defaultValues: { login_name: initialLoginName(), password: '', code: '' },
     onSubmit: async ({ value }) => {
       const loginName = value.login_name.trim()
       writeStorage(LOGIN_NAME_STORAGE_KEY, loginName)
@@ -68,8 +69,15 @@ export function LoginPage() {
         const outcome = await login({
           login_name: loginName,
           password: value.password,
+          code: challenge ? value.code.trim() : undefined,
         })
         if (outcome.executed) {
+          if (!outcome.value) {
+            setShowPassword(false)
+            setChallenge(true)
+            return
+          }
+          form.reset()
           const currentUser = useSessionStore.getState().me
           if (currentUser) {
             navigate(redirect ?? defaultNavPath(currentUser.is_admin), {
@@ -143,70 +151,60 @@ export function LoginPage() {
         <CardContent>
           <form
             className="grid gap-4"
-            noValidate
+            noValidate={!challenge}
             onSubmit={(event) => {
               event.preventDefault()
               event.stopPropagation()
               void form.handleSubmit()
             }}
           >
-            <form.Subscribe selector={(state) => state.submissionAttempts}>
-              {(attempts) => (
-                <>
+            {challenge ? (
+              <form.Field name="code">
+                {(field) => (
                   <div className="grid gap-2">
-                    <Label htmlFor="login-name">{t('loginName')}</Label>
-                    <form.Field
-                      name="login_name"
-                      validators={{
-                        onChange: ({ value }) =>
-                          value.trim() ? undefined : t('loginNameRequired'),
-                      }}
-                    >
-                      {(field) => (
-                        <>
-                          <Input
-                            className="w-full md:text-sm"
-                            autoComplete="username"
-                            autoFocus
-                            disabled={busy}
-                            id="login-name"
-                            onBlur={field.handleBlur}
-                            onChange={(event) =>
-                              field.handleChange(event.currentTarget.value)
-                            }
-                            value={field.state.value}
-                          />
-                          <FieldError
-                            attempts={attempts}
-                            errors={field.state.meta.errors}
-                          />
-                        </>
-                      )}
-                    </form.Field>
+                    <Label htmlFor="login-code">{t('factorCode')}</Label>
+                    <Input
+                      autoFocus
+                      required
+                      autoComplete="one-time-code"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      type="password"
+                      id="login-code"
+                      disabled={busy}
+                      value={field.state.value}
+                      onChange={(event) =>
+                        field.handleChange(event.target.value)
+                      }
+                    />
                   </div>
-
-                  <div className="grid gap-2">
-                    <Label htmlFor="login-password">{t('password')}</Label>
-                    <div className="flex gap-2">
+                )}
+              </form.Field>
+            ) : (
+              <form.Subscribe selector={(state) => state.submissionAttempts}>
+                {(attempts) => (
+                  <>
+                    <div className="grid gap-2">
+                      <Label htmlFor="login-name">{t('loginName')}</Label>
                       <form.Field
-                        name="password"
+                        name="login_name"
                         validators={{
                           onChange: ({ value }) =>
-                            value ? undefined : t('passwordRequired'),
+                            value.trim() ? undefined : t('loginNameRequired'),
                         }}
                       >
                         {(field) => (
                           <>
                             <Input
-                              autoComplete="current-password"
-                              className="w-full md:text-sm min-w-0 flex-1"
+                              className="w-full md:text-sm"
+                              autoComplete="username"
+                              autoFocus
                               disabled={busy}
-                              id="login-password"
+                              id="login-name"
                               onBlur={field.handleBlur}
                               onChange={(event) =>
                                 field.handleChange(event.currentTarget.value)
                               }
-                              type={showPassword ? 'text' : 'password'}
                               value={field.state.value}
                             />
                             <FieldError
@@ -216,27 +214,61 @@ export function LoginPage() {
                           </>
                         )}
                       </form.Field>
-                      <Button
-                        className="shrink-0 p-0 size-9 [&_svg]:size-4"
-                        aria-label={t(
-                          showPassword ? 'hidePassword' : 'showPassword',
-                        )}
-                        disabled={busy}
-                        onClick={() => setShowPassword((visible) => !visible)}
-                        type="button"
-                        variant="outline"
-                      >
-                        {showPassword ? (
-                          <EyeOff aria-hidden="true" />
-                        ) : (
-                          <Eye aria-hidden="true" />
-                        )}
-                      </Button>
                     </div>
-                  </div>
-                </>
-              )}
-            </form.Subscribe>
+
+                    <div className="grid gap-2">
+                      <Label htmlFor="login-password">{t('password')}</Label>
+                      <div className="flex gap-2">
+                        <form.Field
+                          name="password"
+                          validators={{
+                            onChange: ({ value }) =>
+                              value ? undefined : t('passwordRequired'),
+                          }}
+                        >
+                          {(field) => (
+                            <>
+                              <Input
+                                autoComplete="current-password"
+                                className="w-full md:text-sm min-w-0 flex-1"
+                                disabled={busy}
+                                id="login-password"
+                                onBlur={field.handleBlur}
+                                onChange={(event) =>
+                                  field.handleChange(event.currentTarget.value)
+                                }
+                                type={showPassword ? 'text' : 'password'}
+                                value={field.state.value}
+                              />
+                              <FieldError
+                                attempts={attempts}
+                                errors={field.state.meta.errors}
+                              />
+                            </>
+                          )}
+                        </form.Field>
+                        <Button
+                          className="shrink-0 p-0 size-9 [&_svg]:size-4"
+                          aria-label={t(
+                            showPassword ? 'hidePassword' : 'showPassword',
+                          )}
+                          disabled={busy}
+                          onClick={() => setShowPassword((visible) => !visible)}
+                          type="button"
+                          variant="outline"
+                        >
+                          {showPassword ? (
+                            <EyeOff aria-hidden="true" />
+                          ) : (
+                            <Eye aria-hidden="true" />
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </form.Subscribe>
+            )}
 
             {error && (
               <Alert tone="danger" density="compact">
@@ -252,6 +284,24 @@ export function LoginPage() {
               )}
               <span>{t('login')}</span>
             </Button>
+            {challenge && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  form.reset({
+                    login_name: form.getFieldValue('login_name'),
+                    password: '',
+                    code: '',
+                  })
+                  useSessionStore.setState({ error: '' })
+                  setChallenge(false)
+                }}
+              >
+                {t('factorBack')}
+              </Button>
+            )}
           </form>
         </CardContent>
         <CardFooter className="justify-center gap-2">

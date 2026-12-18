@@ -56,7 +56,7 @@ export function ConfigArchiveImportConfirmDialog({
         <DialogHeader>
           <DialogTitle>{t('configArchiveImportConfirmTitle')}</DialogTitle>
           <DialogDescription>
-            {t('configArchiveImportConfirmBody')}
+            {t('configArchiveImportConfirmBody')} {t('factorBackup')}
           </DialogDescription>
         </DialogHeader>
 

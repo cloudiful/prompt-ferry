@@ -51,6 +51,7 @@ use crate::{
 #[openapi(
     paths(
         auth_login,
+        totp_status, totp_start, totp_confirm, totp_disable, totp_regenerate,
         auth_logout,
         auth_me,
         setup_status,

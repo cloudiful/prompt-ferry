@@ -396,6 +396,7 @@ fn store_peer_snapshot(watch: &PeerSnapshotWatch, snapshot: ConfigSnapshot) {
 
 #[derive(Clone)]
 pub struct AdminState {
+    pub(crate) native_tls: bool,
     pub(crate) node_setup: Option<Arc<NodeSetupAuth>>,
     pub(crate) node_status: Option<Arc<StdMutex<NodeStatusState>>>,
     /// The process-wide authorization engine shared with the relay state.
@@ -739,6 +740,7 @@ impl AdminState {
         let user_store = UserStore::postgres(&init.pool);
         let config_repository = ConfigRepository::postgres(&init.pool);
         Self {
+            native_tls: false,
             node_setup: None,
             node_status: None,
             authorizer: init.authorizer,
@@ -966,14 +968,41 @@ pub async fn current_user(
         ));
     };
     match state.replay_cache.read_session_refresh(id).await {
-        Ok(Some(user)) => Ok(user),
-        Ok(None) => Err(ApiError::new(
+        Ok(Some(user))
+            if (0..604800).contains(
+                &chrono::Utc::now()
+                    .timestamp()
+                    .saturating_sub(user.issued_at),
+            ) =>
+        {
+            let (login_name, display_name, is_admin) = state
+                .user_store
+                .session_identity(user.user_id, user.auth_version)
+                .await
+                .map_err(|_| {
+                    ApiError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "service_unavailable",
+                        "session backend unavailable",
+                    )
+                })?
+                .ok_or_else(|| {
+                    ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", "login required")
+                })?;
+            Ok(SessionUser {
+                login_name,
+                display_name,
+                is_admin,
+                ..user
+            })
+        }
+        Ok(_) => Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
             "login required",
         )),
-        Err(err) => {
-            tracing::warn!(error = %maybe_redact(state, &err.to_string()), "session backend unavailable");
+        Err(_) => {
+            tracing::warn!("session backend unavailable");
             Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",

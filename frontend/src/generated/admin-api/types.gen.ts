@@ -763,6 +763,7 @@ export type InferenceResponse = {
 };
 
 export type LoginRequest = {
+    code?: string | null;
     login_name: string;
     password: string;
 };
@@ -2458,6 +2459,33 @@ export type TokenPlanWindowUsage = {
     status?: number | null;
     total_count?: number | null;
     usage_count?: number | null;
+};
+
+export type TotpCodes = {
+    recovery_codes: Array<string>;
+};
+
+export type TotpConfirm = {
+    code: string;
+};
+
+export type TotpEnrollment = {
+    qr_data_uri: string;
+    secret: string;
+};
+
+export type TotpProof = {
+    code: string;
+    password: string;
+};
+
+export type TotpStart = {
+    password: string;
+};
+
+export type TotpStatus = {
+    enabled: boolean;
+    remaining_codes: number;
 };
 
 export type UpdateClientKeyRequest = {
@@ -4995,6 +5023,86 @@ export type MeListModelsResponses = {
 };
 
 export type MeListModelsResponse = MeListModelsResponses[keyof MeListModelsResponses];
+
+export type TotpStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/totp';
+};
+
+export type TotpStatusResponses = {
+    /**
+     * Current enrollment and remaining recovery code count
+     */
+    200: TotpStatus;
+};
+
+export type TotpStatusResponse = TotpStatusResponses[keyof TotpStatusResponses];
+
+export type TotpConfirmData = {
+    body: TotpConfirm;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/totp/confirm';
+};
+
+export type TotpConfirmResponses = {
+    /**
+     * Enrollment confirmed with single-use recovery codes
+     */
+    200: TotpCodes;
+};
+
+export type TotpConfirmResponse = TotpConfirmResponses[keyof TotpConfirmResponses];
+
+export type TotpDisableData = {
+    body: TotpProof;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/totp/disable';
+};
+
+export type TotpDisableResponses = {
+    /**
+     * Disabled
+     */
+    204: void;
+};
+
+export type TotpDisableResponse = TotpDisableResponses[keyof TotpDisableResponses];
+
+export type TotpRegenerateData = {
+    body: TotpProof;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/totp/regenerate';
+};
+
+export type TotpRegenerateResponses = {
+    /**
+     * Replacement recovery codes
+     */
+    200: TotpCodes;
+};
+
+export type TotpRegenerateResponse = TotpRegenerateResponses[keyof TotpRegenerateResponses];
+
+export type TotpStartData = {
+    body: TotpStart;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/totp/start';
+};
+
+export type TotpStartResponses = {
+    /**
+     * Pending enrollment valid for five minutes
+     */
+    200: TotpEnrollment;
+};
+
+export type TotpStartResponse = TotpStartResponses[keyof TotpStartResponses];
 
 export type MyWalletData = {
     body?: never;

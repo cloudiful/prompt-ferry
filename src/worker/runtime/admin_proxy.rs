@@ -15,7 +15,7 @@ pub(super) async fn process_admin_request(
     request: BufferedBridgeRequest,
     services: &RuntimeServices,
 ) -> anyhow::Result<()> {
-    let Some(state) = services.admin_state().cloned() else {
+    let Some(mut state) = services.admin_state().cloned() else {
         return send_static_response(
             &services.out_tx,
             &request.request_id,
@@ -32,7 +32,7 @@ pub(super) async fn process_admin_request(
     if let Some(headers) = builder.headers_mut() {
         apply_request_headers(headers, &request.headers);
     }
-    let (body, protection) = if crate::bridge::oauth::sensitive(&request.path) {
+    let (body, protection) = if crate::bridge::oauth::protected(&request.method, &request.path) {
         let key = state
             .relay_secret_manager
             .clone()
@@ -43,10 +43,28 @@ pub(super) async fn process_admin_request(
     } else {
         (request.body, None)
     };
-    let admin_request = builder
+    let mut admin_request = builder
         .body(Body::from(body))
         .context("failed to build admin proxy request")?;
 
+    let headers = admin_request.headers_mut();
+    if protection.is_some() {
+        headers.remove(header::CONTENT_LENGTH);
+    }
+    if let Some(host) = headers.remove("x-pfy-host") {
+        headers.insert(header::HOST, host);
+    }
+    state.native_tls = headers.remove("x-pfy-tls").is_some_and(|v| v == "1");
+    if let Some(ip) = headers
+        .remove("x-pfy-ip")
+        .and_then(|v| v.to_str().ok()?.parse::<std::net::IpAddr>().ok())
+    {
+        admin_request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(crate::relay::RemoteAddr(
+                (ip, 0).into(),
+            )));
+    }
     let response = crate::worker_admin::router(state)
         .oneshot(admin_request)
         .await
@@ -55,7 +73,8 @@ pub(super) async fn process_admin_request(
     let response = if let Some((key, id)) = protection
         && response.status().is_success()
     {
-        let (parts, body) = response.into_parts();
+        let (mut parts, body) = response.into_parts();
+        parts.headers.remove(header::CONTENT_LENGTH);
         let bytes = axum::body::to_bytes(body, 32768).await?;
         let sealed = crate::bridge::oauth::seal(&key, &request.path, id, true, &bytes)?;
         axum::response::Response::from_parts(parts, Body::from(sealed))

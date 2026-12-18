@@ -42,6 +42,7 @@ import {
   type TablePageChange,
 } from '@/models/pagination'
 import { mcpActionKey, mcpTestKey } from '@/lib/mcp'
+import { useSessionStore } from '@/lib/session'
 import type { McpServer } from '@/generated/admin-api'
 import type { McpServerListItemView } from '@/models'
 
@@ -92,6 +93,15 @@ type McpCell = CellContext<
   unknown
 >
 
+function useServerAccess(server: McpServer) {
+  const me = useSessionStore((state) => state.me)
+  const owner = me != null && server.owner_user_id === me.user_id
+  return {
+    configure: !!me?.is_admin && (server.owner_user_id == null || owner),
+    oauth: owner && server.scope === 'user' && server.auth_mode === 'oauth',
+  }
+}
+
 function McpMenuItems({
   Item,
   item,
@@ -104,29 +114,37 @@ function McpMenuItems({
   const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
   const Separator =
     Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
+  const { configure, oauth } = useServerAccess(item.server)
   return (
     <>
-      <Item
-        disabled={Boolean(action)}
-        onSelect={() =>
-          menu.onEdit(item.server, menu.getTrigger(item.server_id))
-        }
-      >
-        <Pencil aria-hidden="true" className="size-4" />
-        {menu.t('edit')}
-      </Item>
-      <Item
-        disabled={testing}
-        onSelect={() => menu.onTest(item.server, 'desktop')}
-      >
-        {testing ? (
-          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-        ) : (
-          <RefreshCw aria-hidden="true" className="size-4" />
-        )}
-        {menu.t('refreshCatalog')}
-      </Item>
-      {item.server.auth_mode === 'oauth' ? (
+      {configure && (
+        <>
+          <Item
+            disabled={Boolean(action)}
+            onSelect={() =>
+              menu.onEdit(item.server, menu.getTrigger(item.server_id))
+            }
+          >
+            <Pencil aria-hidden="true" className="size-4" />
+            {menu.t('edit')}
+          </Item>
+          <Item
+            disabled={testing}
+            onSelect={() => menu.onTest(item.server, 'desktop')}
+          >
+            {testing ? (
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 animate-spin"
+              />
+            ) : (
+              <RefreshCw aria-hidden="true" className="size-4" />
+            )}
+            {menu.t('refreshCatalog')}
+          </Item>
+        </>
+      )}
+      {oauth ? (
         <Item
           disabled={Boolean(action)}
           onSelect={() =>
@@ -137,19 +155,26 @@ function McpMenuItems({
           {menu.t('oauthManage')}
         </Item>
       ) : null}
-      <Separator />
-      <Item
-        data-variant="destructive"
-        disabled={Boolean(action)}
-        onSelect={() => menu.onDelete(item.server)}
-      >
-        {action === 'delete' ? (
-          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-        ) : (
-          <Trash2 aria-hidden="true" className="size-4" />
-        )}
-        {menu.t('delete')}
-      </Item>
+      {configure && (
+        <>
+          <Separator />
+          <Item
+            data-variant="destructive"
+            disabled={Boolean(action)}
+            onSelect={() => menu.onDelete(item.server)}
+          >
+            {action === 'delete' ? (
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 animate-spin"
+              />
+            ) : (
+              <Trash2 aria-hidden="true" className="size-4" />
+            )}
+            {menu.t('delete')}
+          </Item>
+        </>
+      )}
     </>
   )
 }
@@ -161,7 +186,8 @@ function McpRowMenu({
   children: RowContextMenuTriggerProps['children']
   item: McpServerListItemView
 }) {
-  const menu = useMcpMenu()
+  const access = useServerAccess(item.server)
+  if (!access.configure && !access.oauth) return children
   return (
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
@@ -208,6 +234,8 @@ function McpStatusCell({ cell }: { cell: McpCell }) {
   const action = menu.pendingActions[mcpActionKey(item.server_id)]
   const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
   const resultKey = testResultKey('desktop', item.server_id)
+  if (!useServerAccess(item.server).configure)
+    return <span>{menu.t(item.enabled ? 'active' : 'disabled')}</span>
   return (
     <div className="flex items-center gap-2 whitespace-nowrap">
       <Switch
@@ -262,6 +290,8 @@ function McpNameCell({ cell }: { cell: McpCell }) {
 }
 
 function McpActionsCell({ cell }: { cell: McpCell }) {
+  const access = useServerAccess(cell.row.original.server)
+  if (!access.configure && !access.oauth) return null
   return (
     <div className="flex justify-end">
       <McpMenuTrigger item={cell.row.original} />

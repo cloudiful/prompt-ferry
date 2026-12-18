@@ -146,7 +146,10 @@ export function McpPage() {
 
   const catalogServerId = dialogServer?.server_id ?? ''
   const catalogEnabled =
-    dialogOpen && dialogServer?.enabled === true && catalogServerId !== ''
+    isAdmin &&
+    dialogOpen &&
+    dialogServer?.enabled === true &&
+    catalogServerId !== ''
   const catalogQuery = useQuery({
     ...getMcpCatalogOptions({ path: { server_id: catalogServerId } }),
     enabled: catalogEnabled,
@@ -255,19 +258,13 @@ export function McpPage() {
   }
 
   function openCreateDialog(): void {
+    if (!isAdmin) return
     editReturnTargetRef.current = null
     dialogGenerationRef.current += 1
     dialogServerIdRef.current = null
     dialogOpenRef.current = true
     setDialogServer(null)
-    setDialogInitialForm(() => {
-      const form = createEmptyMcpForm()
-      if (!isAdmin) {
-        form.scope = 'user'
-        form.owner_user_id = me?.user_id ?? null
-      }
-      return form
-    })
+    setDialogInitialForm(createEmptyMcpForm())
     setDialogOpen(true)
   }
 
@@ -465,6 +462,7 @@ export function McpPage() {
   }
 
   async function submitServer(currentForm: McpForm): Promise<void> {
+    if (!isAdmin) return
     const serverId = currentForm.server_id || null
     const capturedServerId = serverId
     const generation = dialogGenerationRef.current
@@ -510,6 +508,7 @@ export function McpPage() {
   }
 
   async function toggleServer(server: McpServer): Promise<void> {
+    if (!isAdmin) return
     const capturedServer = capturePayload(server)
     const capturedFirst = firstRef.current
     const capturedRows = rowsRef.current
@@ -542,6 +541,7 @@ export function McpPage() {
   }
 
   async function deleteServer(server: McpServer): Promise<void> {
+    if (!isAdmin) return
     if (!window.confirm(`${t('delete')} ${server.name}?`)) return
     const serverId = server.server_id
     const capturedFirst = firstRef.current
@@ -578,6 +578,7 @@ export function McpPage() {
   ): Promise<void> {
     const serverId = server.server_id
     const capturedSurface = surface
+    if (!isAdmin) return
     try {
       const outcome = await asyncAction.run(
         mcpTestKey(serverId),
@@ -612,36 +613,38 @@ export function McpPage() {
 
   return (
     <section className="grid min-w-0 gap-3" data-foundation-route-id="R-MCP">
-      <HeaderActions>
-        <Button
-          className="text-sm [&_svg]:size-4"
-          disabled={asyncAction.isPending(mcpActionKey(null))}
-          onClick={openCreateDialog}
-          type="button"
-        >
-          <Plus aria-hidden="true" />
-          {t('newMcpServer')}
-        </Button>
-        <Button
-          className="text-sm [&_svg]:size-4"
-          aria-label={t('refresh')}
-          disabled={
-            serverPageQuery.isFetching ||
-            providersQuery.isFetching ||
-            (isAdmin && usersQuery.isFetching)
-          }
-          onClick={() => void refreshPage()}
-          type="button"
-          variant="outline"
-        >
-          {serverPageQuery.isFetching || providersQuery.isFetching ? (
-            <LoaderCircle aria-hidden="true" className="animate-spin" />
-          ) : (
-            <RefreshCw aria-hidden="true" />
-          )}
-          {t('refresh')}
-        </Button>
-      </HeaderActions>
+      {isAdmin && (
+        <HeaderActions>
+          <Button
+            className="text-sm [&_svg]:size-4"
+            disabled={asyncAction.isPending(mcpActionKey(null))}
+            onClick={openCreateDialog}
+            type="button"
+          >
+            <Plus aria-hidden="true" />
+            {t('newMcpServer')}
+          </Button>
+          <Button
+            className="text-sm [&_svg]:size-4"
+            aria-label={t('refresh')}
+            disabled={
+              serverPageQuery.isFetching ||
+              providersQuery.isFetching ||
+              (isAdmin && usersQuery.isFetching)
+            }
+            onClick={() => void refreshPage()}
+            type="button"
+            variant="outline"
+          >
+            {serverPageQuery.isFetching || providersQuery.isFetching ? (
+              <LoaderCircle aria-hidden="true" className="animate-spin" />
+            ) : (
+              <RefreshCw aria-hidden="true" />
+            )}
+            {t('refresh')}
+          </Button>
+        </HeaderActions>
+      )}
       {pageError ? (
         <ErrorState
           density="compact"
@@ -697,7 +700,13 @@ export function McpPage() {
           catalog={catalog}
           catalogError={catalogError}
           catalogLoading={catalogLoading}
-          header={dialogServer ? t('editMcpServer') : t('newMcpServer')}
+          header={
+            !isAdmin
+              ? `${t('oauthManage')} · ${dialogServer?.name}`
+              : dialogServer
+                ? t('editMcpServer')
+                : t('newMcpServer')
+          }
           initialForm={dialogInitialForm}
           isAdmin={isAdmin}
           key={dialogGenerationRef.current}

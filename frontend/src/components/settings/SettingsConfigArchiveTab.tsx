@@ -398,18 +398,13 @@ export function SettingsConfigArchiveTab() {
     setImportFailed(false)
     setImportPending(true)
     try {
-      await asyncAction.run(
+      const session = useSessionStore.getState()
+      const outcome = await asyncAction.run(
         CONFIG_ARCHIVE_IMPORT_KEY,
         async () => {
           const applied = await applyImportMutation.mutateAsync({
             body: buildImportRequest(archive, passphrase),
           })
-          if (disposed.current) return
-          try {
-            await refreshAudit()
-          } catch {
-            // The import already landed; the trail read retries on its own.
-          }
           if (disposed.current) return
           if (generation !== importGeneration.current) return
           if (previewRef.current !== preview) return
@@ -419,6 +414,11 @@ export function SettingsConfigArchiveTab() {
         },
         CONFIG_ARCHIVE_IMPORT_APPLY_ORIGIN,
       )
+      if (
+        outcome.executed &&
+        session.epoch === useSessionStore.getState().epoch
+      )
+        await session.bootstrapAuth(true)
     } catch (cause) {
       if (!disposed.current) {
         setImportError(formatCause(cause))

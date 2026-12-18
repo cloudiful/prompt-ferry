@@ -19,6 +19,47 @@ pub struct UserStore {
 }
 
 impl UserStore {
+    pub async fn session_identity(
+        &self,
+        user_id: i64,
+        version: uuid::Uuid,
+    ) -> Result<Option<(String, String, bool)>> {
+        users::Entity::find_by_id(user_id)
+            .select_only()
+            .columns([
+                users::Column::LoginName,
+                users::Column::DisplayName,
+                users::Column::IsAdmin,
+            ])
+            .filter(users::Column::IsActive.eq(true))
+            .filter(users::Column::AuthVersion.eq(version))
+            .into_tuple()
+            .one(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)
+    }
+
+    pub async fn save_factor(
+        &self,
+        user: &UserPassword,
+        value: Option<serde_json::Value>,
+    ) -> Result<Option<uuid::Uuid>> {
+        let db = postgres_connection(&self.pool);
+        let rows = users::Entity::update_many()
+            .col_expr(users::Column::Totp, Expr::value(value))
+            .filter(users::Column::UserId.eq(user.user_id))
+            .filter(users::Column::AuthVersion.eq(user.auth_version))
+            .filter(users::Column::IsActive.eq(true))
+            .filter(match &user.totp {
+                Some(old) => users::Column::Totp.eq(old.clone()),
+                None => users::Column::Totp.is_null(),
+            })
+            .exec_with_returning(&db)
+            .await
+            .map_err(native_error)?;
+        Ok(rows.first().map(|row| row.auth_version))
+    }
+
     pub fn postgres(pool: &PgPool) -> Self {
         Self { pool: pool.clone() }
     }
@@ -201,6 +242,8 @@ pub async fn get_user_password_by_login(
         .await
         .map_err(native_error)?;
     Ok(user.map(|model| UserPassword {
+        auth_version: model.auth_version,
+        totp: model.totp,
         user_id: model.user_id,
         login_name: model.login_name,
         password_hash: model.password_hash,

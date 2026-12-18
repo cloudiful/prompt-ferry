@@ -9,6 +9,10 @@ use sea_orm::{DbBackend, Schema};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = true)]
     pub user_id: i64,
+    #[sea_orm(default_expr = "Expr::cust(\"gen_random_uuid()\")")]
+    pub auth_version: Uuid,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub totp: Option<Json>,
     #[sea_orm(column_type = "Text", unique)]
     pub login_name: String,
     #[sea_orm(column_type = "Text")]

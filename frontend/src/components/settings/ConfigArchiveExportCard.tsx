@@ -39,6 +39,7 @@ export function ConfigArchiveExportCard({
 
   return (
     <SettingsCard icon={Download} title={t('configArchiveExportTitle')}>
+      <p className="text-sm text-muted-foreground">{t('factorBackup')}</p>
       <form
         className="grid min-w-0 gap-3"
         noValidate

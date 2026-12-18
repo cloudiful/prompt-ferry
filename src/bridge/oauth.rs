@@ -3,11 +3,25 @@ use anyhow::{Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
+pub(crate) fn protected(method: &str, target: &str) -> bool {
+    let path = target.split('?').next().unwrap_or_default();
+    sensitive(path)
+        && !(matches!(path, "/api/v1/admin/users" | "/api/v1/auth/setup")
+            && matches!(method, "GET" | "HEAD"))
+}
+
 pub(crate) fn sensitive(path: &str) -> bool {
-    matches!(
-        path,
-        "/oauth/token" | "/oauth/revoke" | "/api/v1/me/mcp-grants/decide"
-    )
+    path.starts_with("/api/v1/me/totp")
+        || (path.starts_with("/api/v1/admin/users/") && path.ends_with("/reset-password"))
+        || matches!(
+            path,
+            "/api/v1/auth/login"
+                | "/api/v1/auth/setup"
+                | "/api/v1/admin/users"
+                | "/oauth/token"
+                | "/oauth/revoke"
+                | "/api/v1/me/mcp-grants/decide"
+        )
 }
 
 pub(crate) fn seal(

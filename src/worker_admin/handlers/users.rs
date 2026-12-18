@@ -117,7 +117,7 @@ pub(super) async fn create_user(
     if body.display_name.trim().is_empty() {
         return bad_request("display_name must not be empty");
     }
-    let password_hash = match hash_password(&body.password) {
+    let password_hash = match password_hash(&body.password).await {
         Ok(hash) => hash,
         Err(err) => return internal(&state, err),
     };
@@ -186,7 +186,7 @@ pub(super) async fn reset_password(
     if body.password.trim().is_empty() {
         return bad_request("password must not be empty");
     }
-    let password_hash = match hash_password(&body.password) {
+    let password_hash = match password_hash(&body.password).await {
         Ok(hash) => hash,
         Err(err) => return internal(&state, err),
     };

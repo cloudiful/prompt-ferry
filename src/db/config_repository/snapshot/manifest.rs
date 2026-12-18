@@ -15,7 +15,7 @@ use super::domains::{SecretRecovery, SnapshotDomains};
 /// record gains an incompatible meaning so old archives are rejected instead
 /// of being misread. Format 3 carries the ten portable domains; a
 /// format-2 archive is normalized by the bounded legacy reader.
-pub const SNAPSHOT_FORMAT_VERSION: u16 = 3;
+pub const SNAPSHOT_FORMAT_VERSION: u16 = 4;
 
 /// Storage backend a snapshot was read from. Import only accepts a matching
 /// backend so backend-specific secret wrapping is never silently destroyed.
@@ -206,7 +206,10 @@ impl ConfigSnapshot {
     /// Reject snapshots whose manifest disagrees with the payload it came
     /// from. Cheap sanity pass run right after decoding.
     pub fn validate(&self) -> Result<()> {
-        if self.manifest.format_version != SNAPSHOT_FORMAT_VERSION {
+        if !matches!(self.manifest.format_version, 3 | SNAPSHOT_FORMAT_VERSION)
+            || (self.manifest.format_version == 3
+                && self.domains.users.iter().any(|u| u.totp_binding.is_some()))
+        {
             bail!(
                 "unsupported config snapshot format version {}",
                 self.manifest.format_version

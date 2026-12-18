@@ -73,9 +73,9 @@ fn skip_websocket_upgrade(
 
 pub(super) fn public_router(state: AppState) -> Router {
     public_api_routes()
+        .layer(CorsLayer::permissive())
         .fallback(any(proxy_admin_ui))
         .layer(RequestDecompressionLayer::new())
-        .layer(CorsLayer::permissive())
         .layer(middleware::from_fn(capture_request_compression))
         .layer(response_compression_layer())
         .with_state(state)

@@ -27,7 +27,6 @@ pub fn router(state: AdminState) -> Router {
         .nest("/api/v1", api_router(state.clone()))
         .with_state(state.clone())
         .merge(crate::web_assets_server::frontend_routes())
-        .layer(CorsLayer::permissive())
         .layer(response_compression_layer())
         .merge(
             downstream::routes()
@@ -35,7 +34,7 @@ pub fn router(state: AdminState) -> Router {
                     state.clone(),
                     track_admin_execution,
                 ))
-                .with_state(state),
+                .with_state(state.clone()),
         )
         .layer(middleware::from_fn(|req: Request, next: Next| async move {
             let consent = req.uri().path().trim_end_matches('/') == "/oauth/consent";
@@ -46,6 +45,7 @@ pub fn router(state: AdminState) -> Router {
                 response
             }
         }))
+        .layer(middleware::from_fn_with_state(state, boundary::guard))
 }
 
 fn response_compression_layer() -> CompressionLayer<impl Predicate + Send + 'static> {
@@ -93,9 +93,29 @@ fn api_router(state: AdminState) -> Router<AdminState> {
                 .layer(DefaultBodyLimit::max(8192)),
         )
         .route("/node", get(node_status))
-        .route("/auth/login", post(login))
+        .route(
+            "/auth/login",
+            post(login).layer(DefaultBodyLimit::max(16384)),
+        )
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/me/totp", get(totp::totp_status))
+        .route(
+            "/me/totp/start",
+            post(totp::totp_start).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/me/totp/confirm",
+            post(totp::totp_confirm).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/me/totp/disable",
+            post(totp::totp_disable).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/me/totp/regenerate",
+            post(totp::totp_regenerate).layer(DefaultBodyLimit::max(8192)),
+        )
         .route(
             "/me/client-keys",
             get(me::list_client_keys).post(me::create_client_key),
@@ -401,10 +421,10 @@ async fn admin_ready(State(state): State<AdminState>) -> Response {
         .await;
     match probe {
         Ok(_) => (StatusCode::OK, "ok").into_response(),
-        Err(err) => error(
+        Err(_) => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "not_ready",
-            &format!("database probe failed: {err}"),
+            "database unavailable",
         ),
     }
 }
