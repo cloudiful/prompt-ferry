@@ -34,6 +34,7 @@ mod oauth_session;
 pub(crate) mod openapi_paths;
 mod quota_inference;
 mod quota_key_observations;
+mod route_capabilities;
 mod server;
 mod session_routing;
 mod settings;

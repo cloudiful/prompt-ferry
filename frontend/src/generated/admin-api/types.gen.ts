@@ -979,6 +979,7 @@ export type ModelCatalogSettings = {
 };
 
 export type ModelEndpointRule = {
+    capability_overrides?: RouteCapabilities | null;
     created_at: string;
     enabled: boolean;
     model_pattern: string;
@@ -1057,6 +1058,7 @@ export type ModelRoutePageResponse = {
 };
 
 export type ModelRouteRequest = {
+    capability_overrides?: RouteCapabilities;
     enabled?: boolean | null;
     endpoint_id?: string | null;
     model_pattern: string;
@@ -2233,6 +2235,42 @@ export type RequestToolCallStatus = 'emitted' | 'output_received' | 'failed' | '
 
 export type ResetPasswordRequest = {
     password: string;
+};
+
+export type RouteCapabilities = {
+    completion?: string | null;
+    context_length?: number | null;
+    input_modalities?: Array<string> | null;
+    max_completion_tokens?: number | null;
+    name?: string | null;
+    output_modalities?: Array<string> | null;
+    prompt?: string | null;
+    reasoning?: boolean | null;
+    tools?: boolean | null;
+};
+
+export type RoutePreviewDraft = {
+    model_pattern: string;
+    targets: Array<RoutePreviewTarget>;
+};
+
+export type RoutePreviewRequest = {
+    routes: Array<RoutePreviewDraft>;
+};
+
+export type RoutePreviewResponse = {
+    routes: Array<RoutePreviewResult>;
+};
+
+export type RoutePreviewResult = {
+    incomplete: boolean;
+    inherited: RouteCapabilities;
+};
+
+export type RoutePreviewTarget = {
+    active_windows?: Array<ActiveWindow>;
+    endpoint_id: string;
+    upstream_model?: string | null;
 };
 
 export type RouteSelectionReason = 'default' | 'session_affinity' | 'session_load_balance' | 'conversation_override' | 'quota_failover' | 'new_session_preference';
@@ -3839,6 +3877,22 @@ export type CreateModelRouteResponses = {
 };
 
 export type CreateModelRouteResponse = CreateModelRouteResponses[keyof CreateModelRouteResponses];
+
+export type PreviewModelRoutesData = {
+    body: RoutePreviewRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/model-routes/preview';
+};
+
+export type PreviewModelRoutesResponses = {
+    /**
+     * Inherited route capabilities in request order
+     */
+    200: RoutePreviewResponse;
+};
+
+export type PreviewModelRoutesResponse = PreviewModelRoutesResponses[keyof PreviewModelRoutesResponses];
 
 export type TestModelRouteData = {
     body: ModelRouteTestRequest;

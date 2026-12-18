@@ -370,17 +370,31 @@ pub(super) async fn list_endpoint_models(
     // (an embeddings target sees only the embeddings list); absence keeps the
     // endpoint's own protocol semantics (auto lists the union).
     let catalog_protocol = query.native_api.unwrap_or(endpoint.native_api);
+    match endpoint_catalog(&state, &endpoint, catalog_protocol).await {
+        Ok(snapshot) => Json(EndpointModelsResponse {
+            models: snapshot.sorted_model_ids(),
+        })
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+pub(super) async fn endpoint_catalog(
+    state: &AdminState,
+    endpoint: &db::UnifiedProviderEndpoint,
+    catalog_protocol: NativeApi,
+) -> Result<crate::endpoint_models::EndpointModelSnapshot, Response> {
+    let endpoint_id = endpoint.endpoint_id;
     // Issue #1004 P1: a ChatGPT subscription endpoint has no Platform API key
     // and no Platform model listing. Its suggestions come from the Codex
     // model table, so the request never reaches `api.openai.com` and the
     // platform model cache stays free of subscription snapshots.
     if endpoint.plan == db::EndpointPlan::ChatgptSubscription {
-        let mut models = chatgpt_backend::codex_models()
-            .iter()
-            .map(|model| (*model).to_string())
-            .collect::<Vec<_>>();
-        models.sort();
-        return Json(EndpointModelsResponse { models }).into_response();
+        return Ok(
+            crate::endpoint_models::EndpointModelSnapshot::from_model_ids(
+                chatgpt_backend::codex_models().iter().copied(),
+            ),
+        );
     }
     let api_key = match state
         .config_repository
@@ -389,13 +403,13 @@ pub(super) async fn list_endpoint_models(
     {
         Ok(Some(key)) => key,
         Ok(None) => {
-            return error(
+            return Err(error(
                 StatusCode::BAD_REQUEST,
                 "missing_endpoint_api_key",
                 "endpoint is missing an API key",
-            );
+            ));
         }
-        Err(err) => return internal(&state, err),
+        Err(err) => return Err(internal(state, err)),
     };
     let proxy_url = match state
         .config_repository
@@ -403,7 +417,7 @@ pub(super) async fn list_endpoint_models(
         .await
     {
         Ok(value) => value,
-        Err(err) => return internal(&state, err),
+        Err(err) => return Err(internal(state, err)),
     };
     // The endpoint proxy applies to the discovery request as well. An invalid
     // proxy fails closed instead of falling back to a direct request.
@@ -417,11 +431,11 @@ pub(super) async fn list_endpoint_models(
                 endpoint_id = %endpoint_id,
                 "rejecting endpoint model discovery with an invalid proxy configuration"
             );
-            return error(
+            return Err(error(
                 StatusCode::BAD_REQUEST,
                 "invalid_endpoint_proxy",
                 "endpoint proxy configuration is invalid",
-            );
+            ));
         }
     };
 
@@ -454,29 +468,24 @@ pub(super) async fn list_endpoint_models(
         })
         .await
     {
-        Ok(crate::endpoint_models::CatalogHit::Fresh(snapshot)) => Json(EndpointModelsResponse {
-            models: snapshot.sorted_model_ids(),
-        })
-        .into_response(),
+        Ok(crate::endpoint_models::CatalogHit::Fresh(snapshot)) => Ok(snapshot),
         // Issue #1052 P2: a failed refresh is never reported as a fresh
         // listing; the admin answers its bounded discovery error.
         Ok(crate::endpoint_models::CatalogHit::Stale { failure, .. }) => {
             tracing::warn!(
                 endpoint_id = %endpoint_id,
                 status = ?failure.status,
-                error = %maybe_redact(&state, &failure.detail),
                 "upstream model discovery refresh failed"
             );
-            discovery_failed()
+            Err(discovery_failed())
         }
         Err(failure) => {
             tracing::warn!(
                 endpoint_id = %endpoint_id,
                 status = ?failure.status,
-                error = %maybe_redact(&state, &failure.detail),
                 "upstream model discovery failed"
             );
-            discovery_failed()
+            Err(discovery_failed())
         }
     }
 }

@@ -140,6 +140,7 @@ export function ModelRouteMobileCard({
           >
             {item.model_pattern}
           </div>
+          {!readOnly && <RouteLimits {...item} />}
           {readOnly ? (
             <span
               className="text-xs text-muted-foreground"
@@ -246,3 +247,4 @@ export function ModelRouteMobileCard({
     </ContextMenu>
   )
 }
+import { RouteLimits } from './RouteCapabilities'

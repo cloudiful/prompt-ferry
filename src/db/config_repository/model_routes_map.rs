@@ -12,6 +12,7 @@ pub(super) fn from_postgres(rule: PgModelEndpointRule) -> UnifiedModelRoute {
         owner_user_id: rule.owner_user_id,
         model_pattern: rule.model_pattern,
         routing_strategy: rule.routing_strategy,
+        capability_overrides: rule.capability_overrides,
         enabled: rule.enabled,
         targets: rule.targets.into_iter().map(from_postgres_target).collect(),
     }

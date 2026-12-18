@@ -16,6 +16,10 @@ pub async fn create_model_endpoint_rule(
     let transaction = db.begin().await.map_err(native_error)?;
     let rule_id = model_endpoint_rules::Entity::insert(model_endpoint_rules::ActiveModel {
         scope: Set(input.scope.clone()),
+        capability_overrides: Set(serde_json::from_value::<crate::db::RouteCapabilities>(
+            input.capability_overrides.clone().into(),
+        )?
+        .storage()?),
         owner_user_id: Set(input.owner_user_id),
         model_pattern: Set(input.model_pattern.clone()),
         routing_strategy: Set(input.routing_strategy.as_str().to_string()),
@@ -41,11 +45,16 @@ pub async fn update_model_endpoint_rule(
     input: ModelEndpointRuleCreate,
 ) -> Result<Option<ModelEndpointRule>> {
     ensure_model_route_targets(&input)?;
+    crate::db::RouteCapabilities::from_patch(&input.capability_overrides)?;
     let legacy_endpoint_id = input.targets[0].endpoint_id;
     let db = postgres_connection(pool);
     let transaction = db.begin().await.map_err(native_error)?;
     let result = model_endpoint_rules::Entity::update_many()
         .filter(model_endpoint_rules::Column::RuleId.eq(rule_id))
+        .col_expr(model_endpoint_rules::Column::CapabilityOverrides, Expr::cust_with_values(
+            "NULLIF(jsonb_strip_nulls(COALESCE(capability_overrides, '{}'::jsonb) || $1::jsonb), '{}'::jsonb)",
+            [serde_json::Value::Object(input.capability_overrides.clone())],
+        ))
         .col_expr(
             model_endpoint_rules::Column::Scope,
             Expr::value(input.scope.clone()),

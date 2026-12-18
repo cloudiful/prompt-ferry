@@ -18,6 +18,30 @@ use tracing::warn;
 
 mod catalog;
 mod metadata;
+pub(crate) use metadata::Metadata;
+
+pub(crate) fn preview_capabilities(
+    id: &str,
+    sources: Vec<(&str, Option<&db::RouteCapabilities>)>,
+    metadata: Option<&Metadata>,
+) -> db::RouteCapabilities {
+    if sources.is_empty() || id.contains('*') {
+        return Default::default();
+    }
+    let rewritten = sources.iter().any(|(name, _)| *name != id);
+    let values = sources
+        .into_iter()
+        .map(|(name, fields)| {
+            let mut item = serde_json::json!({"id":name});
+            metadata::apply_fields(name, &mut item, fields, &serde_json::Value::Null);
+            if let Some(metadata) = metadata {
+                metadata.apply(name, &mut item);
+            }
+            item
+        })
+        .collect();
+    db::RouteCapabilities::extract(&catalog::merge(id, values, rewritten))
+}
 
 pub(super) struct ModelsRequestContext<'a> {
     pub(super) state: &'a AdminState,

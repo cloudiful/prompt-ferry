@@ -170,6 +170,7 @@ export function modelRouteToForm(route: ModelEndpointRule): ModelRouteForm {
     scope: source.scope === 'user' ? 'user' : 'admin',
     owner_user_id: source.owner_user_id ?? null,
     model_pattern: source.model_pattern ?? '',
+    originalCapabilities: source.capability_overrides ?? {},
     enabled: source.enabled ?? true,
     targets: targets.map((target) => ({
       endpoint_id: target?.endpoint_id ?? '',
@@ -233,6 +234,9 @@ export function modelRouteFormToRequest(
   return {
     enabled: safe.enabled ?? true,
     model_pattern: (safe.model_pattern ?? '').trim(),
+    ...(safe.capabilityChanges && {
+      capability_overrides: safe.capabilityChanges,
+    }),
     owner_user_id: safe.scope === 'user' ? (safe.owner_user_id ?? null) : null,
     scope: safe.scope === 'user' ? 'user' : 'admin',
     targets: targets

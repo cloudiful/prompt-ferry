@@ -10,6 +10,9 @@ use axum::http::StatusCode;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ModelRouteRequest {
+    #[serde(default)]
+    #[schema(value_type = crate::db::RouteCapabilities, required = false)]
+    pub capability_overrides: serde_json::Map<String, serde_json::Value>,
     pub scope: String,
     pub owner_user_id: Option<i64>,
     pub model_pattern: String,
@@ -194,6 +197,7 @@ impl ModelRouteRequest {
             });
         let targets = futures::future::try_join_all(targets).await?;
         Ok(db::ModelEndpointRuleCreate {
+            capability_overrides: self.capability_overrides,
             scope: self.scope,
             owner_user_id: self.owner_user_id,
             model_pattern: self.model_pattern,
@@ -209,6 +213,13 @@ impl ModelRouteRequest {
         existing_rule_id: Option<Uuid>,
     ) -> Result<(), ApiError> {
         let pattern = self.model_pattern.trim();
+        if db::RouteCapabilities::from_patch(&self.capability_overrides).is_err() {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_capability_overrides",
+                "invalid route capability overrides",
+            ));
+        }
         if pattern.is_empty() {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,

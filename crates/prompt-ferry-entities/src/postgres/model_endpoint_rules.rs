@@ -40,6 +40,8 @@ pub struct Model {
     pub updated_at: DateTimeUtc,
     #[sea_orm(column_type = "Text", default_value = "client_key_rendezvous")]
     pub routing_strategy: String,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub capability_overrides: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

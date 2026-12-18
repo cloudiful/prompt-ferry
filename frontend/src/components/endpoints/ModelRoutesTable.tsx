@@ -295,6 +295,7 @@ function ModelRoutePatternCell({ cell }: { cell: ModelRouteCell }) {
       >
         {item.model_pattern}
       </span>
+      {!menu.readOnly && <RouteLimits {...item} />}
       {menu.readOnly ? (
         <span className="text-xs text-muted-foreground" data-model-route-scope>
           {item.scope_label}
@@ -463,3 +464,4 @@ export function ModelRoutesTable({
     </section>
   )
 }
+import { RouteLimits } from './RouteCapabilities'

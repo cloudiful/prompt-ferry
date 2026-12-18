@@ -46,6 +46,7 @@ pub(super) struct ModelRouteCandidateRow {
     owner_user_id: Option<i64>,
     model_pattern: String,
     routing_strategy: String,
+    capability_overrides: Option<serde_json::Value>,
     updated_at: DateTime<Utc>,
     target_id: uuid::Uuid,
     endpoint_id: uuid::Uuid,

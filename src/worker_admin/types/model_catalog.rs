@@ -10,7 +10,7 @@ pub struct ModelCatalogSettings {
     pub overrides: Vec<ModelCatalogOverride>,
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelCatalogOverride {
     pub id: String,
@@ -67,30 +67,47 @@ impl ModelCatalogSettings {
             {
                 return Err("invalid or duplicate model ID or invalid name");
             }
-            if [item.context_length, item.max_completion_tokens]
-                .into_iter()
-                .flatten()
-                .any(|n| !(1..=100_000_000).contains(&n))
+            if item.prompt.is_some() != item.completion.is_some() {
+                return Err("both USD token prices must be unsigned decimals");
+            }
+            crate::db::RouteCapabilities::from(item.clone()).validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl crate::db::RouteCapabilities {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.name.as_deref().is_some_and(|s| {
+            s.is_empty() || s.len() > 256 || s.trim() != s || s.contains(char::is_control)
+        }) {
+            return Err("invalid name");
+        }
+        if [self.context_length, self.max_completion_tokens]
+            .into_iter()
+            .flatten()
+            .any(|n| !(1..=100_000_000).contains(&n))
+        {
+            return Err("token limits must be between 1 and 100000000");
+        }
+        for (list, input) in [
+            (&self.input_modalities, true),
+            (&self.output_modalities, false),
+        ] {
+            if let Some(list) = list
+                && (list.is_empty()
+                    || list.iter().collect::<HashSet<_>>().len() != list.len()
+                    || list.iter().any(|s| !catalog_modality(s, input)))
             {
-                return Err("token limits must be between 1 and 100000000");
+                return Err("invalid or duplicate modalities");
             }
-            for (list, input) in [
-                (&item.input_modalities, true),
-                (&item.output_modalities, false),
-            ] {
-                if let Some(list) = list
-                    && (list.is_empty()
-                        || list.iter().collect::<HashSet<_>>().len() != list.len()
-                        || list.iter().any(|s| !catalog_modality(s, input)))
-                {
-                    return Err("invalid or duplicate modalities");
-                }
-            }
-            match (item.prompt.as_deref(), item.completion.as_deref()) {
-                (None, None) => (),
-                (Some(a), Some(b)) if catalog_price(a) && catalog_price(b) => (),
-                _ => return Err("both USD token prices must be unsigned decimals"),
-            }
+        }
+        if [self.prompt.as_deref(), self.completion.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|s| !catalog_price(s))
+        {
+            return Err("both USD token prices must be unsigned decimals");
         }
         Ok(())
     }

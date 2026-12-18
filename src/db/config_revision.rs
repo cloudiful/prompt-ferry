@@ -232,6 +232,7 @@ mod tests {
                 "priority",
                 "enabled",
                 "routing_strategy",
+                "capability_overrides",
             ],
             ignored: &["rule_id", "created_at", "updated_at"],
         },
@@ -560,10 +561,15 @@ mod tests {
                 table.config.join(", "),
                 table.table
             );
-            let start = sql
+            let update_sql = if table.table == "model_endpoint_rules" {
+                include_str!("../../migrations/20261218165111_route_capabilities.up.sql")
+            } else {
+                sql
+            };
+            let start = update_sql
                 .find(&update)
                 .unwrap_or_else(|| panic!("missing update trigger for {}", table.table));
-            let block = &sql[start + update.len()..];
+            let block = &update_sql[start + update.len()..];
             let when = &block[..block
                 .find("execute function")
                 .unwrap_or_else(|| panic!("unterminated update trigger for {}", table.table))];

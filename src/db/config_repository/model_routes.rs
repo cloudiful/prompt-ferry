@@ -13,6 +13,7 @@ use crate::db::{
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UnifiedModelRoute {
+    pub capability_overrides: Option<crate::db::RouteCapabilities>,
     pub rule_id: Uuid,
     pub scope: String,
     pub owner_user_id: Option<i64>,
@@ -86,6 +87,7 @@ impl From<UnifiedModelRoutePage> for crate::worker_admin_types::ModelRoutePageRe
 fn rule_to_pg(route: UnifiedModelRoute) -> crate::db::ModelEndpointRule {
     let now = chrono::Utc::now();
     crate::db::ModelEndpointRule {
+        capability_overrides: route.capability_overrides,
         rule_id: route.rule_id,
         scope: route.scope,
         owner_user_id: route.owner_user_id,

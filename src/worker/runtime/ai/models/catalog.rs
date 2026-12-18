@@ -79,22 +79,14 @@ impl Catalog {
                 if sources.is_empty() || (rule.model_pattern.contains('*') && !advertised) {
                     return None;
                 }
-                if !rewritten && sources.len() == 1 {
-                    return sources.pop();
-                }
-                let mut model =
-                    json!({"id": id, "name": id, "object": "model", "owned_by": "prompt-ferry"});
-                inherit(&mut model, &sources);
-                if !rewritten
-                    && sources.iter().all(|s| s["name"] == sources[0]["name"])
-                    && sources[0]["name"].is_string()
-                {
-                    model["name"] = sources[0]["name"].clone();
+                let mut model = merge(id, sources, rewritten);
+                if let Some(entry) = &rule.capability_overrides {
+                    super::metadata::apply_fields(id, &mut model, Some(entry), &Value::Null);
                 }
                 Some(model)
             })
             .collect();
-        if self.metadata.is_some() {
+        if self.metadata.is_some() || !candidates.is_empty() {
             let mut names = HashMap::new();
             for item in &discovered {
                 names.insert(item["id"].as_str().unwrap_or_default().to_owned(), 1);
@@ -107,6 +99,12 @@ impl Catalog {
                 }
             }
             for item in &mut discovered {
+                if super::metadata::price(item).is_none()
+                    && let Some(p) = item.get_mut("pricing").and_then(Value::as_object_mut)
+                {
+                    p.remove("prompt");
+                    p.remove("completion");
+                }
                 if item["name"].as_str().is_some_and(|s| names[s] > 1) {
                     item["name"] = item["id"].clone();
                 }
@@ -126,7 +124,17 @@ impl Catalog {
     }
 }
 
-fn inherit(model: &mut Value, sources: &[Value]) {
+pub(super) fn merge(id: &str, mut sources: Vec<Value>, rewritten: bool) -> Value {
+    if !rewritten && sources.len() == 1 {
+        return sources.pop().unwrap();
+    }
+    let mut model = json!({"id": id, "name": id, "object": "model", "owned_by": "prompt-ferry"});
+    if !rewritten
+        && sources.iter().all(|s| s["name"] == sources[0]["name"])
+        && sources[0]["name"].is_string()
+    {
+        model["name"] = sources[0]["name"].clone();
+    }
     for (parent, field) in [
         (None, "context_length"),
         (Some("top_provider"), "max_completion_tokens"),
@@ -178,11 +186,14 @@ fn inherit(model: &mut Value, sources: &[Value]) {
             }
         }
     }
-    if let Some(price) = super::metadata::price(&sources[0])
-        && sources
-            .iter()
-            .all(|item| super::metadata::price(item) == Some(price))
-    {
-        model["pricing"] = json!({"prompt":price.0,"completion":price.1});
+    for field in ["prompt", "completion"] {
+        if let Some(price) = super::metadata::amount(&sources[0], field)
+            && sources
+                .iter()
+                .all(|item| super::metadata::amount(item, field) == Some(price))
+        {
+            model["pricing"][field] = price.into();
+        }
     }
+    model
 }

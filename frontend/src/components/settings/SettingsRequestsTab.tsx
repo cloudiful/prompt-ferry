@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { SettingsCard } from '@/components/settings/SettingsCard'
+import { ModelCatalogSettingsCard } from '@/pages/ModelCatalogDialog'
 import { StreamDeltaBatchingFields } from '@/components/shared/StreamDeltaBatchingFields'
 import { formatApiError } from '@/api'
 import { useLocale } from '@/lib/i18n'
@@ -318,6 +319,9 @@ export function SettingsRequestsTab() {
           </div>
         </SettingsCard>
 
+        <SettingsCard icon={Zap} title={t('discoveryTitle')}>
+          <ModelCatalogSettingsCard />
+        </SettingsCard>
         <SettingsCard icon={ShieldCheck} title={t('modelRouteWhitelist')}>
           <div className="grid min-w-0 gap-2">
             <div className="flex items-center gap-2">

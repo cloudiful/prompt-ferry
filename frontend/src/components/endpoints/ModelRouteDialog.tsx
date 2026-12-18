@@ -111,7 +111,8 @@ export function ModelRouteDialog({
   >({
     defaultValues: initialForm,
     onSubmit: async ({ value }) => {
-      await onSave(value)
+      if (!patch.invalid.size)
+        await onSave({ ...value, capabilityChanges: patch.changes })
     },
     validators: {
       onSubmit: ({ value }) => {
@@ -129,6 +130,11 @@ export function ModelRouteDialog({
     },
   })
   const values = useStore(form.store, (state) => state.values)
+  const [draft, setDraft] = useState<CapabilityDraft>({})
+  const preview = useRoutePreview([values], 350)
+  const inherited = preview.data?.[0]?.inherited ?? {}
+  const original = initialForm.originalCapabilities ?? {}
+  const patch = capabilityPatch(draft, original, inherited)
   const orderedTargets = values.targets
   const drag = useModelRouteTargetDrag(orderedTargets, (targets) =>
     form.setFieldValue('targets', targets),
@@ -437,6 +443,16 @@ export function ModelRouteDialog({
                       </Select>
                     </label>
                   ) : null}
+                  <CapabilityEditor
+                    {...{
+                      original,
+                      inherited,
+                      draft,
+                      setDraft,
+                      patch,
+                      preview,
+                    }}
+                  />
                   <section
                     aria-label={t('target')}
                     className="grid min-w-0 gap-2"
@@ -653,7 +669,7 @@ export function ModelRouteDialog({
               </Button>
               <Button
                 className="text-sm [&_svg]:size-4"
-                disabled={!canSubmit || savePending}
+                disabled={!canSubmit || savePending || patch.invalid.size > 0}
                 type="submit"
               >
                 {savePending ? <LoaderCircle className="animate-spin" /> : null}
@@ -666,3 +682,9 @@ export function ModelRouteDialog({
     </Dialog>
   )
 }
+import { CapabilityEditor } from './RouteCapabilities'
+import {
+  useRoutePreview,
+  capabilityPatch,
+  type CapabilityDraft,
+} from '@/lib/route-capabilities'
