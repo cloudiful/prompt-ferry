@@ -13,7 +13,7 @@ use crate::protocol::BridgeMessage;
 /// this value is unchanged. bincode 1.x serializes fields in declaration order
 /// and cannot default a missing trailing field, so a payload schema change is
 /// never mixed-version compatible and requires this bump.
-pub const BRIDGE_WIRE_VERSION: u8 = 6;
+pub const BRIDGE_WIRE_VERSION: u8 = 7;
 pub const PUBLIC_API_BODY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 pub const BRIDGE_WS_MAX_MESSAGE_BYTES: usize = PUBLIC_API_BODY_LIMIT_BYTES + 1024 * 1024;
 pub const BRIDGE_WS_MAX_FRAME_BYTES: usize = BRIDGE_WS_MAX_MESSAGE_BYTES;
@@ -122,6 +122,7 @@ mod tests {
     #[test]
     fn managed_mcp_request_start_round_trips_with_client_key_hash() {
         let message = BridgeMessage::McpRequestStart(McpRequestStart {
+            downstream: None,
             request_id: "mcp-req".to_string(),
             server_name: Some("catalog".to_string()),
             method: "POST".to_string(),

@@ -774,7 +774,11 @@ export function UsagePage() {
   return (
     <section
       aria-label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
-      className={mode === 'records' ? 'h-full min-h-0 min-w-0' : 'grid min-w-0 grid-cols-1 gap-3'}
+      className={
+        mode === 'records'
+          ? 'h-full min-h-0 min-w-0'
+          : 'grid min-w-0 grid-cols-1 gap-3'
+      }
       data-foundation-route-id={
         category === 'ai' ? 'R-USAGE-AI' : 'R-USAGE-MCP'
       }

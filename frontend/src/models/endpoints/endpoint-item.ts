@@ -138,7 +138,8 @@ function nativeApiLabel(
 ): string {
   if (nativeApi === 'auto') return options.endpointSourceAuto
   if (nativeApi === 'chat') return options.nativeApiChat
-  if (nativeApi === 'anthropic_messages') return options.nativeApiAnthropicMessages
+  if (nativeApi === 'anthropic_messages')
+    return options.nativeApiAnthropicMessages
   if (nativeApi === 'realtime') return options.nativeApiRealtime
   if (nativeApi === 'embeddings')
     return options.nativeApiEmbeddings ?? options.nativeApiResponses

@@ -12,7 +12,13 @@ use crate::{db, mcp};
 
 /// Stage orchestration for one buffered MCP request. Early stages may already
 /// have responded (admission failures), so `None` means the request ended.
-pub(super) async fn execute_mcp_request(request: BufferedMcpRequest, services: &RuntimeServices) {
+pub(super) async fn execute_mcp_request(
+    mut request: BufferedMcpRequest,
+    services: &RuntimeServices,
+) {
+    if !Box::pin(super::downstream::admit(&mut request, services)).await {
+        return;
+    }
     let Some(execution) = Box::pin(preparation::build_request_context(request, services)).await
     else {
         return;
@@ -164,6 +170,8 @@ async fn run_transport(mut execution: McpExecution, services: &RuntimeServices) 
         &tracker,
     ))
     .await;
+    let transport =
+        transport.and_then(|r| super::downstream::seal_response(&execution.request, services, r));
     drop(effective_body);
     let request_id = execution.request_ctx.request_id;
     let context = McpResponseContext {

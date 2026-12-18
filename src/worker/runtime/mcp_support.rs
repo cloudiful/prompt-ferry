@@ -163,6 +163,7 @@ mod tests {
 
     fn request() -> BufferedMcpRequest {
         BufferedMcpRequest {
+            downstream: None,
             request_id: uuid::Uuid::new_v4().to_string(),
             server_name: Some("minimax-mcp".to_string()),
             method: "POST".to_string(),

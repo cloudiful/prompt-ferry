@@ -203,6 +203,7 @@ impl NodeConfig {
     /// this configuration.
     pub fn relay_config(&self) -> RelayConfig {
         RelayConfig {
+            mcp_oauth_redirect_base: self.mcp_oauth_redirect_base.clone(),
             bind: self.bind.to_string(),
             client_token: String::new(),
             worker_token: String::new(),

@@ -206,10 +206,7 @@ export function usageAbortReasonKey(
 /** The abort origin state to its localized label key. */
 export function usageAbortFromStateKey(
   state: string | null | undefined,
-):
-  | 'requestStateReceived'
-  | 'requestStateUpstreamProcessing'
-  | 'notAvailable' {
+): 'requestStateReceived' | 'requestStateUpstreamProcessing' | 'notAvailable' {
   switch (state) {
     case 'received':
       return 'requestStateReceived'

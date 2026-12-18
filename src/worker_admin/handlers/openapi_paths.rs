@@ -15,6 +15,7 @@ pub(crate) use super::billing::*;
 pub(crate) use super::config_audit::__path_list_config_audit;
 pub(crate) use super::config_export::{__path_config_export_metadata, __path_export_config};
 pub(crate) use super::config_import::{__path_import_config, __path_preview_config_import};
+pub(crate) use super::downstream::*;
 pub(crate) use super::endpoint_usage::{__path_organization_usage, __path_token_plan_usage};
 pub(crate) use super::endpoints::{
     __path_create_endpoint, __path_delete_endpoint,

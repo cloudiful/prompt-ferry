@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mcp_downstream_grants WHERE issuer=$1 AND client_id=$2\nAND (access_hash=$3 OR refresh_hash=$3 OR spent @> ARRAY[$3]::text[])\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6cd4bf1c731641918ce2345b53e1702ae50fa46e1f94aba98caf852b79e6b129"
+}

@@ -118,6 +118,7 @@ pub struct BridgeRequestCancel {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct McpRequestStart {
+    pub downstream: Option<DownstreamAccess>,
     pub request_id: String,
     pub server_name: Option<String>,
     pub method: String,
@@ -133,6 +134,12 @@ pub struct McpRequestStart {
     pub http_request_compressed: bool,
     #[serde(default)]
     pub http_request_compressed_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DownstreamAccess {
+    pub token_hash: String,
+    pub resource: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -115,6 +115,7 @@ impl BufferedBridgeRequest {
 
 #[derive(Debug, Clone)]
 pub(super) struct BufferedMcpRequest {
+    pub(super) downstream: Option<crate::protocol::DownstreamAccess>,
     pub(super) request_id: String,
     pub(super) server_name: Option<String>,
     pub(super) method: String,
@@ -154,6 +155,7 @@ impl BufferedMcpRequest {
         });
         Self {
             request_id: start.request_id,
+            downstream: start.downstream,
             server_name: start.server_name,
             method: start.method,
             path: start.path,
@@ -291,6 +293,7 @@ mod tests {
     #[test]
     fn buffered_mcp_request_keeps_the_authenticated_key_hash() {
         let start = McpRequestStart {
+            downstream: None,
             request_id: "mcp-1".to_string(),
             server_name: Some("catalog".to_string()),
             method: "POST".to_string(),

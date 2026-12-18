@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH expired AS (DELETE FROM mcp_public_clients WHERE expires_at <= now())\nDELETE FROM mcp_downstream_grants WHERE expires_at <= now()\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "638732a80a90f1438d1c098805ecf858b6b295814343d34c1e7a05706e5dd41e"
+}

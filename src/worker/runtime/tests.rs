@@ -101,6 +101,7 @@ fn mcp_usage_log_respects_request_content_logging_mode() {
         RequestPromptLog::default(),
     );
     let request = BufferedMcpRequest {
+        downstream: None,
         request_id: uuid::Uuid::new_v4().to_string(),
         server_name: Some("catalog".to_string()),
         method: "POST".to_string(),

@@ -1,4 +1,7 @@
-import type { RelayIpPolicy, RelayIpPolicyResponse } from '../../generated/admin-api'
+import type {
+  RelayIpPolicy,
+  RelayIpPolicyResponse,
+} from '../../generated/admin-api'
 import type { RequestRecordClearForm } from '../../models'
 
 import { splitLines } from '../utils'

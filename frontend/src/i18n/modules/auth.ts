@@ -1,5 +1,24 @@
 export const authMessages = {
   'zh-CN': {
+    grantTitle: '授权访问 MCP',
+    grantList: '我的 MCP 授权',
+    grantDetails: '授权详情',
+    grantClient: '客户端（自报名称，未经验证）',
+    grantCallback: '回调地址',
+    grantResource: '资源',
+    grantPermission:
+      '权限（{scope}）：以你的身份调用该资源上你有权使用的所有工具。',
+    grantRisk:
+      '授权有效期为 {days} 天。工具可能读取数据或执行更改。请核对回调地址，仅批准你信任的客户端。',
+    grantDeadline: '请求截止时间',
+    grantExpires: '授权到期时间',
+    grantExpired: '请求已过期或无效，请从客户端重新发起授权。',
+    grantError: '无法完成请求，请重试。',
+    grantApprove: '批准',
+    grantDeny: '拒绝',
+    grantRevoke: '撤销授权',
+    grantConfirm: '撤销后，此客户端将立即失去通过该授权访问 MCP 的权限。',
+    grantEmpty: '暂无有效的 MCP 授权',
     hidePassword: '隐藏密码',
     invalidCredentials: '登录名或密码错误',
     login: '登录',
@@ -27,6 +46,27 @@ export const authMessages = {
       '尚未确认实例是否已初始化，因此不会显示登录或初始化表单。请重试。',
   },
   'en-US': {
+    grantTitle: 'Authorize MCP access',
+    grantList: 'My MCP grants',
+    grantDetails: 'Grant details',
+    grantClient: 'Client (self-reported, unverified)',
+    grantCallback: 'Callback URL',
+    grantResource: 'Resource',
+    grantPermission:
+      'Permission ({scope}): use all tools you can access on this resource as you.',
+    grantRisk:
+      'Access lasts {days} days. Tools may read data or make changes. Check the callback URL and approve only clients you trust.',
+    grantDeadline: 'Request expires',
+    grantExpires: 'Access expires',
+    grantExpired:
+      'This request expired or is invalid. Start again from the client.',
+    grantError: 'Could not complete the request. Please retry.',
+    grantApprove: 'Approve',
+    grantDeny: 'Deny',
+    grantRevoke: 'Revoke access',
+    grantConfirm:
+      'The client will immediately lose MCP access through this grant.',
+    grantEmpty: 'No active MCP grants',
     hidePassword: 'Hide password',
     invalidCredentials: 'Invalid login name or password',
     login: 'Login',

@@ -17,6 +17,7 @@ mod codex_request_headers;
 mod config_audit;
 mod config_export;
 mod config_import;
+mod downstream;
 mod endpoint_usage;
 mod endpoints;
 mod mcp;

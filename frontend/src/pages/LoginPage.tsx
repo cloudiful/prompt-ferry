@@ -27,7 +27,13 @@ function initialLoginName(): string {
 }
 
 function safeRedirectTarget(value: string | null): string | null {
-  if (!value || !value.startsWith('/') || value.startsWith('//')) return null
+  if (
+    !value ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    /[\\\r\n\t]/.test(value)
+  )
+    return null
   return value
 }
 

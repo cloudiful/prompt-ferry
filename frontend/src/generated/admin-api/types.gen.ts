@@ -395,6 +395,26 @@ export type ConfigImportRequest = {
     passphrase: string;
 };
 
+export type ConsentDecision = {
+    approve: boolean;
+    request: string;
+};
+
+export type ConsentDetails = {
+    grant: DownstreamGrant;
+    grant_duration_seconds: number;
+    login_name: string;
+    scope: string;
+};
+
+export type ConsentRedirect = {
+    redirect_uri: string;
+};
+
+export type ConsentRequest = {
+    request: string;
+};
+
 export type ConversationEndpointOverride = {
     conversation_id: string;
     created_at: string;
@@ -487,6 +507,19 @@ export type DeepSeekCurrencyBalance = {
     granted_balance?: number | null;
     topped_up_balance?: number | null;
     total_balance?: number | null;
+};
+
+export type DownstreamGrant = {
+    client_name: string;
+    expires_at: string;
+    id: string;
+    redirect_uri: string;
+    resource: string;
+};
+
+export type DownstreamGrants = {
+    grants: Array<DownstreamGrant>;
+    scope: string;
 };
 
 export type EndpointApiKey = {
@@ -1683,6 +1716,10 @@ export type RelayIpPolicy = {
 export type RelayIpPolicyResponse = {
     allowed_cidrs: Array<string>;
     trusted_proxy_cidrs: Array<string>;
+};
+
+export type RemoveGrants = {
+    ids: Array<string>;
 };
 
 export type RequestAbortReason = 'downstream_closed' | 'bridge_backpressure_full' | 'bridge_backpressure_bytes_limit' | 'worker_lease_expired' | 'valkey_lease_missing' | 'relay_unknown';
@@ -4776,6 +4813,70 @@ export type MeEndpointQuotaResponses = {
 };
 
 export type MeEndpointQuotaResponse = MeEndpointQuotaResponses[keyof MeEndpointQuotaResponses];
+
+export type DownstreamListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants';
+};
+
+export type DownstreamListResponses = {
+    /**
+     * Current user's active MCP grants
+     */
+    200: DownstreamGrants;
+};
+
+export type DownstreamListResponse = DownstreamListResponses[keyof DownstreamListResponses];
+
+export type DownstreamDecideData = {
+    body: ConsentDecision;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants/decide';
+};
+
+export type DownstreamDecideResponses = {
+    /**
+     * Registered callback with the consent outcome
+     */
+    200: ConsentRedirect;
+};
+
+export type DownstreamDecideResponse = DownstreamDecideResponses[keyof DownstreamDecideResponses];
+
+export type DownstreamDetailsData = {
+    body: ConsentRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants/details';
+};
+
+export type DownstreamDetailsResponses = {
+    /**
+     * Session-bound MCP consent request
+     */
+    200: ConsentDetails;
+};
+
+export type DownstreamDetailsResponse = DownstreamDetailsResponses[keyof DownstreamDetailsResponses];
+
+export type DownstreamRemoveData = {
+    body: RemoveGrants;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants/revoke';
+};
+
+export type DownstreamRemoveResponses = {
+    /**
+     * Selected MCP grants revoked
+     */
+    204: void;
+};
+
+export type DownstreamRemoveResponse = DownstreamRemoveResponses[keyof DownstreamRemoveResponses];
 
 export type MeListModelRouteCatalogData = {
     body?: never;

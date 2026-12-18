@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO mcp_public_clients(client_id,issuer,client_name,callbacks)\nSELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM mcp_public_clients) < 10000\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa977acb868388b8592d6b1eaf433baa75d9de388a9ba0950b0a08b53a435600"
+}

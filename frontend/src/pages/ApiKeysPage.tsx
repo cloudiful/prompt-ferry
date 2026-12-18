@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ApiKeysTable } from '@/components/api-keys/ApiKeysTable'
+import { McpGrants } from './McpGrants'
 import { KeyDialog } from '@/components/api-keys/KeyDialog'
 import { useAsyncAction } from '@/lib/use-async-action'
 import { clientKeyPageOptions, refreshClientKeyPage } from '@/lib/api-keys'
@@ -420,6 +421,7 @@ export function ApiKeysPage() {
         workspace={workspace}
       />
 
+      {me && selectedUserId === SELF_USER_ID && <McpGrants />}
       <KeyDialog
         generatedSecret={generatedSecret}
         onCloseAutoFocus={(event) => {
