@@ -17,6 +17,7 @@ use std::time::Instant;
 use tracing::warn;
 
 mod catalog;
+mod metadata;
 
 pub(super) struct ModelsRequestContext<'a> {
     pub(super) state: &'a AdminState,
@@ -71,6 +72,9 @@ pub(super) async fn process_models_request(
         db::model_route_candidates(&state.pool, user_id).await?
     };
     let mut catalog = catalog::Catalog::new(&routes);
+    if !anthropic {
+        catalog.metadata = metadata::Metadata::load(&state.config_repository).await;
+    }
     let mut success = false;
     let mut last_error_status = StatusCode::BAD_GATEWAY;
     let mut last_error_body = String::new();

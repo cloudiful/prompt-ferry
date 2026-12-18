@@ -1216,6 +1216,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/McpTestResponse'
+  /api/v1/admin/model-catalog-overrides:
+    get:
+      tags:
+      - settings
+      operationId: get_model_catalog
+      responses:
+        '200':
+          description: Model catalog settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelCatalogSettings'
+    put:
+      tags:
+      - settings
+      operationId: set_model_catalog
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelCatalogSettings'
+        required: true
+      responses:
+        '200':
+          description: Updated model catalog settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelCatalogSettings'
+        '409':
+          description: Version conflict
   /api/v1/admin/model-routes:
     get:
       tags:
@@ -5208,6 +5239,76 @@ components:
         user_id:
           type: integer
           format: int64
+    ModelCatalogOverride:
+      type: object
+      required:
+      - id
+      properties:
+        completion:
+          type:
+          - string
+          - 'null'
+        context_length:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        id:
+          type: string
+        input_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        max_completion_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        name:
+          type:
+          - string
+          - 'null'
+        output_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        prompt:
+          type:
+          - string
+          - 'null'
+        reasoning:
+          type:
+          - boolean
+          - 'null'
+        tools:
+          type:
+          - boolean
+          - 'null'
+      additionalProperties: false
+    ModelCatalogSettings:
+      type: object
+      required:
+      - version
+      - automatic
+      - overrides
+      properties:
+        automatic:
+          type: boolean
+        overrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelCatalogOverride'
+        version:
+          type: integer
+          format: int32
+          minimum: 0
+      additionalProperties: false
     ModelEndpointRule:
       type: object
       required:

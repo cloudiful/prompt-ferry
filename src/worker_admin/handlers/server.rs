@@ -278,6 +278,12 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             get(get_stream_delta_batching).patch(set_stream_delta_batching),
         )
         .route(
+            "/admin/model-catalog-overrides",
+            get(get_model_catalog)
+                .put(set_model_catalog)
+                .layer(DefaultBodyLimit::max(262144)),
+        )
+        .route(
             "/settings/model-route-whitelist",
             get(get_model_route_whitelist).patch(set_model_route_whitelist),
         )

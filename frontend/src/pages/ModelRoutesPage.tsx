@@ -41,6 +41,7 @@ import {
 } from '@/components/shared/TestResultPopover'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
+import { ModelCatalogDialog } from './ModelCatalogDialog'
 import {
   endpointRecordsQueryKey,
   listAllEndpointRecords,
@@ -514,6 +515,7 @@ export function ModelRoutesPage() {
       )}
       {pricing === null && (
         <HeaderActions>
+          {isAdmin && <ModelCatalogDialog />}
           {readOnly ? null : (
             <Button
               className="text-sm [&_svg]:size-4"

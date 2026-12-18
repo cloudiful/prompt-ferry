@@ -958,6 +958,25 @@ export type MeResponse = {
     user_id: number;
 };
 
+export type ModelCatalogOverride = {
+    completion?: string | null;
+    context_length?: number | null;
+    id: string;
+    input_modalities?: Array<string> | null;
+    max_completion_tokens?: number | null;
+    name?: string | null;
+    output_modalities?: Array<string> | null;
+    prompt?: string | null;
+    reasoning?: boolean | null;
+    tools?: boolean | null;
+};
+
+export type ModelCatalogSettings = {
+    automatic: boolean;
+    overrides: Array<ModelCatalogOverride>;
+    version: number;
+};
+
 export type ModelEndpointRule = {
     created_at: string;
     enabled: boolean;
@@ -3718,6 +3737,45 @@ export type TestMcpServerResponses = {
 };
 
 export type TestMcpServerResponse = TestMcpServerResponses[keyof TestMcpServerResponses];
+
+export type GetModelCatalogData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/model-catalog-overrides';
+};
+
+export type GetModelCatalogResponses = {
+    /**
+     * Model catalog settings
+     */
+    200: ModelCatalogSettings;
+};
+
+export type GetModelCatalogResponse = GetModelCatalogResponses[keyof GetModelCatalogResponses];
+
+export type SetModelCatalogData = {
+    body: ModelCatalogSettings;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/model-catalog-overrides';
+};
+
+export type SetModelCatalogErrors = {
+    /**
+     * Version conflict
+     */
+    409: unknown;
+};
+
+export type SetModelCatalogResponses = {
+    /**
+     * Updated model catalog settings
+     */
+    200: ModelCatalogSettings;
+};
+
+export type SetModelCatalogResponse = SetModelCatalogResponses[keyof SetModelCatalogResponses];
 
 export type ListModelRoutesData = {
     body?: never;

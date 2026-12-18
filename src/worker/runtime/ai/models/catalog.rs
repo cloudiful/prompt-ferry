@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
 pub(super) struct Catalog {
+    pub(super) metadata: Option<super::metadata::Metadata>,
     endpoints: HashMap<Uuid, HashMap<String, (usize, Value)>>,
 }
 
 impl Catalog {
     pub(super) fn new(routes: &[db::RouteConfig]) -> Self {
         Self {
+            metadata: None,
             endpoints: routes
                 .iter()
                 .map(|r| (r.route_id, HashMap::new()))
@@ -49,16 +51,16 @@ impl Catalog {
                 .map(|rule| rule.model_pattern.trim())
                 .filter(|id| !id.is_empty() && !id.contains('*')),
         );
-        ids.into_iter()
+        let mut discovered: Vec<Value> = ids
+            .into_iter()
             .filter_map(|id| {
                 let Some(rule) = db::winning_model_route(candidates, id) else {
                     return originals
                         .get(id)
                         .filter(|_| !whitelist)
-                        .map(|item| item.1.clone());
+                        .map(|item| self.enrich(id, Some(&item.1)));
                 };
                 let mut sources = Vec::new();
-                let mut target_count = 0;
                 let mut advertised = false;
                 let mut rewritten = false;
                 for target in &rule.targets {
@@ -71,40 +73,67 @@ impl Catalog {
                     let upstream = normalize_upstream_model(target.upstream_model.as_deref());
                     let name = upstream.as_deref().unwrap_or(id);
                     rewritten |= name != id;
-                    target_count += 1;
                     advertised |= models.contains_key(id);
-                    if let Some((_, item)) = models.get(name) {
-                        sources.push(item);
-                    }
+                    sources.push(self.enrich(name, models.get(name).map(|(_, item)| item)));
                 }
-                if target_count == 0 || (rule.model_pattern.contains('*') && !advertised) {
+                if sources.is_empty() || (rule.model_pattern.contains('*') && !advertised) {
                     return None;
                 }
-                if !rewritten
-                    && target_count == 1
-                    && let [item] = sources.as_slice()
-                {
-                    return Some((*item).clone());
+                if !rewritten && sources.len() == 1 {
+                    return sources.pop();
                 }
                 let mut model =
                     json!({"id": id, "name": id, "object": "model", "owned_by": "prompt-ferry"});
-                if sources.len() == target_count {
-                    inherit(&mut model, &sources);
+                inherit(&mut model, &sources);
+                if !rewritten
+                    && sources.iter().all(|s| s["name"] == sources[0]["name"])
+                    && sources[0]["name"].is_string()
+                {
+                    model["name"] = sources[0]["name"].clone();
                 }
                 Some(model)
             })
-            .collect()
+            .collect();
+        if self.metadata.is_some() {
+            let mut names = HashMap::new();
+            for item in &discovered {
+                names.insert(item["id"].as_str().unwrap_or_default().to_owned(), 1);
+            }
+            for item in &discovered {
+                if item["name"] != item["id"]
+                    && let Some(name) = item["name"].as_str()
+                {
+                    *names.entry(name.to_owned()).or_default() += 1;
+                }
+            }
+            for item in &mut discovered {
+                if item["name"].as_str().is_some_and(|s| names[s] > 1) {
+                    item["name"] = item["id"].clone();
+                }
+            }
+        }
+        discovered
+    }
+
+    fn enrich(&self, id: &str, item: Option<&Value>) -> Value {
+        let mut model = item.cloned().unwrap_or_else(
+            || json!({"id":id,"name":id,"object":"model","owned_by":"prompt-ferry"}),
+        );
+        if let Some(metadata) = &self.metadata {
+            metadata.apply(id, &mut model);
+        }
+        model
     }
 }
 
-fn inherit(model: &mut Value, sources: &[&Value]) {
+fn inherit(model: &mut Value, sources: &[Value]) {
     for (parent, field) in [
         (None, "context_length"),
         (Some("top_provider"), "max_completion_tokens"),
         (Some("top_provider"), "context_length"),
     ] {
         let minimum = sources.iter().try_fold(u64::MAX, |limit, source| {
-            let object = parent.map_or(*source, |key| &source[key]);
+            let object = parent.map_or(source, |key| &source[key]);
             object[field]
                 .as_u64()
                 .filter(|v| *v > 0)
@@ -135,7 +164,11 @@ fn inherit(model: &mut Value, sources: &[&Value]) {
         if let Some(lists) = lists {
             let common = lists[0]
                 .iter()
-                .filter(|v| v.is_string() && lists.iter().skip(1).all(|list| list.contains(v)))
+                .filter(|v| {
+                    v.as_str()
+                        .is_some_and(|s| super::metadata::safe_field(field, s))
+                        && lists.iter().skip(1).all(|list| list.contains(v))
+                })
                 .cloned()
                 .collect();
             if field == "supported_parameters" {
@@ -145,8 +178,11 @@ fn inherit(model: &mut Value, sources: &[&Value]) {
             }
         }
     }
-    let price = &sources[0]["pricing"];
-    if price.is_object() && sources.iter().all(|item| &item["pricing"] == price) {
-        model["pricing"] = price.clone();
+    if let Some(price) = super::metadata::price(&sources[0])
+        && sources
+            .iter()
+            .all(|item| super::metadata::price(item) == Some(price))
+    {
+        model["pricing"] = json!({"prompt":price.0,"completion":price.1});
     }
 }

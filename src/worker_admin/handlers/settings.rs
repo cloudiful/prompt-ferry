@@ -8,6 +8,91 @@ use crate::openapi_export::schemas::{
 
 #[utoipa::path(
     get,
+    path = "/api/v1/admin/model-catalog-overrides",
+    responses((status = 200, body = ModelCatalogSettings, description = "Model catalog settings")),
+    tag = "settings"
+)]
+pub(super) async fn get_model_catalog(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
+        return response.into_response();
+    }
+    match state
+        .config_repository
+        .get_json_setting::<ModelCatalogSettings>(ModelCatalogSettings::KEY)
+        .await
+    {
+        Ok(value) => Json(value.unwrap_or_default()).into_response(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/model-catalog-overrides",
+    request_body = ModelCatalogSettings,
+    responses((status = 200, body = ModelCatalogSettings, description = "Updated model catalog settings"), (status = 409, description = "Version conflict")),
+    tag = "settings"
+)]
+pub(super) async fn set_model_catalog(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Json(mut body): Json<ModelCatalogSettings>,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
+        return response.into_response();
+    }
+    let expected = body.version;
+    let Some(version) = expected.checked_add(1) else {
+        return error(
+            StatusCode::CONFLICT,
+            "model_catalog_conflict",
+            "invalid version",
+        );
+    };
+    body.version = version;
+    if let Err(msg) = body.validate() {
+        return bad_request(msg);
+    }
+    let old = match state
+        .config_repository
+        .get_json_setting::<serde_json::Value>(ModelCatalogSettings::KEY)
+        .await
+    {
+        Ok(value) => value,
+        Err(err) => return internal(&state, err),
+    };
+    let conflict = || {
+        error(
+            StatusCode::CONFLICT,
+            "model_catalog_conflict",
+            "catalog changed; reload and retry",
+        )
+    };
+    if old.as_ref().map_or(expected != 0, |v| {
+        expected == 0 || v["version"].as_u64() != Some(expected.into())
+    }) {
+        return conflict();
+    }
+    let next = match serde_json::to_value(&body) {
+        Ok(v) => v,
+        Err(err) => return internal(&state, err),
+    };
+    match state
+        .config_repository
+        .replace_model_catalog(old, next)
+        .await
+    {
+        Ok(true) => Json(body).into_response(),
+        Ok(false) => conflict(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    get,
     path = "/api/v1/settings/redaction",
     params(
         ("scope" = Option<RedactionScopeSchema>, Query, description = "Redaction rule scope"),
