@@ -106,7 +106,45 @@ pub(super) async fn list_all_settings_postgres(
         .collect())
 }
 
-impl ConfigRepository {}
+impl ConfigRepository {
+    pub(crate) async fn replace_model_catalog(
+        &self,
+        old: Option<serde_json::Value>,
+        next: serde_json::Value,
+    ) -> Result<bool> {
+        use crate::db::entities::postgres::worker_settings::{ActiveModel, Column, Entity};
+        use sea_orm::{
+            ColumnTrait, EntityTrait, QueryFilter, Set,
+            sea_query::{Expr, OnConflict},
+        };
+        let key = crate::worker_admin_types::ModelCatalogSettings::KEY;
+        let db = crate::db::seaorm::postgres_connection(self.pool());
+        if let Some(old) = old {
+            let result = Entity::update_many()
+                .filter(Column::SettingKey.eq(key))
+                .filter(Column::SettingValue.eq(old))
+                .col_expr(Column::SettingValue, Expr::value(next))
+                .col_expr(Column::UpdatedAt, Expr::current_timestamp().into())
+                .exec(&db)
+                .await?;
+            Ok(result.rows_affected == 1)
+        } else {
+            let rows = Entity::insert(ActiveModel {
+                setting_key: Set(key.to_owned()),
+                setting_value: Set(next),
+                ..Default::default()
+            })
+            .on_conflict(
+                OnConflict::column(Column::SettingKey)
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec_without_returning(&db)
+            .await?;
+            Ok(rows == 1)
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

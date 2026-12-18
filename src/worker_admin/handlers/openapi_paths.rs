@@ -65,11 +65,12 @@ pub(crate) use super::session_routing::{
     __path_usage_event_session_route_options as __path_request_record_session_route_options,
 };
 pub(crate) use super::settings::{
-    __path_get_endpoint_setting, __path_get_model_route_whitelist, __path_get_redaction_setting,
-    __path_get_relay_ip_whitelist, __path_get_request_content_logging, __path_get_shared_valkey,
-    __path_get_stream_delta_batching, __path_get_usage_retention,
-    __path_list_redaction_custom_strings, __path_preview_redaction, __path_set_endpoint_setting,
-    __path_set_model_route_whitelist, __path_set_redaction_setting, __path_set_relay_ip_whitelist,
+    __path_get_endpoint_setting, __path_get_model_catalog, __path_get_model_route_whitelist,
+    __path_get_redaction_setting, __path_get_relay_ip_whitelist,
+    __path_get_request_content_logging, __path_get_shared_valkey, __path_get_stream_delta_batching,
+    __path_get_usage_retention, __path_list_redaction_custom_strings, __path_preview_redaction,
+    __path_set_endpoint_setting, __path_set_model_catalog, __path_set_model_route_whitelist,
+    __path_set_redaction_setting, __path_set_relay_ip_whitelist,
     __path_set_request_content_logging, __path_set_shared_valkey, __path_set_stream_delta_batching,
     __path_set_usage_retention,
 };

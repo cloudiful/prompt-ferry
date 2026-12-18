@@ -15,6 +15,7 @@ mod mcp;
 #[path = "types/mcp_oauth.rs"]
 mod mcp_oauth;
 mod mcp_provider;
+mod model_catalog;
 #[path = "types/model_routes.rs"]
 mod model_routes;
 mod node;
@@ -41,6 +42,7 @@ pub use init::*;
 pub use mcp::*;
 pub use mcp_oauth::*;
 pub use mcp_provider::*;
+pub use model_catalog::*;
 pub use model_routes::*;
 pub use node::*;
 pub use nodes::*;
