@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::ToSchema;
 
+use super::RouteCapabilities;
 use crate::config::NativeApi;
 use crate::db::RouteSelectionReason;
 use crate::db::types::EndpointApiKey;
@@ -239,6 +240,7 @@ pub struct ModelRouteTarget {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ModelEndpointRule {
+    pub capability_overrides: Option<RouteCapabilities>,
     pub rule_id: uuid::Uuid,
     pub scope: String,
     pub owner_user_id: Option<i64>,
@@ -323,6 +325,8 @@ pub struct ModelRouteTargetCreate {
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct ModelEndpointRuleCreate {
+    #[serde(default)]
+    pub capability_overrides: serde_json::Map<String, serde_json::Value>,
     pub scope: String,
     pub owner_user_id: Option<i64>,
     pub model_pattern: String,
@@ -333,6 +337,7 @@ pub struct ModelEndpointRuleCreate {
 
 #[derive(Debug, Clone)]
 pub struct ModelRouteCandidate {
+    pub capability_overrides: Option<RouteCapabilities>,
     pub rule_id: uuid::Uuid,
     pub scope: String,
     pub owner_user_id: Option<i64>,

@@ -94,6 +94,7 @@ pub(super) fn convert_endpoint(
 
 pub(super) fn convert_route(route: ModelEndpointRule) -> ModelRouteSnapshot {
     ModelRouteSnapshot {
+        capability_overrides: route.capability_overrides,
         rule_id: route.rule_id,
         scope: route.scope,
         owner_user_id: route.owner_user_id,

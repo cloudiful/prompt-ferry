@@ -389,6 +389,7 @@ fn sample_candidate() -> ModelRouteCandidate {
     let endpoint_a = uuid::Uuid::new_v4();
     let endpoint_b = uuid::Uuid::new_v4();
     ModelRouteCandidate {
+        capability_overrides: None,
         rule_id: uuid::Uuid::new_v4(),
         scope: "admin".to_string(),
         owner_user_id: None,

@@ -211,6 +211,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
         )
         .route("/admin/model-routes/test", post(test_model_route))
         .route(
+            "/admin/model-routes/preview",
+            post(super::route_capabilities::preview_model_routes),
+        )
+        .route(
             "/admin/mcp-servers",
             get(list_mcp_servers).post(create_mcp_server),
         )

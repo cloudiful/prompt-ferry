@@ -127,6 +127,8 @@ pub struct ModelRouteTargetSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelRouteSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_overrides: Option<crate::db::RouteCapabilities>,
     pub rule_id: Uuid,
     pub scope: String,
     pub owner_user_id: Option<i64>,

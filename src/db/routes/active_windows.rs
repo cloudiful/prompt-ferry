@@ -630,6 +630,7 @@ mod tests {
         };
         assert!(!candidate_target_is_active(&active, 720));
         let candidate = crate::db::types::ModelRouteCandidate {
+            capability_overrides: None,
             rule_id: uuid::Uuid::new_v4(),
             scope: "admin".to_string(),
             owner_user_id: None,

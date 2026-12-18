@@ -1127,6 +1127,7 @@ mod route_test_probe_tests {
 
     fn candidate(targets: Vec<db::ModelRouteCandidateTarget>) -> db::ModelRouteCandidate {
         db::ModelRouteCandidate {
+            capability_overrides: None,
             rule_id: uuid::Uuid::new_v4(),
             scope: "admin".to_string(),
             owner_user_id: None,

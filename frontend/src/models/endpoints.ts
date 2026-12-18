@@ -79,6 +79,8 @@ export type ModelRouteTargetItemView = {
 }
 
 export type ModelRouteListItemView = {
+  original?: import('@/generated/admin-api').RouteCapabilities
+  inherited?: import('@/generated/admin-api').RouteCapabilities
   rule_id: string
   model_pattern: string
   scope: string

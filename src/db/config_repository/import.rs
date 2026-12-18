@@ -231,6 +231,11 @@ fn validate_snapshot(
     }
 
     validate_grant_parents(snapshot)?;
+    for route in &snapshot.domains.model_routes {
+        if let Some(fields) = &route.capability_overrides {
+            fields.validate().map_err(ImportError::InvalidArchive)?;
+        }
+    }
     validate_user_endpoint_preferences(snapshot)?;
     validate_endpoint_api_key_ids(snapshot)?;
     Ok(())

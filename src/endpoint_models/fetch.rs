@@ -116,23 +116,43 @@ pub async fn fetch_catalog(
 ) -> Result<EndpointModelSnapshot, CatalogFailure> {
     let mut model_ids = Vec::new();
     let mut seen = HashSet::new();
+    let mut capabilities = HashMap::new();
     for url in models_urls(request.base_url, request.provider, request.native_api) {
-        for id in fetch_model_ids_from_url(client, request, &url).await? {
+        for item in fetch_models_from_url(client, request, &url).await? {
+            let Some(id) = item["id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
             if seen.insert(id.clone()) {
+                if id.len() <= 512 && capabilities.len() < 8192 {
+                    let mut fields = db::RouteCapabilities::extract(&item);
+                    if fields.name.as_ref().is_some_and(|s| {
+                        !request.credential.is_empty() && s.contains(request.credential)
+                    }) {
+                        fields.name = None;
+                    }
+                    if fields != Default::default() {
+                        capabilities.insert(id.clone(), fields);
+                    }
+                }
                 model_ids.push(id);
             }
         }
     }
-    Ok(EndpointModelSnapshot::from_model_ids(
-        model_ids.iter().map(String::as_str),
-    ))
+    let mut snapshot = EndpointModelSnapshot::from_model_ids(model_ids);
+    snapshot.capabilities = capabilities.into();
+    Ok(snapshot)
 }
 
-async fn fetch_model_ids_from_url(
+async fn fetch_models_from_url(
     client: &Client,
     request: &CatalogRequest<'_>,
     url: &str,
-) -> Result<Vec<String>, CatalogFailure> {
+) -> Result<Vec<serde_json::Value>, CatalogFailure> {
     let builder = client.get(url);
     let builder = match request.auth {
         CatalogAuth::ApiKey => builder
@@ -149,30 +169,37 @@ async fn fetch_model_ids_from_url(
     } else {
         builder
     };
-    let response = builder
+    let mut response = builder
         .send()
         .await
         .map_err(|error| CatalogFailure::transport(format!("failed to fetch models: {error}")))?;
     let status = response.status();
-    let body = response.text().await.unwrap_or_default();
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| CatalogFailure::transport("catalog read failed"))?
+    {
+        if body.len() + chunk.len() > 8 * 1024 * 1024 {
+            return Err(CatalogFailure::parse("model catalog too large"));
+        }
+        body.extend_from_slice(&chunk);
+    }
     if !status.is_success() {
-        return Err(CatalogFailure::status(status.as_u16(), body.trim()));
+        return Err(CatalogFailure::status(
+            status.as_u16(),
+            String::from_utf8_lossy(&body).trim(),
+        ));
     }
 
-    let payload = serde_json::from_str::<serde_json::Value>(&body)
+    let mut payload = serde_json::from_slice::<serde_json::Value>(&body)
         .map_err(|_| CatalogFailure::parse("invalid /v1/models response"))?;
     let items = payload
-        .get("data")
-        .and_then(serde_json::Value::as_array)
+        .get_mut("data")
+        .and_then(serde_json::Value::as_array_mut)
         .ok_or_else(|| CatalogFailure::parse("models response missing data array"))?;
 
-    Ok(items
-        .iter()
-        .filter_map(|item| item.get("id").and_then(serde_json::Value::as_str))
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .collect())
+    Ok(std::mem::take(items))
 }
 
 /// The runtime catalog read of one route.

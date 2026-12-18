@@ -128,6 +128,7 @@ mod tests {
     #[test]
     fn route_precedence_prefers_user_scope_before_admin() {
         let user_candidate = ModelRouteCandidate {
+            capability_overrides: None,
             rule_id: uuid::Uuid::new_v4(),
             scope: "user".to_string(),
             owner_user_id: Some(1),
@@ -150,6 +151,7 @@ mod tests {
     #[test]
     fn route_precedence_prefers_exact_then_longer_prefix() {
         let candidate = ModelRouteCandidate {
+            capability_overrides: None,
             rule_id: uuid::Uuid::new_v4(),
             scope: "admin".to_string(),
             owner_user_id: None,

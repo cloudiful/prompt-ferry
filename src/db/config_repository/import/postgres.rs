@@ -395,6 +395,12 @@ async fn insert_route_rules(conn: &mut PgConnection, domains: &SnapshotDomains) 
             owner_user_id: Set(route.owner_user_id),
             model_pattern: Set(route.model_pattern.clone()),
             routing_strategy: Set(route.routing_strategy.clone()),
+            capability_overrides: Set(route
+                .capability_overrides
+                .as_ref()
+                .map(crate::db::RouteCapabilities::storage)
+                .transpose()?
+                .flatten()),
             endpoint_id: Set(route.targets[0].endpoint_id),
             priority: Set(100),
             enabled: Set(route.enabled),

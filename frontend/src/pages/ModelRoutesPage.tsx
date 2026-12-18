@@ -41,7 +41,8 @@ import {
 } from '@/components/shared/TestResultPopover'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { ModelCatalogDialog } from './ModelCatalogDialog'
+import { useRoutePreview } from '@/lib/route-capabilities'
+import { PreviewStatus } from '@/components/endpoints/RouteCapabilities'
 import {
   endpointRecordsQueryKey,
   listAllEndpointRecords,
@@ -208,6 +209,8 @@ export function ModelRoutesPage() {
   }, [first])
 
   const routes = routePageQuery.data?.routes ?? EMPTY_ROUTES
+  const preview = useRoutePreview(isAdmin ? routes : [])
+  const previews = preview.data
   const catalogRoutes = catalogRouteQuery.data?.routes ?? EMPTY_CATALOG_ROUTES
   const endpoints = endpointsQuery.data ?? EMPTY_ENDPOINTS
   const users = usersQuery.data?.users ?? []
@@ -226,8 +229,10 @@ export function ModelRoutesPage() {
         }),
       )
     }
-    return routes.map((route) =>
-      createModelRouteListItemView(route, {
+    return routes.map((route, index) => ({
+      original: route.capability_overrides ?? undefined,
+      inherited: previews?.[index]?.inherited,
+      ...createModelRouteListItemView(route, {
         endpointTestIdle: t('endpointTestIdle'),
         modelRouteTestNoneEligible: t('modelRouteTestNoneEligible'),
         modelRouteTestPassed: (passed, total) =>
@@ -247,8 +252,8 @@ export function ModelRoutesPage() {
             ? route.rule_id
             : '',
       }),
-    )
-  }, [asyncAction, catalogRoutes, readOnly, routes, t, testResults])
+    }))
+  }, [asyncAction, catalogRoutes, readOnly, routes, t, testResults, previews])
 
   function setPageAfterRefresh(
     refreshed: { first: number; rows: number },
@@ -515,7 +520,7 @@ export function ModelRoutesPage() {
       )}
       {pricing === null && (
         <HeaderActions>
-          {isAdmin && <ModelCatalogDialog />}
+          {isAdmin && <PreviewStatus preview={preview} />}
           {readOnly ? null : (
             <Button
               className="text-sm [&_svg]:size-4"

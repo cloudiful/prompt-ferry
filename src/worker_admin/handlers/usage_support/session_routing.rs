@@ -287,6 +287,7 @@ mod tests {
         let binding =
             crate::routing::credential_binding(&target, &crate::routing::subscription_selection());
         let candidate = db::ModelRouteCandidate {
+            capability_overrides: None,
             rule_id: uuid::Uuid::new_v4(),
             scope: "admin".into(),
             owner_user_id: None,

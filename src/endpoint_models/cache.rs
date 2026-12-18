@@ -28,6 +28,7 @@ const MAX_DETAIL_CHARS: usize = 240;
 /// admin contract.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EndpointModelSnapshot {
+    pub(crate) capabilities: Arc<HashMap<String, crate::db::RouteCapabilities>>,
     /// The identifiers in the order they were encountered.
     model_ids: Vec<String>,
     /// The membership index of the same identifiers.

@@ -58,6 +58,7 @@ pub(crate) use super::quota_inference::__path_quota_inference;
 pub(crate) use super::quota_key_observations::{
     __path_quota_key_observation_history, __path_quota_key_observation_trend,
 };
+pub(crate) use super::route_capabilities::__path_preview_model_routes;
 pub(crate) use super::session_routing::{
     __path_delete_conversation_endpoint_override, __path_get_conversation_endpoint_override,
     __path_set_conversation_endpoint_override,

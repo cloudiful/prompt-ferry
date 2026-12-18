@@ -18,5 +18,7 @@ pub use mcp_oauth::*;
 pub use quota_observation::*;
 pub use quota_snapshot::*;
 pub use routes::*;
+mod capabilities;
+pub use capabilities::*;
 pub use usage::*;
 pub use users::*;

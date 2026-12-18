@@ -1,5 +1,5 @@
 use crate::{
-    db::ConfigRepository,
+    db::{ConfigRepository, RouteCapabilities},
     worker_admin_types::{
         ModelCatalogOverride, ModelCatalogSettings, catalog_modality, catalog_price,
     },
@@ -133,13 +133,13 @@ pub(super) fn price(v: &Value) -> Option<(&str, &str)> {
     (catalog_price(a) && catalog_price(b)).then_some((a, b))
 }
 
-pub(super) struct Metadata {
+pub(crate) struct Metadata {
     directory: Option<Arc<Directory>>,
-    overrides: HashMap<String, ModelCatalogOverride>,
+    overrides: HashMap<String, RouteCapabilities>,
 }
 
 impl Metadata {
-    pub(super) async fn load(repo: &ConfigRepository) -> Option<Self> {
+    pub(crate) async fn load(repo: &ConfigRepository) -> Option<Self> {
         let config = repo
             .get_json_setting::<ModelCatalogSettings>(ModelCatalogSettings::KEY)
             .await
@@ -159,126 +159,165 @@ impl Metadata {
             overrides: config
                 .overrides
                 .into_iter()
-                .map(|v| (v.id.clone(), v))
+                .map(|v| (v.id.clone(), v.into()))
                 .collect(),
         }
     }
 
     pub(super) fn apply(&self, id: &str, v: &mut Value) {
+        if id.contains('*') {
+            return;
+        }
         let entry = self.overrides.get(id);
         let public = self
             .directory
             .as_ref()
             .and_then(|d| d.find(id))
             .unwrap_or(&Value::Null);
-        let name = entry
-            .and_then(|e| e.name.as_deref())
-            .or_else(|| {
-                v["name"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty() && *s != id)
-            })
-            .or_else(|| {
-                public["name"].as_str().filter(|s| {
-                    !s.trim().is_empty() && s.len() <= 256 && !s.contains(char::is_control)
-                })
-            })
-            .unwrap_or(id);
-        v["name"] = name.to_owned().into();
-        let positive = |x: &Value| x.as_u64().filter(|n| *n > 0);
-        let context = entry
-            .and_then(|e| e.context_length)
-            .map(u64::from)
-            .or_else(|| positive(&v["context_length"]))
-            .or_else(|| positive(&v["top_provider"]["context_length"]))
-            .or_else(|| positive(&public["context_length"]))
-            .or_else(|| positive(&public["top_provider"]["context_length"]));
-        if let Some(n) = context {
-            v["context_length"] = n.into();
-            if v["top_provider"].is_object() && entry.is_some_and(|e| e.context_length.is_some()) {
-                v["top_provider"]["context_length"] = n.into();
-            }
+        apply_fields(id, v, entry, public);
+    }
+}
+
+impl From<ModelCatalogOverride> for RouteCapabilities {
+    fn from(v: ModelCatalogOverride) -> Self {
+        Self {
+            name: v.name,
+            context_length: v.context_length,
+            max_completion_tokens: v.max_completion_tokens,
+            input_modalities: v.input_modalities,
+            output_modalities: v.output_modalities,
+            tools: v.tools,
+            reasoning: v.reasoning,
+            prompt: v.prompt,
+            completion: v.completion,
         }
-        if let Some(n) = entry
-            .and_then(|e| e.max_completion_tokens)
-            .map(u64::from)
-            .or_else(|| positive(&v["top_provider"]["max_completion_tokens"]))
-            .or_else(|| positive(&public["top_provider"]["max_completion_tokens"]))
-        {
+    }
+}
+
+pub(super) fn apply_fields(
+    id: &str,
+    v: &mut Value,
+    entry: Option<&RouteCapabilities>,
+    public: &Value,
+) {
+    let name = entry
+        .and_then(|e| e.name.as_deref())
+        .or_else(|| {
+            v["name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && *s != id)
+        })
+        .or_else(|| {
+            public["name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.contains(char::is_control))
+        })
+        .unwrap_or(id);
+    v["name"] = name.to_owned().into();
+    let positive = |x: &Value| x.as_u64().filter(|n| *n > 0);
+    let context = entry
+        .and_then(|e| e.context_length)
+        .map(u64::from)
+        .or_else(|| positive(&v["context_length"]))
+        .or_else(|| positive(&v["top_provider"]["context_length"]))
+        .or_else(|| positive(&public["context_length"]))
+        .or_else(|| positive(&public["top_provider"]["context_length"]));
+    if let Some(n) = context {
+        v["context_length"] = n.into();
+        if entry.is_some_and(|e| e.context_length.is_some()) {
             if !v["top_provider"].is_object() {
                 v["top_provider"] = json!({});
             }
-            v["top_provider"]["max_completion_tokens"] = n.into();
-        }
-        for (field, manual) in [
-            (
-                "input_modalities",
-                entry.and_then(|e| e.input_modalities.as_ref()),
-            ),
-            (
-                "output_modalities",
-                entry.and_then(|e| e.output_modalities.as_ref()),
-            ),
-        ] {
-            if manual.is_none() && v["architecture"][field].is_array() {
-                continue;
-            }
-            if let Some(list) = manual
-                .map(|l| json!(l))
-                .or_else(|| safe_list(&public["architecture"], field))
-            {
-                if !v["architecture"].is_object() {
-                    v["architecture"] = json!({});
-                }
-                v["architecture"][field] = list;
-            }
-        }
-        let field = "supported_parameters";
-        if !v[field].is_array()
-            && let Some(list) = safe_list(public, field)
-        {
-            v[field] = list;
-        }
-        for (parameter, flag, related) in [
-            (
-                "tools",
-                entry.and_then(|e| e.tools),
-                &["tool_choice", "parallel_tool_calls"][..],
-            ),
-            (
-                "reasoning",
-                entry.and_then(|e| e.reasoning),
-                &["include_reasoning", "reasoning_effort"][..],
-            ),
-        ] {
-            if let Some(enabled) = flag {
-                if !v[field].is_array() {
-                    v[field] = json!([]);
-                }
-                if let Some(params) = v[field].as_array_mut() {
-                    params.retain(|p| {
-                        p != parameter
-                            && (enabled || !related.contains(&p.as_str().unwrap_or_default()))
-                    });
-                    if enabled {
-                        params.push(parameter.into());
-                    }
-                }
-            }
-        }
-        let manual = entry.and_then(|e| e.prompt.as_deref().zip(e.completion.as_deref()));
-        if let Some((a, b)) = manual.or_else(|| price(v)).or_else(|| price(public)) {
-            let (a, b) = (a.to_owned(), b.to_owned());
-            if !v["pricing"].is_object() {
-                v["pricing"] = json!({});
-            }
-            v["pricing"]["prompt"] = a.into();
-            v["pricing"]["completion"] = b.into();
-        } else if let Some(p) = v.get_mut("pricing").and_then(Value::as_object_mut) {
-            p.remove("prompt");
-            p.remove("completion");
+            v["top_provider"]["context_length"] = n.into();
         }
     }
+    if let Some(n) = entry
+        .and_then(|e| e.max_completion_tokens)
+        .map(u64::from)
+        .or_else(|| positive(&v["top_provider"]["max_completion_tokens"]))
+        .or_else(|| positive(&public["top_provider"]["max_completion_tokens"]))
+    {
+        if !v["top_provider"].is_object() {
+            v["top_provider"] = json!({});
+        }
+        v["top_provider"]["max_completion_tokens"] = n.into();
+    }
+    for (field, manual) in [
+        (
+            "input_modalities",
+            entry.and_then(|e| e.input_modalities.as_ref()),
+        ),
+        (
+            "output_modalities",
+            entry.and_then(|e| e.output_modalities.as_ref()),
+        ),
+    ] {
+        if manual.is_none() && v["architecture"][field].is_array() {
+            continue;
+        }
+        if let Some(list) = manual
+            .map(|l| json!(l))
+            .or_else(|| safe_list(&public["architecture"], field))
+        {
+            if !v["architecture"].is_object() {
+                v["architecture"] = json!({});
+            }
+            v["architecture"][field] = list;
+        }
+    }
+    let field = "supported_parameters";
+    if !v[field].is_array()
+        && let Some(list) = safe_list(public, field)
+    {
+        v[field] = list;
+    }
+    for (parameter, flag, related) in [
+        (
+            "tools",
+            entry.and_then(|e| e.tools),
+            &["tool_choice", "parallel_tool_calls"][..],
+        ),
+        (
+            "reasoning",
+            entry.and_then(|e| e.reasoning),
+            &["include_reasoning", "reasoning_effort"][..],
+        ),
+    ] {
+        if let Some(enabled) = flag {
+            if !v[field].is_array() {
+                v[field] = json!([]);
+            }
+            if let Some(params) = v[field].as_array_mut() {
+                params.retain(|p| {
+                    p != parameter
+                        && (enabled || !related.contains(&p.as_str().unwrap_or_default()))
+                });
+                if enabled {
+                    params.push(parameter.into());
+                }
+            }
+        }
+    }
+    for (field, manual) in [
+        ("prompt", entry.and_then(|e| e.prompt.as_deref())),
+        ("completion", entry.and_then(|e| e.completion.as_deref())),
+    ] {
+        let Some(amount) = manual
+            .or_else(|| amount(v, field))
+            .or_else(|| amount(public, field))
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if !v["pricing"].is_object() {
+            v["pricing"] = json!({});
+        }
+        v["pricing"][field] = amount.into();
+    }
+}
+
+pub(super) fn amount<'a>(v: &'a Value, field: &str) -> Option<&'a str> {
+    v["pricing"][field].as_str().filter(|s| catalog_price(s))
 }
 
 fn safe_list(v: &Value, field: &str) -> Option<Value> {

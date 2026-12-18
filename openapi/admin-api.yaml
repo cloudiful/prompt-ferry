@@ -1289,6 +1289,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelEndpointRule'
+  /api/v1/admin/model-routes/preview:
+    post:
+      tags:
+      - model-routes
+      operationId: preview_model_routes
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutePreviewRequest'
+        required: true
+      responses:
+        '200':
+          description: Inherited route capabilities in request order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutePreviewResponse'
   /api/v1/admin/model-routes/test:
     post:
       tags:
@@ -5405,6 +5423,10 @@ components:
       - updated_at
       - targets
       properties:
+        capability_overrides:
+          oneOf:
+          - $ref: '#/components/schemas/RouteCapabilities'
+          - type: 'null'
         created_at:
           type: string
           format: date-time
@@ -5595,6 +5617,8 @@ components:
       - scope
       - model_pattern
       properties:
+        capability_overrides:
+          $ref: '#/components/schemas/RouteCapabilities'
         enabled:
           type:
           - boolean
@@ -8580,6 +8604,115 @@ components:
       properties:
         password:
           type: string
+    RouteCapabilities:
+      type: object
+      properties:
+        completion:
+          type:
+          - string
+          - 'null'
+        context_length:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          maximum: 100000000
+          minimum: 1
+        input_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        max_completion_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          maximum: 100000000
+          minimum: 1
+        name:
+          type:
+          - string
+          - 'null'
+        output_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        prompt:
+          type:
+          - string
+          - 'null'
+        reasoning:
+          type:
+          - boolean
+          - 'null'
+        tools:
+          type:
+          - boolean
+          - 'null'
+      additionalProperties: false
+    RoutePreviewDraft:
+      type: object
+      required:
+      - model_pattern
+      - targets
+      properties:
+        model_pattern:
+          type: string
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutePreviewTarget'
+      additionalProperties: false
+    RoutePreviewRequest:
+      type: object
+      required:
+      - routes
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutePreviewDraft'
+      additionalProperties: false
+    RoutePreviewResponse:
+      type: object
+      required:
+      - routes
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutePreviewResult'
+    RoutePreviewResult:
+      type: object
+      required:
+      - inherited
+      - incomplete
+      properties:
+        incomplete:
+          type: boolean
+        inherited:
+          $ref: '#/components/schemas/RouteCapabilities'
+    RoutePreviewTarget:
+      type: object
+      required:
+      - endpoint_id
+      properties:
+        active_windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActiveWindow'
+        endpoint_id:
+          type: string
+          format: uuid
+        upstream_model:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     RouteSelectionReason:
       type: string
       enum:

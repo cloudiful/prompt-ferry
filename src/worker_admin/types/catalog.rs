@@ -367,6 +367,7 @@ mod tests {
 
     fn route_fixture() -> UnifiedModelRoute {
         UnifiedModelRoute {
+            capability_overrides: None,
             rule_id: Uuid::nil(),
             scope: "user".to_string(),
             owner_user_id: Some(7),

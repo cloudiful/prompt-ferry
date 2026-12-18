@@ -147,6 +147,8 @@ export type ModelRouteForm = {
   scope: 'admin' | 'user'
   owner_user_id: number | null
   model_pattern: string
+  originalCapabilities?: import('@/generated/admin-api').RouteCapabilities
+  capabilityChanges?: import('@/generated/admin-api').RouteCapabilities
   enabled: boolean
   targets: ModelRouteTargetForm[]
 }

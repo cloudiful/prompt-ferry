@@ -21,24 +21,29 @@ pub(super) async fn hydrate_rules(
 ) -> Result<Vec<ModelEndpointRule>> {
     let rule_ids = rows.iter().map(|row| row.rule_id).collect::<Vec<_>>();
     let targets = load_targets(connection, &rule_ids).await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ModelEndpointRule {
-            rule_id: row.rule_id,
-            scope: row.scope,
-            owner_user_id: row.owner_user_id,
-            model_pattern: row.model_pattern,
-            routing_strategy: parse_routing_strategy(&row.routing_strategy),
-            enabled: row.enabled,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            targets: targets
-                .iter()
-                .filter(|target| target.rule_id == row.rule_id)
-                .cloned()
-                .collect(),
+    rows.into_iter()
+        .map(|row| {
+            Ok(ModelEndpointRule {
+                capability_overrides: row
+                    .capability_overrides
+                    .map(serde_json::from_value)
+                    .transpose()?,
+                rule_id: row.rule_id,
+                scope: row.scope,
+                owner_user_id: row.owner_user_id,
+                model_pattern: row.model_pattern,
+                routing_strategy: parse_routing_strategy(&row.routing_strategy),
+                enabled: row.enabled,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                targets: targets
+                    .iter()
+                    .filter(|target| target.rule_id == row.rule_id)
+                    .cloned()
+                    .collect(),
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Reads the targets of the given rules with their endpoint projection.
@@ -421,6 +426,10 @@ pub(super) async fn model_route_candidates_by_rule(
             continue;
         }
         grouped.push(ModelRouteCandidate {
+            capability_overrides: row
+                .capability_overrides
+                .map(serde_json::from_value)
+                .transpose()?,
             rule_id: row.rule_id,
             scope: row.scope.clone(),
             owner_user_id: row.owner_user_id,
@@ -489,6 +498,10 @@ fn candidate_statement() -> SelectStatement {
         .expr_as(
             Expr::col((rules, model_endpoint_rules::Column::RoutingStrategy)),
             Alias::new("routing_strategy"),
+        )
+        .expr_as(
+            Expr::col((rules, model_endpoint_rules::Column::CapabilityOverrides)),
+            Alias::new("capability_overrides"),
         )
         .expr_as(
             Expr::col((rules, model_endpoint_rules::Column::UpdatedAt)),
@@ -630,6 +643,7 @@ fn decode_candidate(result: &sea_orm::QueryResult) -> Result<ModelRouteCandidate
         owner_user_id: result.try_get("", "owner_user_id")?,
         model_pattern: result.try_get("", "model_pattern")?,
         routing_strategy: result.try_get("", "routing_strategy")?,
+        capability_overrides: result.try_get("", "capability_overrides")?,
         updated_at: result.try_get("", "updated_at")?,
         target_id: result.try_get("", "target_id")?,
         endpoint_id: result.try_get("", "endpoint_id")?,
