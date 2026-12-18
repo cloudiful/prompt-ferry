@@ -111,11 +111,11 @@ pub async fn guard(
     connection: &mut PgConnection,
     mode: GuardMode,
     gate_row_present: bool,
-) -> Result<()> {
+) -> Result<GuardMode> {
     let evidence = inspect(connection).await?;
     let admission = decide_schema(&evidence, gate_row_present).map_err(schema_error)?;
     match (mode, admission) {
-        (GuardMode::Bootstrap, SchemaAdmission::FreshBootstrap) => return Ok(()),
+        (GuardMode::Bootstrap, SchemaAdmission::FreshBootstrap) => return Ok(mode),
         (GuardMode::Bootstrap, SchemaAdmission::Existing) => {
             bail!("the node gate row is missing from a completed schema")
         }
@@ -125,7 +125,19 @@ pub async fn guard(
         (_, SchemaAdmission::Existing) => {}
     }
     let embedded = embedded_migrations();
-    decide_migrations(mode, &evidence.applied, &embedded).map_err(migration_error)
+    match decide_migrations(mode, &evidence.applied, &embedded) {
+        Ok(()) => Ok(mode),
+        Err(MigrationRefusal::PendingOnJoin { versions }) if !evidence.applied.is_empty() => {
+            decide_migrations(GuardMode::Upgrade, &evidence.applied, &embedded)
+                .map_err(migration_error)?;
+            tracing::info!(
+                ?versions,
+                "pending migrations require a same-version node upgrade"
+            );
+            Ok(GuardMode::Upgrade)
+        }
+        Err(refusal) => Err(migration_error(refusal)),
+    }
 }
 
 async fn inspect(connection: &mut PgConnection) -> Result<Evidence> {
@@ -450,14 +462,8 @@ fn migration_error(refusal: MigrationRefusal) -> anyhow::Error {
         MigrationRefusal::Dirty { version } => {
             anyhow!("migration {version} is recorded as failed; operator intervention is required")
         }
-        MigrationRefusal::PendingOnJoin { versions } => anyhow!(
-            "the node gate is ready for this version but the database has pending migrations \
-             ({}); run a normal upgrade instead of a same-version join",
-            versions
-                .iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+        MigrationRefusal::PendingOnJoin { .. } => anyhow!(
+            "the ready node database has no applied migration history; refusing to replay all migrations"
         ),
     }
 }

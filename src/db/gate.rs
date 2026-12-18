@@ -537,19 +537,17 @@ impl NodeGate {
             };
         if let Some(row) = existing {
             let current = snapshot(&row)?;
-            match decide_admission(identity, current) {
-                AdmissionDecision::Join => {
-                    schema::guard(&mut session.connection, schema::GuardMode::Join, true).await?;
-                    return Ok(current);
-                }
+            let mode = match decide_admission(identity, current) {
+                AdmissionDecision::Join => schema::GuardMode::Join,
                 AdmissionDecision::Block => {
                     bail!("node gate is not ready; operator intervention required")
                 }
                 AdmissionDecision::Reject => bail!("node gate rejects runtime identity"),
-                AdmissionDecision::Upgrade => {
-                    schema::guard(&mut session.connection, schema::GuardMode::Upgrade, true)
-                        .await?;
-                }
+                AdmissionDecision::Upgrade => schema::GuardMode::Upgrade,
+            };
+            if schema::guard(&mut session.connection, mode, true).await? == schema::GuardMode::Join
+            {
+                return Ok(current);
             }
             let protocol = i32::try_from(identity.protocol).map_err(|_| failure())?;
             let native = PostgresNativeConnection::new(&mut session.connection);
