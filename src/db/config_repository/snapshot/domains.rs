@@ -28,6 +28,8 @@ pub enum SecretRecovery {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp_binding: Option<crate::relay_secrets::EncryptedSecretEnvelope>,
     pub user_id: i64,
     pub login_name: String,
     pub display_name: String,

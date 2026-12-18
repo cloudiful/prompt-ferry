@@ -97,7 +97,9 @@ export function McpOAuthPanel({
           />
         ) : null}
       </div>
-      <p className="text-xs text-muted-foreground">{t('oauthHint')}</p>
+      {me?.is_admin && (
+        <p className="text-xs text-muted-foreground">{t('oauthHint')}</p>
+      )}
       {!ownedByCurrentUser ? (
         <p className="text-xs text-muted-foreground">{t('oauthOwnerOnly')}</p>
       ) : null}

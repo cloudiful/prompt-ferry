@@ -187,6 +187,12 @@ export const navSections: NavSection[] = [
         adminOnly: false,
       },
       {
+        id: 'R-SECURITY',
+        path: '/settings/security',
+        titleKey: 'accountSecurity',
+        adminOnly: false,
+      },
+      {
         id: 'R-SETTINGS-REQUESTS',
         path: '/settings/requests',
         titleKey: 'settingsUsage',

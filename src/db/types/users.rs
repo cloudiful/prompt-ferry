@@ -16,6 +16,8 @@ pub struct User {
 
 #[derive(Debug, Clone, FromRow)]
 pub struct UserPassword {
+    pub auth_version: uuid::Uuid,
+    pub totp: Option<serde_json::Value>,
     pub user_id: i64,
     pub login_name: String,
     pub password_hash: String,

@@ -552,6 +552,8 @@ mod tests {
         use chrono::{DateTime, Utc};
 
         let user = SessionUser {
+            auth_version: uuid::Uuid::nil(),
+            issued_at: 0,
             user_id: 42,
             login_name: "owner".to_string(),
             display_name: "owner".to_string(),
@@ -602,6 +604,8 @@ mod tests {
         use crate::worker_admin::types::UsageEventsQuery;
 
         let user = SessionUser {
+            auth_version: uuid::Uuid::nil(),
+            issued_at: 0,
             user_id: 42,
             login_name: "owner".to_string(),
             display_name: "owner".to_string(),
@@ -644,6 +648,8 @@ mod tests {
         use crate::worker_admin::types::UsageEventsQuery;
 
         let user = SessionUser {
+            auth_version: uuid::Uuid::nil(),
+            issued_at: 0,
             user_id: 42,
             login_name: "owner".to_string(),
             display_name: "owner".to_string(),

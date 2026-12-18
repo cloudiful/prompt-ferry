@@ -18,12 +18,13 @@ use super::{
 };
 
 pub(super) async fn proxy_admin_ui(
+    native_tls: Option<Extension<bool>>,
     secret: Option<Extension<crate::relay_secrets::RelaySecretManager>>,
     State(state): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
     Extension(compression): Extension<HttpRequestCompressionContext>,
     uri: Uri,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     method: Method,
     body: Body,
 ) -> Response {
@@ -33,9 +34,47 @@ pub(super) async fn proxy_admin_ui(
 
     use crate::bridge::oauth;
     use axum::{body::to_bytes, http::StatusCode};
-    let protected = oauth::sensitive(uri.path());
+    let policy = state.inner.relay_ip_policy.lock().await.clone();
+    let Some(ip) =
+        crate::ip_acl::resolve_client_ip(peer_addr.0.ip(), &headers, &policy.trusted_proxy_cidrs)
+    else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    if headers.get_all("host").iter().count() > 1
+        || headers.iter().any(|(name, v)| {
+            matches!(
+                name.as_str(),
+                "origin"
+                    | "host"
+                    | "sec-fetch-site"
+                    | "cookie"
+                    | "authorization"
+                    | "x-requested-with"
+            ) && v.to_str().is_err()
+        })
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    headers.remove("x-pfy-host");
+    if let Some(host) = headers.get("host").cloned() {
+        headers.insert("x-pfy-host", host);
+    }
+    headers.insert("x-pfy-ip", ip.to_string().parse().unwrap());
+    headers.insert(
+        "x-pfy-tls",
+        if matches!(native_tls, Some(Extension(true))) {
+            "1"
+        } else {
+            "0"
+        }
+        .parse()
+        .unwrap(),
+    );
+    let protected = oauth::protected(method.as_str(), uri.path());
     let id = uuid::Uuid::new_v4();
     let body = if protected {
+        headers.remove(axum::http::header::CONTENT_LENGTH);
+        headers.remove(axum::http::header::ACCEPT_ENCODING);
         if uri.query().is_some() {
             return StatusCode::BAD_REQUEST.into_response();
         }
@@ -49,6 +88,16 @@ pub(super) async fn proxy_admin_ui(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
         Body::from(sealed)
+    } else if oauth::sensitive(uri.path()) {
+        if to_bytes(body, 0).await.is_err() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        Body::empty()
+    } else if uri.path().starts_with("/api/v1/auth/") || uri.path().starts_with("/oauth/") {
+        let Ok(payload) = to_bytes(body, 16384).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        Body::from(payload)
     } else {
         body
     };
@@ -70,7 +119,8 @@ pub(super) async fn proxy_admin_ui(
     let Some(Extension(key)) = secret else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
     let Ok(bytes) = to_bytes(body, 65536).await else {
         return StatusCode::BAD_GATEWAY.into_response();
     };

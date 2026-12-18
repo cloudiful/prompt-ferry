@@ -88,6 +88,9 @@ pub(crate) async fn run_edge_node(config: NodeConfig, node_id: NodeId) -> anyhow
             }),
         );
 
+    let app = app.layer(axum::Extension(
+        config.tls_mode != crate::config::NodeTlsMode::Off,
+    ));
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|err| anyhow!("failed to bind the edge node listener: {err}"))?;

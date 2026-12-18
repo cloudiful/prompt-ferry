@@ -28,6 +28,7 @@ pub(super) const LEGACY_FINGERPRINT: &str =
 fn seeded_user(user_id: i64, login: &str) -> UserSnapshot {
     let stamp = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp");
     UserSnapshot {
+        totp_binding: None,
         user_id,
         login_name: login.to_string(),
         display_name: login.to_string(),

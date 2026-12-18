@@ -34,15 +34,21 @@ pub async fn build_config_snapshot(
 pub async fn snapshot_users(users: &UserStore) -> Result<Vec<UserSnapshot>> {
     let mut snapshot = Vec::new();
     for user in users.list_users().await? {
-        let password_hash = users
+        let row = users
             .get_user_password_by_login(&user.login_name)
             .await?
-            .map(|row| row.password_hash);
+            .filter(|r| r.user_id == user.user_id)
+            .context("user changed during snapshot")?;
+        let totp_binding = match crate::db::totp::parse(row.totp.as_ref())? {
+            Some(crate::db::totp::Factor::Enabled { binding, .. }) => Some(binding),
+            _ => None,
+        };
         snapshot.push(UserSnapshot {
+            totp_binding,
             user_id: user.user_id,
             login_name: user.login_name,
             display_name: user.display_name,
-            password_hash,
+            password_hash: Some(row.password_hash),
             is_admin: user.is_admin,
             is_active: user.is_active,
             created_at: user.created_at,

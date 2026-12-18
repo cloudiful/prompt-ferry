@@ -34,6 +34,7 @@ const INFERENCE_ACTION: &str = "request";
 /// administrator check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlAction {
+    McpServer,
     User,
     ClientKey,
     Endpoint,
@@ -51,7 +52,8 @@ pub enum ControlAction {
 }
 
 impl ControlAction {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
+        Self::McpServer,
         Self::User,
         Self::ClientKey,
         Self::Endpoint,
@@ -81,6 +83,7 @@ impl ControlAction {
             Self::ConfigImport => "config_import",
             Self::ModelRoute => "model_route",
             Self::Node => "node",
+            Self::McpServer => "mcp_server",
             Self::Quota => "quota",
             Self::Settings => "settings",
             Self::Usage => "usage",

@@ -21,6 +21,7 @@ mod routing_state;
 pub mod seaorm;
 mod settings;
 mod shared_valkey;
+pub(crate) mod totp;
 mod types;
 mod usage;
 mod users;

@@ -76,13 +76,32 @@ pub(crate) async fn node_edge_apps(config: RelayConfig) -> anyhow::Result<(Route
 }
 
 async fn restrict_mcp_token(
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     use axum::{
         http::{StatusCode, header},
         response::IntoResponse,
     };
+    if ["authorization", "x-api-key", "host"]
+        .iter()
+        .any(|key| request.headers().get_all(*key).iter().count() > 1)
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let Some(authority) = request.uri().authority() {
+        let Ok(value) = header::HeaderValue::from_str(authority.as_str()) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if request
+            .headers()
+            .get(header::HOST)
+            .is_some_and(|host| host != value)
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        request.headers_mut().insert(header::HOST, value);
+    }
     let path = request.uri().path();
     let mcp = path == "/mcp"
         || path

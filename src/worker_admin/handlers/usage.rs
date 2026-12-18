@@ -13,7 +13,7 @@ use super::*;
     tag = "bridge"
 )]
 pub(super) async fn bridge_status(State(state): State<AdminState>, headers: HeaderMap) -> Response {
-    if let Err(response) = ensure_user(&state, &headers, UserAction::BridgeRead).await {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Node).await {
         return response.into_response();
     }
     let relay_senders = state.relay_senders.lock().await;

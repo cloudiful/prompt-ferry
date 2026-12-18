@@ -198,6 +198,82 @@ async fn update(
     Ok(())
 }
 
+async fn factors(
+    tx: &DatabaseTransaction,
+    apply: bool,
+    old: &RelaySecretManager,
+    new: &RelaySecretManager,
+) -> Result<OwnerRekeyReport> {
+    use super::totp::{self, Factor};
+    let mut item = OwnerRekeyReport {
+        table: "users",
+        ..Default::default()
+    };
+    let probe = Query::select()
+        .expr(Expr::val(1))
+        .from((id("pg_catalog"), id("pg_attribute")))
+        .and_where(Expr::cust(
+            "attrelid = to_regclass('users') AND attname = 'totp' AND NOT attisdropped",
+        ))
+        .to_owned();
+    if tx.query_one(&probe).await.map_err(|_| failure())?.is_none() {
+        return Ok(item);
+    }
+    item.present = true;
+    if apply {
+        lock(tx, "LOCK TABLE users IN ACCESS EXCLUSIVE MODE").await?;
+    }
+    let mut last = None;
+    loop {
+        let mut query = Query::select()
+            .columns([id("user_id"), id("login_name"), id("totp")])
+            .from(id("users"))
+            .and_where(Expr::col(id("totp")).is_not_null())
+            .order_by(id("user_id"), Order::Asc)
+            .limit(PAGE_SIZE)
+            .to_owned();
+        if let Some(cursor) = last {
+            query.and_where(Expr::col(id("user_id")).gt(cursor));
+        }
+        let rows = tx.query_all(&query).await.map_err(|_| failure())?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            let uid: i64 = row.try_get("", "user_id").map_err(|_| failure())?;
+            last = Some(uid);
+            item.rows += 1;
+            let name: String = row.try_get("", "login_name").map_err(|_| failure())?;
+            let value: serde_json::Value = row.try_get("", "totp").map_err(|_| failure())?;
+            let next = match totp::parse(Some(&value)).map_err(|_| failure())? {
+                Some(Factor::Enabled {
+                    binding,
+                    step,
+                    codes,
+                }) => {
+                    totp::open(old, uid, &name, &binding).map_err(|_| failure())?;
+                    item.envelopes += 1;
+                    Some(serde_json::to_value(Factor::Enabled {
+                        binding: rekey_envelope(&binding, old, new)?,
+                        step,
+                        codes,
+                    })?)
+                }
+                _ => None,
+            };
+            if apply {
+                let change = Query::update()
+                    .table(id("users"))
+                    .value(id("totp"), next)
+                    .and_where(Expr::col(id("user_id")).eq(uid))
+                    .to_owned();
+                update(tx, &change).await?;
+            }
+        }
+    }
+    Ok(item)
+}
+
 async fn credentials(
     tx: &DatabaseTransaction,
     apply: bool,
@@ -477,6 +553,7 @@ pub async fn rekey_database(
         owners: Vec::new(),
         fencing: FENCING,
     };
+    report.owners.push(factors(&tx, apply, old, new).await?);
     let mut item = OwnerRekeyReport {
         table: "mcp_oauth_credentials",
         present: credential,

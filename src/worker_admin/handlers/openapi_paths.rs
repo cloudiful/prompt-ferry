@@ -77,6 +77,7 @@ pub(crate) use super::settings::{
 pub(crate) use super::settings_cache_alert::{
     __path_get_cache_alert_setting, __path_set_cache_alert_setting,
 };
+pub(crate) use super::totp::*;
 pub(crate) use super::usage::__path_bridge_status;
 pub(crate) use super::usage::{
     __path_clear_usage_events as __path_clear_request_records,

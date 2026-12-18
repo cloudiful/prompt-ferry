@@ -11,7 +11,7 @@ import type {
   MeResponse,
   SetupStatus,
 } from '@/generated/admin-api'
-import { expectData, formatApiError, withData } from '@/api'
+import { client, expectData, formatApiError, withData } from '@/api'
 import { runAsyncAction, type AsyncActionOutcome } from './async-action'
 import { messages, normalizeLocale, type MessageKey } from '@/i18n'
 import { LOCALE_STORAGE_KEY, readStorage } from '@/storage'
@@ -45,7 +45,35 @@ function isConflict(cause: unknown): boolean {
   )
 }
 
+class RateLimit extends Error {}
+
+client.interceptors.error.use((cause, response, request) => {
+  if (
+    response?.status === 429 &&
+    request &&
+    /^\/api\/v1\/(auth\/login|me\/totp\/)/.test(new URL(request.url).pathname)
+  ) {
+    const seconds = Number(response.headers.get('Retry-After'))
+    return new RateLimit(
+      localizedMessage('authLimited').replace(
+        '{seconds}',
+        String(seconds > 0 ? seconds : 60),
+      ),
+    )
+  }
+  return cause
+})
+
+export function proofError(cause: unknown) {
+  if (cause instanceof RateLimit) return cause.message
+  if (isConflict(cause)) return localizedMessage('factorConflict')
+  return localizedMessage(
+    isUnauthorized(cause) ? 'invalidProof' : 'proofFailed',
+  )
+}
+
 export type LoginPayload = {
+  code?: string
   login_name: string
   password: string
 }
@@ -80,7 +108,7 @@ type SessionState = {
     payload: SetupPayload,
     refreshStatus: (status?: SetupStatus) => Promise<void>,
   ) => Promise<AsyncActionOutcome<SetupStatus>>
-  login: (payload: LoginPayload) => Promise<AsyncActionOutcome<void>>
+  login: (payload: LoginPayload) => Promise<AsyncActionOutcome<boolean>>
   logout: () => Promise<AsyncActionOutcome<void>>
 }
 
@@ -129,6 +157,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         me,
         bootstrapped: true,
         epoch: epochAfterAuthentication(get(), me, force),
+        bridgeStatus: null,
+        bridgeStatusError: '',
       })
       return true
     } catch (cause) {
@@ -137,6 +167,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       set({
         me: null,
         error: isUnauthorized(cause) ? '' : formatApiError(cause),
+        bridgeStatus: null,
+        bridgeStatusError: '',
         bootstrapped: true,
         epoch: wasAuthenticated ? get().epoch + 1 : get().epoch,
       })
@@ -147,11 +179,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   async refreshBridgeStatus() {
+    if (!get().me?.is_admin) return
+    const epoch = get().epoch
     set({ bridgeStatusError: '' })
     try {
       const status = expectData(await bridgeStatus<true>(withData()))
+      if (epoch !== get().epoch) return
       set({ bridgeStatus: status })
     } catch (cause) {
+      if (epoch !== get().epoch) return
       set({
         bridgeStatus: null,
         bridgeStatusError:
@@ -193,6 +229,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   login(payload) {
     const captured = {
+      code: payload.code,
       login_name: payload.login_name,
       password: payload.password,
     }
@@ -209,11 +246,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
             throw new Error(get().error)
           }
           await get().refreshBridgeStatus()
+          return true
         } catch (cause) {
+          if (
+            (cause as { error?: { code?: string } } | null)?.error?.code ===
+            'totp_required'
+          )
+            return false
           set({
-            error: isUnauthorized(cause)
-              ? localizedMessage('invalidCredentials')
-              : formatApiError(cause),
+            error:
+              isUnauthorized(cause) && !captured.code
+                ? localizedMessage('invalidCredentials')
+                : proofError(cause),
           })
           throw cause
         }

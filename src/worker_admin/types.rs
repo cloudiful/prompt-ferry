@@ -60,6 +60,8 @@ mod tests {
 
     fn admin_user() -> SessionUser {
         SessionUser {
+            auth_version: uuid::Uuid::nil(),
+            issued_at: 0,
             user_id: 1,
             login_name: "admin".to_string(),
             display_name: "Admin".to_string(),
