@@ -4,7 +4,7 @@ use serde_json::Value;
 /// refines presentation and analytics: every 429 still backs the route off,
 /// and an unknown 429 is a rate limit rather than a claim of exhaustion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum UpstreamFailureCause {
+pub enum UpstreamFailureCause {
     /// The upstream explicitly confirms the quota or balance is spent.
     Exhausted,
     /// Throttling, concurrency or an in-flight reservation — transient.
@@ -19,7 +19,7 @@ pub(crate) enum UpstreamFailureCause {
 /// keeps its existing handling (`None`), and a 429 whose body could not be read
 /// or understood degrades to a generic rate limit instead of claiming
 /// exhaustion.
-pub(crate) fn classify_upstream_failure(status: u16, body: &str) -> Option<UpstreamFailureCause> {
+pub fn classify_upstream_failure(status: u16, body: &str) -> Option<UpstreamFailureCause> {
     if (200..300).contains(&status) {
         return None;
     }

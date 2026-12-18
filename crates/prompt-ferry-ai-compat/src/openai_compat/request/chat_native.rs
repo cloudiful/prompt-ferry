@@ -5,7 +5,7 @@ use serde_json::Value;
 /// OpenCode's Chat adapter and the DeepSeek Harness adapter both emit `system`
 /// rather than `developer`. Some Chat gateways reject the latter even though
 /// newer OpenAI clients may send it.
-pub(crate) fn normalize_chat_request_for_native(body: &[u8]) -> Vec<u8> {
+pub fn normalize_chat_request_for_native(body: &[u8]) -> Vec<u8> {
     let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
         return body.to_vec();
     };

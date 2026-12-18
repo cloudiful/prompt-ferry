@@ -95,6 +95,7 @@ pub fn chat_request_to_responses(body: &[u8]) -> Result<Vec<u8>, CompatError> {
     let (input, synthesized) = ensure_tool_pairing(input);
     if !synthesized.is_empty() {
         tracing::warn!(
+            target: "prompt_ferry::openai_compat::request::chat_to_responses",
             event = "chat_to_responses_missing_tool_output",
             synthesized = ?synthesized,
             count = synthesized.len(),

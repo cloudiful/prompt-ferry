@@ -18,8 +18,8 @@ pub(crate) use messages::{
 };
 pub(crate) use text_extract::{
     extract_chat_delta_reasoning_text, extract_chat_delta_text, extract_reasoning_text,
-    extract_text, reasoning_details_from_text,
 };
+pub use text_extract::{extract_text, reasoning_details_from_text};
 pub(crate) use tool_call_repair::{ToolCallArgumentRepairStatus, normalize_tool_call_arguments};
 pub(crate) use tool_calls::{ChatToolCallDelta, extract_chat_delta_tool_calls};
 pub(crate) use usage_json::{default_response_usage, usage_from_chat_value};

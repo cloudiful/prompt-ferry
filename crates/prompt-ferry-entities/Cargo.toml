@@ -1,0 +1,11 @@
+[package]
+name = "prompt-ferry-entities"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lints.clippy]
+large_futures = "deny"
+
+[dependencies]
+sea-orm = { version = "=2.0.4", default-features = false, features = [ "macros", "sqlx-postgres", "runtime-tokio", "with-json", "with-chrono", "with-uuid", "postgres-use-serial-pk" ] }

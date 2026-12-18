@@ -18,7 +18,15 @@ pub mod mcp;
 pub use prompt_ferry_runtime_env::naming;
 pub mod node_registry;
 pub mod notify;
-pub mod openai_compat;
+pub mod openai_compat {
+    pub(crate) use prompt_ferry_ai_compat::openai_compat::*;
+    pub use prompt_ferry_ai_compat::openai_compat::{
+        AnthropicResponseStreamAdapter, ChatResponseStreamAdapter, CompatError,
+        ResponsesChatResponseStreamAdapter, chat_request_to_responses, chat_response_to_responses,
+        is_streaming_request, responses_request_to_chat, responses_response_to_chat,
+        responses_stateless_request_to_chat,
+    };
+}
 pub mod openapi_export;
 pub mod realtime;
 #[cfg(test)]
@@ -40,10 +48,10 @@ pub use prompt_ferry_runtime_env::runtime_env;
 pub mod session_affinity;
 pub mod storage;
 pub mod storage_sanitization;
-pub(crate) mod stream_text;
+pub(crate) use prompt_ferry_ai_compat::stream_text;
 pub mod tls;
 pub mod upstream_adapter;
-pub(crate) mod upstream_error;
+pub(crate) use prompt_ferry_ai_compat::upstream_error;
 pub use prompt_ferry_upstream_presets as upstream_presets;
 pub use upstream_error::{MappedInvalid, map_upstream_invalid_request};
 pub mod usage;

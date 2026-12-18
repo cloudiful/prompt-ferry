@@ -26,7 +26,7 @@ impl StreamToolCallState {
     }
 }
 
-pub(crate) fn sse_event(value: &Value) -> Result<Vec<u8>, CompatError> {
+pub fn sse_event(value: &Value) -> Result<Vec<u8>, CompatError> {
     let json = serde_json::to_string(value).map_err(|_| {
         CompatError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
