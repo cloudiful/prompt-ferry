@@ -5,7 +5,7 @@ use std::sync::{
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use reqwest::{Client, NoProxy, Proxy, redirect};
+use reqwest::{Client, Proxy, redirect};
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tracing::warn;
@@ -21,7 +21,6 @@ use crate::{
 
 const PRIMARY_CATALOG_URL: &str = "https://openrouter.ai/api/v1/models";
 const EMBEDDINGS_CATALOG_URL: &str = "https://openrouter.ai/api/v1/embeddings/models";
-const OPENROUTER_PROXY_ENV: &str = "PROMPT_FERRY_OPENROUTER_PROXY";
 const CATALOG_REFRESH_SECONDS: i64 = 21_600;
 const RETRY_BASE_SECONDS: i64 = 60;
 const RETRY_MAX_SECONDS: i64 = 3_600;
@@ -106,14 +105,6 @@ impl SourceState {
             .chain(self.failure.as_ref().map(|failure| failure.occurred_at))
             .any(|attempted_at| attempted_at >= since)
     }
-}
-
-enum CatalogProxy {
-    Direct,
-    Proxy {
-        url: String,
-        no_proxy: Option<String>,
-    },
 }
 
 struct CatalogState {
@@ -310,12 +301,14 @@ impl OpenRouterCatalog {
 
     async fn fetch_sources(&self, selected: [bool; 2]) {
         let _active = ActiveFetch::new(&self.active_fetches);
-        let get_env = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .filter(|value| !value.trim().is_empty())
+        if !selected[0] && !selected[1] {
+            return;
+        }
+        let proxy = match self.repo.load_openrouter_catalog_proxy_candidates().await {
+            Ok(candidates) => select_catalog_proxy(candidates),
+            Err(_) => Err(FetchFailure::new("proxy")),
         };
-        match build_catalog_client(&get_env) {
+        match proxy.and_then(|proxy_url| build_catalog_client(proxy_url.as_deref())) {
             Ok(client) => {
                 let models = async {
                     if selected[SourceId::Models.index()] {
@@ -543,105 +536,39 @@ fn retry_delay_seconds(failure_count: u32) -> i64 {
         .min(RETRY_MAX_SECONDS)
 }
 
-fn no_proxy_raw(get_env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    get_env("NO_PROXY").or_else(|| get_env("no_proxy"))
+fn is_official_openrouter_url(base_url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    parsed.scheme() == "https" && parsed.host_str() == Some("openrouter.ai")
 }
 
-fn host_should_bypass(host: &str, no_proxy: &str) -> bool {
-    let host = host.trim().to_ascii_lowercase();
-    for entry in no_proxy.split(',') {
-        let entry = entry.trim().to_ascii_lowercase();
-        if entry.is_empty() {
-            continue;
-        }
-        if entry == "*" {
-            return true;
-        }
-        let entry = entry.split(':').next().unwrap_or("").trim();
-        if entry.is_empty() {
-            continue;
-        }
-        if host == *entry {
-            return true;
-        }
-        let suffix = entry.strip_prefix('.').unwrap_or(entry);
-        if host.ends_with(suffix)
-            && host.len() > suffix.len()
-            && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
-        {
-            return true;
-        }
-    }
-    false
+fn select_catalog_proxy(
+    candidates: impl IntoIterator<Item = (String, String)>,
+) -> Result<Option<String>, FetchFailure> {
+    let Some((_, raw)) = candidates
+        .into_iter()
+        .find(|(base_url, _)| is_official_openrouter_url(base_url))
+    else {
+        return Ok(None);
+    };
+    validate_outbound_proxy_url(raw.trim())
+        .map(Some)
+        .map_err(|_| FetchFailure::new("proxy"))
 }
 
-fn resolve_catalog_proxy(
-    get_env: &dyn Fn(&str) -> Option<String>,
-) -> Result<CatalogProxy, FetchFailure> {
-    if let Some(raw) = get_env(OPENROUTER_PROXY_ENV) {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return validate_outbound_proxy_url(trimmed)
-                .map(|url| CatalogProxy::Proxy {
-                    url,
-                    no_proxy: None,
-                })
-                .map_err(|_| FetchFailure::new("proxy"));
-        }
-    }
-    let no_proxy = no_proxy_raw(get_env);
-    if let Some(raw) = no_proxy.as_deref()
-        && host_should_bypass("openrouter.ai", raw)
-    {
-        return Ok(CatalogProxy::Direct);
-    }
-    match select_system_proxy(get_env) {
-        Some(raw) => validate_outbound_proxy_url(raw.trim())
-            .map(|url| CatalogProxy::Proxy { url, no_proxy })
-            .map_err(|_| FetchFailure::new("proxy")),
-        None => Ok(CatalogProxy::Direct),
-    }
-}
-
-fn select_system_proxy(get_env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    for name in [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ] {
-        if let Some(value) = get_env(name) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn build_catalog_client(get_env: &dyn Fn(&str) -> Option<String>) -> Result<Client, FetchFailure> {
+fn build_catalog_client(proxy_url: Option<&str>) -> Result<Client, FetchFailure> {
     let builder = Client::builder()
         .redirect(redirect::Policy::none())
         .timeout(FETCH_TIMEOUT);
-    match resolve_catalog_proxy(get_env)? {
-        CatalogProxy::Direct => builder
-            .no_proxy()
-            .build()
-            .map_err(|_| FetchFailure::new("client")),
-        CatalogProxy::Proxy { url, no_proxy } => {
-            let mut proxy = Proxy::all(&url).map_err(|_| FetchFailure::new("proxy"))?;
-            if let Some(raw) = no_proxy {
-                proxy = proxy.no_proxy(NoProxy::from_string(raw.trim()));
-            }
-            builder
-                .proxy(proxy)
-                .build()
-                .map_err(|_| FetchFailure::new("client"))
+    let builder = match proxy_url {
+        Some(proxy_url) => {
+            let proxy = Proxy::all(proxy_url).map_err(|_| FetchFailure::new("proxy"))?;
+            builder.proxy(proxy)
         }
-    }
+        None => builder,
+    };
+    builder.build().map_err(|_| FetchFailure::new("client"))
 }
 
 fn classify_request_error(error: &reqwest::Error) -> FetchFailure {
