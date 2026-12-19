@@ -217,6 +217,7 @@ pub struct EndpointOAuthToken {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_at: Option<DateTime<Utc>>,
+    pub invalidated_at: Option<DateTime<Utc>>,
 }
 
 impl std::fmt::Debug for EndpointOAuthToken {
@@ -229,6 +230,7 @@ impl std::fmt::Debug for EndpointOAuthToken {
             .field("access_token", &redacted_secret_len(&self.access_token))
             .field("refresh_token", &redacted_secret_len(&self.refresh_token))
             .field("expires_at", &self.expires_at)
+            .field("invalidated_at", &self.invalidated_at)
             .finish()
     }
 }
@@ -690,6 +692,7 @@ mod tests {
             access_token: "access-secret-value".to_string(),
             refresh_token: "refresh-secret-value".to_string(),
             expires_at: None,
+            invalidated_at: None,
         };
         let rendered = format!("{token:?}");
         assert!(

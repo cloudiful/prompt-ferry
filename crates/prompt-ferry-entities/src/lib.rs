@@ -79,6 +79,7 @@ mod tests {
             "\"access_token\" text,",
             "\"refresh_token\" text,",
             "\"expires_at\" timestamp with time zone,",
+            "\"invalidated_at\" timestamp with time zone,",
             "\"created_at\" timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP",
             "\"updated_at\" timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP",
             "PRIMARY KEY",

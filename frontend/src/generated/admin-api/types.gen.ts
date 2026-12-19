@@ -585,6 +585,8 @@ export type EndpointModelsResponse = {
     models: Array<string>;
 };
 
+export type EndpointOAuthState = 'not_logged_in' | 'valid' | 'expired' | 'invalidated';
+
 /**
  * Issue #599 R2b: stored-token state for the login UI. `expires_at`/`expired`
  * drive the refresh-on-expiry display; no secret is ever echoed.
@@ -595,6 +597,7 @@ export type EndpointOAuthStatusResponse = {
     expires_at?: string | null;
     has_oauth_token: boolean;
     plan: EndpointPlan;
+    state: EndpointOAuthState;
 };
 
 export type EndpointPage = {

@@ -94,6 +94,7 @@ async fn read_endpoints(
                 access_token: token.access_token,
                 refresh_token: token.refresh_token,
                 expires_at: token.expires_at,
+                invalidated_at: token.invalidated_at,
             });
         let admin_api_key = repository
             .endpoint_admin_api_key(endpoint.endpoint_id)

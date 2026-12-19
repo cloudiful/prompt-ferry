@@ -245,54 +245,26 @@ export function EndpointDialog({
               {view === 'main' ? (
                 <>
                   <EndpointProviderFields form={form} users={users} />
+                  {values.provider === 'openai' ? (
+                    endpointId ? (
+                      <EndpointOAuthSection
+                        actionPending={pending}
+                        captureStatusSnapshot={captureStatusSnapshot}
+                        dialogGeneration={dialogGeneration}
+                        endpointId={endpointId}
+                        isSnapshotCurrent={isOAuthSnapshotCurrent}
+                        onStatus={applyOAuthStatus}
+                        runAction={runOAuthAction}
+                      />
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {t('endpointOAuthSaveFirst')}
+                      </p>
+                    )
+                  ) : null}
                   {!isSubscription ? (
                     <EndpointApiKeysEditor form={form} />
                   ) : null}
-                  {values.provider === 'openai' ? (
-                    <div className="border-t pt-3">
-                      {endpointId ? (
-                        <EndpointOAuthSection
-                          actionPending={pending}
-                          captureStatusSnapshot={captureStatusSnapshot}
-                          dialogGeneration={dialogGeneration}
-                          endpointId={endpointId}
-                          isSnapshotCurrent={isOAuthSnapshotCurrent}
-                          onStatus={applyOAuthStatus}
-                          runAction={runOAuthAction}
-                        />
-                      ) : (
-                        <p className="text-xs text-muted-foreground">
-                          {t('endpointOAuthSaveFirst')}
-                        </p>
-                      )}
-                    </div>
-                  ) : null}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-                    {values.provider === 'minimax' ? (
-                      <label className="inline-flex min-h-8 items-center gap-2 text-sm">
-                        <span>{t('minimaxMcp')}</span>
-                        <Switch
-                          aria-label={t('minimaxMcp')}
-                          checked={values.mcp_enabled}
-                          onCheckedChange={(checked) =>
-                            form.setFieldValue('mcp_enabled', checked === true)
-                          }
-                        />
-                      </label>
-                    ) : (
-                      <span />
-                    )}
-                    <Button
-                      className="text-sm [&_svg]:size-4"
-                      aria-pressed={hasSettings}
-                      onClick={() => setView('settings')}
-                      type="button"
-                      variant={hasSettings ? 'secondary' : 'outline'}
-                    >
-                      <Settings2 aria-hidden="true" />
-                      {t('endpointSettings')}
-                    </Button>
-                  </div>
                 </>
               ) : (
                 <>
@@ -347,27 +319,57 @@ export function EndpointDialog({
                 </>
               )}
             </fieldset>
-            <DialogFooter>
-              <Button
-                className="text-sm"
-                disabled={pending}
-                onClick={() => onOpenChange(false)}
-                type="button"
-                variant="outline"
-              >
-                {t('cancel')}
-              </Button>
-              <Button className="text-sm" disabled={!canSave} type="submit">
-                {pending ? (
-                  <LoaderCircle
-                    aria-hidden="true"
-                    className="size-4 animate-spin"
-                  />
-                ) : (
-                  <Save aria-hidden="true" />
-                )}
-                {t('saveEndpoint')}
-              </Button>
+            <DialogFooter
+              className={`flex-col items-stretch gap-3 border-t pt-3 sm:flex-row sm:items-center ${view === 'main' ? 'sm:justify-between' : 'sm:justify-end'}`}
+            >
+              {view === 'main' ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  {values.provider === 'minimax' ? (
+                    <label className="inline-flex min-h-8 items-center gap-2 text-sm">
+                      <span>{t('minimaxMcp')}</span>
+                      <Switch
+                        aria-label={t('minimaxMcp')}
+                        checked={values.mcp_enabled}
+                        onCheckedChange={(checked) =>
+                          form.setFieldValue('mcp_enabled', checked === true)
+                        }
+                      />
+                    </label>
+                  ) : null}
+                  <Button
+                    aria-pressed={hasSettings}
+                    className="text-sm [&_svg]:size-4"
+                    onClick={() => setView('settings')}
+                    type="button"
+                    variant={hasSettings ? 'secondary' : 'outline'}
+                  >
+                    <Settings2 aria-hidden="true" />
+                    {t('endpointSettings')}
+                  </Button>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  className="text-sm"
+                  disabled={pending}
+                  onClick={() => onOpenChange(false)}
+                  type="button"
+                  variant="outline"
+                >
+                  {t('cancel')}
+                </Button>
+                <Button className="text-sm" disabled={!canSave} type="submit">
+                  {pending ? (
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="size-4 animate-spin"
+                    />
+                  ) : (
+                    <Save aria-hidden="true" />
+                  )}
+                  {t('saveEndpoint')}
+                </Button>
+              </div>
             </DialogFooter>
           </form>
         </DialogFrame>

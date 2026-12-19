@@ -891,7 +891,7 @@ async fn run_chatgpt_subscription_probe(
             );
         }
     };
-    let (access_token, account_id) = match chatgpt_backend::resolve_subscription_access_token(
+    match chatgpt_backend::fetch_stored_endpoint_quota(
         &state.config_repository,
         client,
         target.endpoint_id,
@@ -899,26 +899,23 @@ async fn run_chatgpt_subscription_probe(
     )
     .await
     {
-        Ok(resolved) => resolved,
-        Err(err) => {
-            return (
-                model,
-                StatusCode::UNAUTHORIZED,
-                truncate_message(&maybe_redact(state, &err.to_string())),
-            );
-        }
-    };
-    match chatgpt_backend::fetch_chatgpt_quota(client, &access_token, account_id.as_deref()).await {
         Ok(_) => (
             model,
             StatusCode::OK,
             "OK (ChatGPT subscription credential verified)".to_string(),
         ),
-        Err(err) => (
-            model,
-            StatusCode::BAD_GATEWAY,
-            truncate_message(&maybe_redact(state, &err.to_string())),
-        ),
+        Err(err) => {
+            let status = match &err {
+                chatgpt_backend::ChatgptBackendError::InvalidGrant(_) => StatusCode::UNAUTHORIZED,
+                chatgpt_backend::ChatgptBackendError::NotConfigured(_) => StatusCode::BAD_REQUEST,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            (
+                model,
+                status,
+                truncate_message(&maybe_redact(state, &err.to_string())),
+            )
+        }
     }
 }
 

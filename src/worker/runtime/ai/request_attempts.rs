@@ -381,16 +381,21 @@ pub(super) async fn forward_route_request_with_probe(
                     && chatgpt_auth.as_ref().is_some_and(|auth| !auth.refreshed)
                     && let Some(repository) = chatgpt_repository(services)
                 {
+                    let rejected_access_token = chatgpt_auth
+                        .as_ref()
+                        .map(|auth| auth.access_token.clone())
+                        .unwrap_or_default();
                     tracing::warn!(
                         event = "chatgpt_token_refresh",
                         request_id = %request_ctx.request_id,
                         endpoint_id = %route.route_id,
                         "ChatGPT backend rejected the stored subscription token; refreshing once"
                     );
-                    match chatgpt_backend::refresh_stored_endpoint_token(
+                    match chatgpt_backend::refresh_rejected_endpoint_token(
                         &repository,
                         &proxy_client,
                         route.route_id,
+                        &rejected_access_token,
                     )
                     .await
                     {
@@ -1063,6 +1068,13 @@ async fn resolve_chatgpt_auth(
             return Ok(None);
         }
     };
+    if token.invalidated_at.is_some() {
+        return Err(CompatError::new(
+            reqwest::StatusCode::UNAUTHORIZED,
+            "chatgpt_login_invalid",
+            "ChatGPT subscription login is no longer valid; complete the OAuth login again",
+        ));
+    }
     if !chatgpt_backend::access_token_expired(token.expires_at) {
         return Ok(Some(CodexAuth::new(token.access_token, false)));
     }
@@ -1079,7 +1091,8 @@ async fn resolve_chatgpt_auth(
             return Ok(Some(CodexAuth::new(token.access_token, false)));
         }
     };
-    match chatgpt_backend::refresh_stored_endpoint_token(&repository, &client, route.route_id).await
+    match chatgpt_backend::refresh_expired_endpoint_token(&repository, &client, route.route_id)
+        .await
     {
         Ok(tokens) => Ok(Some(CodexAuth::new(tokens.access_token, true))),
         Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(message)) => Err(CompatError::new(

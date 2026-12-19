@@ -283,16 +283,22 @@ impl super::ConfigRepository {
         use endpoint_oauth_tokens::{Column, Entity};
         let row = Entity::find_by_id(endpoint_id)
             .select_only()
-            .columns([Column::AccessToken, Column::RefreshToken, Column::ExpiresAt])
+            .columns([
+                Column::AccessToken,
+                Column::RefreshToken,
+                Column::ExpiresAt,
+                Column::InvalidatedAt,
+            ])
             .into_tuple::<(
                 Option<String>,
                 Option<String>,
+                Option<chrono::DateTime<chrono::Utc>>,
                 Option<chrono::DateTime<chrono::Utc>>,
             )>()
             .one(&postgres_connection(&self.pool))
             .await
             .map_err(native_error)?;
-        let Some((access_token, refresh_token, expires_at)) = row else {
+        let Some((access_token, refresh_token, expires_at, invalidated_at)) = row else {
             return Ok(None);
         };
         match (access_token, refresh_token) {
@@ -301,6 +307,7 @@ impl super::ConfigRepository {
                 access_token,
                 refresh_token,
                 expires_at,
+                invalidated_at,
             })),
             // Cleared (NULL convention) or never stored.
             (None, None) => Ok(None),
@@ -419,11 +426,17 @@ impl ConfigRepository {
             access_token: Set(access_token),
             refresh_token: Set(refresh_token),
             expires_at: Set(expires_at),
+            invalidated_at: Set(None),
             ..Default::default()
         })
         .on_conflict(
             OnConflict::column(Column::EndpointId)
-                .update_columns([Column::AccessToken, Column::RefreshToken, Column::ExpiresAt])
+                .update_columns([
+                    Column::AccessToken,
+                    Column::RefreshToken,
+                    Column::ExpiresAt,
+                    Column::InvalidatedAt,
+                ])
                 .value(Column::UpdatedAt, Expr::current_timestamp())
                 .to_owned(),
         )
@@ -431,6 +444,52 @@ impl ConfigRepository {
         .await
         .map_err(native_error)?;
         Ok(())
+    }
+
+    pub(crate) async fn replace_endpoint_oauth_token_if_current(
+        &self,
+        endpoint_id: Uuid,
+        expected: &EndpointOAuthToken,
+        token: EndpointOAuthTokenSet,
+    ) -> Result<bool> {
+        use endpoint_oauth_tokens::{Column, Entity};
+        let result = Entity::update_many()
+            .col_expr(Column::AccessToken, Expr::val(Some(token.access_token)))
+            .col_expr(Column::RefreshToken, Expr::val(Some(token.refresh_token)))
+            .col_expr(Column::ExpiresAt, Expr::val(token.expires_at))
+            .col_expr(
+                Column::InvalidatedAt,
+                Expr::val(Option::<chrono::DateTime<chrono::Utc>>::None),
+            )
+            .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+            .filter(Column::EndpointId.eq(endpoint_id))
+            .filter(Column::AccessToken.eq(expected.access_token.clone()))
+            .filter(Column::RefreshToken.eq(expected.refresh_token.clone()))
+            .filter(Column::InvalidatedAt.is_null())
+            .exec(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)?;
+        Ok(result.rows_affected == 1)
+    }
+
+    pub(crate) async fn invalidate_endpoint_oauth_token_if_current(
+        &self,
+        endpoint_id: Uuid,
+        expected: &EndpointOAuthToken,
+        invalidated_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool> {
+        use endpoint_oauth_tokens::{Column, Entity};
+        let result = Entity::update_many()
+            .col_expr(Column::InvalidatedAt, Expr::val(Some(invalidated_at)))
+            .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+            .filter(Column::EndpointId.eq(endpoint_id))
+            .filter(Column::AccessToken.eq(expected.access_token.clone()))
+            .filter(Column::RefreshToken.eq(expected.refresh_token.clone()))
+            .filter(Column::InvalidatedAt.is_null())
+            .exec(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)?;
+        Ok(result.rows_affected == 1)
     }
 
     /// Issue #589: write (or clear) the optional Admin API key column. Blank
