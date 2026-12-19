@@ -857,6 +857,10 @@ fn spawn_background_tasks(
         control.clone(),
         database_url.to_string(),
     );
+    let openrouter_catalog_refresh = super::openrouter_catalog_refresh::spawn(
+        admin_state.openrouter_catalog.clone(),
+        control.clone(),
+    );
     let stale_reconciler =
         super::spawn_stale_request_reconciler(Some(admin_state), control.clone());
     [
@@ -866,6 +870,7 @@ fn spawn_background_tasks(
         Some(quota_observation),
         Some(mcp_catalog_refresh),
         Some(config_refresh),
+        Some(openrouter_catalog_refresh),
         stale_reconciler,
     ]
     .into_iter()

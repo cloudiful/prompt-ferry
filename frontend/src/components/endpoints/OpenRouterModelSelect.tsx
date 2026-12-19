@@ -1,18 +1,30 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronsUpDown, Search } from 'lucide-react'
+import {
+  Check,
+  ChevronsUpDown,
+  LoaderCircle,
+  RefreshCw,
+  Search,
+} from 'lucide-react'
 import { Button, Input } from '@cloudiful/ui/controls'
-import { listOpenrouterModelsOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
-import type { OpenRouterCatalogModel } from '@/generated/admin-api'
+import type {
+  OpenRouterCatalogError,
+  OpenRouterCatalogModel,
+} from '@/generated/admin-api'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { formatDateTime } from '@/format/datetime-core'
+import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
+import type { Translate } from '@/lib/i18n'
+import { useOpenRouterCatalog } from '@/lib/openrouter-catalog'
 import { useSessionStore } from '@/lib/session'
 import {
   formatTokenCount,
+  isValidOpenRouterModel,
   openRouterReferenceMode,
   type useRoutePreview,
 } from '@/lib/route-capabilities'
@@ -21,6 +33,7 @@ type OpenRouterModelOption =
   | { key: 'auto'; kind: 'auto' }
   | { key: 'off'; kind: 'off' }
   | { key: string; kind: 'model'; model: OpenRouterCatalogModel }
+  | { key: string; kind: 'manual'; id: string; action: boolean }
 
 type OpenRouterModelSelectProps = {
   disabled?: boolean
@@ -30,8 +43,35 @@ type OpenRouterModelSelectProps = {
   value: string | null | undefined
 }
 
-const CATALOG_STALE_MS = 5 * 60 * 1000
 const FIRST_SEARCH_RESULT = 'search:first'
+
+function failureReason(
+  t: Translate,
+  error: OpenRouterCatalogError | null | undefined,
+): string {
+  switch (error?.category) {
+    case 'timeout':
+      return t('routeReferenceFailureTimeout')
+    case 'connect':
+      return t('routeReferenceFailureConnect')
+    case 'proxy':
+      return t('routeReferenceFailureProxy')
+    case 'http_status':
+      return error.status != null
+        ? t('routeReferenceFailureHttp', { status: error.status })
+        : t('routeReferenceFailureGeneric')
+    case 'invalid_response':
+      return t('routeReferenceFailureInvalid')
+    case 'body_too_large':
+      return t('routeReferenceFailureTooLarge')
+    case 'redirect':
+      return t('routeReferenceFailureRedirect')
+    case 'network':
+      return t('routeReferenceFailureNetwork')
+    default:
+      return t('routeReferenceFailureGeneric')
+  }
+}
 
 export function OpenRouterModelSelect({
   disabled = false,
@@ -40,7 +80,8 @@ export function OpenRouterModelSelect({
   preview,
   value,
 }: OpenRouterModelSelectProps) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
+  const timeZone = useDisplayTimeZone()
   const isAdmin = useSessionStore((state) => state.me?.is_admin === true)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -49,32 +90,57 @@ export function OpenRouterModelSelect({
   const searchId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const refreshRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const restoreFocusRef = useRef(false)
 
   const reference = openRouterReferenceMode(value)
   const previewResult = preview.data?.[0]
   const status = previewResult?.openrouter_status ?? null
-
-  const catalogQuery = useQuery({
-    ...listOpenrouterModelsOptions(),
-    enabled: open && isAdmin,
-    staleTime: CATALOG_STALE_MS,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
+  const catalogState = useOpenRouterCatalog({ enabled: isAdmin, poll: false })
+  const catalogQuery = catalogState.query
   const catalog = catalogQuery.data
-  const catalogLoading = open && isAdmin && catalogQuery.isPending
-  const globalDisabled = catalog?.automatic === false
-  const catalogFailed =
-    catalogQuery.isError ||
-    (catalog?.automatic === true && catalog.available === false)
+  const catalogLoading = isAdmin && catalogQuery.isPending && !catalog
+  const globalDisabled =
+    catalog?.automatic === false || catalog?.status === 'disabled'
   const models = catalog?.models ?? []
+  const refreshing = catalog?.status === 'refreshing'
+  const queryFailed = catalogQuery.isError
+  const error = catalog?.error ?? null
+  const hasCache = models.length > 0
+  const failure = globalDisabled
+    ? null
+    : error
+      ? failureReason(t, error)
+      : queryFailed
+        ? t('routeReferenceFailureGeneric')
+        : null
+  const failureMessage = failure
+    ? hasCache
+      ? t('routeReferenceStaleHint', { reason: failure })
+      : t('routeReferenceUnavailableHint', { reason: failure })
+    : catalogState.refreshFailed
+      ? hasCache
+        ? t('routeReferenceRefreshFailedUsingCache')
+        : t('routeReferenceRefreshFailed')
+      : null
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
+  const manualCandidate = query.trim()
+  const manualCandidateValid =
+    manualCandidate !== '' &&
+    manualCandidate !== 'off' &&
+    isValidOpenRouterModel(manualCandidate)
+  const manualInCatalog = models.some((model) => model.id === manualCandidate)
+  const invalidManualQuery =
+    normalizedQuery !== '' &&
+    manualCandidate.includes('/') &&
+    manualCandidate !== 'off' &&
+    !isValidOpenRouterModel(manualCandidate)
+
   const matchingModels = useMemo(() => {
     if (!normalizedQuery) return models
-    return models.filter((model) => {
+    const matches = models.filter((model) => {
       const modelId = model.id.toLocaleLowerCase()
       const name = (model.name || model.id).toLocaleLowerCase()
       const provider = (model.id.split('/')[0] ?? '').toLocaleLowerCase()
@@ -84,6 +150,12 @@ export function OpenRouterModelSelect({
         provider.includes(normalizedQuery)
       )
     })
+    const exact = matches.find(
+      (model) => model.id.toLocaleLowerCase() === normalizedQuery,
+    )
+    return exact
+      ? [exact, ...matches.filter((model) => model !== exact)]
+      : matches
   }, [models, normalizedQuery])
 
   const options = useMemo(() => {
@@ -96,31 +168,45 @@ export function OpenRouterModelSelect({
         model,
       })),
     ]
+    if (normalizedQuery && manualCandidateValid && !manualInCatalog) {
+      next.push({
+        key: `manual:${manualCandidate}`,
+        kind: 'manual',
+        id: manualCandidate,
+        action: true,
+      })
+    }
     if (!normalizedQuery && reference.mode === 'manual') {
       const selectedId = reference.model
       if (
         !next.some(
-          (option) => option.kind === 'model' && option.model.id === selectedId,
+          (option) =>
+            (option.kind === 'model' && option.model.id === selectedId) ||
+            (option.kind === 'manual' && option.id === selectedId),
         )
       ) {
-        const current = models.find((model) => model.id === selectedId)
         next.splice(2, 0, {
-          key: `model:${selectedId}`,
-          kind: 'model',
-          model: current ?? {
-            id: selectedId,
-            name: selectedId,
-            context_length: null,
-          },
+          key: `manual:${selectedId}`,
+          kind: 'manual',
+          id: selectedId,
+          action: false,
         })
       }
     }
     return next
-  }, [matchingModels, models, normalizedQuery, reference.mode, reference.model])
+  }, [
+    manualCandidate,
+    manualCandidateValid,
+    manualInCatalog,
+    matchingModels,
+    normalizedQuery,
+    reference.mode,
+    reference.model,
+  ])
 
   const activeIndex =
     activeKey === FIRST_SEARCH_RESULT
-      ? normalizedQuery && matchingModels.length > 0
+      ? normalizedQuery && !invalidManualQuery && options.length > 2
         ? 2
         : -1
       : options.findIndex((option) => option.key === activeKey)
@@ -189,6 +275,7 @@ export function OpenRouterModelSelect({
   function choose(option: OpenRouterModelOption): void {
     if (option.kind === 'auto') onChange(null)
     else if (option.kind === 'off') onChange('off')
+    else if (option.kind === 'manual') onChange(option.id)
     else onChange(option.model.id)
     closePopover(true)
   }
@@ -196,8 +283,9 @@ export function OpenRouterModelSelect({
   function move(delta: number): void {
     if (options.length === 0) return
     if (activeIndex < 0) {
+      const first = normalizedQuery && options.length > 2 ? 2 : 0
       setActiveKey(
-        delta > 0 ? options[0]!.key : options[options.length - 1]!.key,
+        delta > 0 ? options[first]!.key : options[options.length - 1]!.key,
       )
       return
     }
@@ -257,17 +345,43 @@ export function OpenRouterModelSelect({
       return
     }
     if (event.key === 'Tab') {
+      const refresh = refreshRef.current
+      if (!event.shiftKey && refresh && !refresh.disabled) {
+        event.preventDefault()
+        requestAnimationFrame(() => refresh.focus())
+        return
+      }
       event.preventDefault()
       closePopover(false)
       moveFocusOut(event.shiftKey)
     }
   }
 
+  async function handleRefresh(): Promise<void> {
+    await catalogState.refresh('selector')
+  }
+
   const selectedOption = (option: OpenRouterModelOption): boolean => {
     if (option.kind === 'auto') return reference.mode === 'auto'
     if (option.kind === 'off') return reference.mode === 'off'
+    if (option.kind === 'manual')
+      return reference.mode === 'manual' && reference.model === option.id
     return reference.mode === 'manual' && reference.model === option.model.id
   }
+
+  const showNoResults =
+    !catalogLoading &&
+    !globalDisabled &&
+    !refreshing &&
+    normalizedQuery !== '' &&
+    !invalidManualQuery &&
+    matchingModels.length === 0 &&
+    !manualCandidateValid &&
+    (hasCache || !failureMessage)
+
+  const footerVisible = isAdmin && !catalogLoading && !globalDisabled
+  const refreshDisabled =
+    catalogState.pending || catalogState.cooldownRemaining > 0
 
   return (
     <div className="grid min-w-0 gap-1">
@@ -307,7 +421,7 @@ export function OpenRouterModelSelect({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-[min(28rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] p-2"
+          className="flex max-h-[min(34rem,calc(100dvh-2rem))] w-[min(28rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-2 p-2"
           collisionPadding={8}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
@@ -324,7 +438,7 @@ export function OpenRouterModelSelect({
           }}
           sideOffset={4}
         >
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -355,10 +469,15 @@ export function OpenRouterModelSelect({
               value={query}
             />
           </div>
+          {invalidManualQuery ? (
+            <p className="shrink-0 text-xs text-destructive" role="alert">
+              {t('routeReferenceInvalidId')}
+            </p>
+          ) : null}
           <ul
-            aria-busy={catalogLoading}
+            aria-busy={catalogLoading || refreshing}
             aria-label={t('routeReference')}
-            className="mt-2 grid max-h-[min(20rem,50dvh)] gap-0.5 overflow-y-auto overscroll-contain"
+            className="grid max-h-[min(20rem,42dvh)] min-h-0 gap-0.5 overflow-y-auto overscroll-contain"
             id={listId}
             ref={listRef}
             role="listbox"
@@ -380,7 +499,13 @@ export function OpenRouterModelSelect({
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActiveKey(option.key)}
                   role="option"
-                  title={option.kind === 'model' ? option.model.id : undefined}
+                  title={
+                    option.kind === 'model'
+                      ? option.model.id
+                      : option.kind === 'manual'
+                        ? option.id
+                        : undefined
+                  }
                 >
                   <Check
                     aria-hidden="true"
@@ -399,6 +524,15 @@ export function OpenRouterModelSelect({
                           {option.model.id}
                         </span>
                       ) : null}
+                    </span>
+                  ) : option.kind === 'manual' ? (
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="truncate">{option.id}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {option.action
+                          ? t('routeReferenceManualUseHint')
+                          : t('routeReferenceManualMissing')}
+                      </span>
                     </span>
                   ) : (
                     <span className="min-w-0 truncate">
@@ -427,42 +561,97 @@ export function OpenRouterModelSelect({
               )
             })}
           </ul>
-          {catalogLoading ? (
-            <p
-              className="px-2 pt-2 text-xs text-muted-foreground"
-              role="status"
-            >
+          {globalDisabled ? (
+            <p className="shrink-0 text-xs text-muted-foreground" role="status">
+              {t('routeReferenceGlobalHint')}
+            </p>
+          ) : catalogLoading ? (
+            <p className="shrink-0 text-xs text-muted-foreground" role="status">
               {t('routeReferenceLoading')}
             </p>
-          ) : catalogFailed ? (
-            <div
-              className="flex flex-wrap items-center gap-2 px-2 pt-2 text-xs text-destructive"
+          ) : failureMessage ? (
+            <p
+              className={`shrink-0 text-xs ${
+                hasCache
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-destructive'
+              }`}
               role="status"
             >
-              <span>{t('routeReferenceLoadFailed')}</span>
+              {failureMessage}
+            </p>
+          ) : refreshing ? (
+            <p className="shrink-0 text-xs text-muted-foreground" role="status">
+              {hasCache
+                ? t('routeReferenceCacheRefreshing')
+                : t('routeReferenceLoading')}
+            </p>
+          ) : null}
+          {showNoResults ? (
+            <p className="shrink-0 text-xs text-muted-foreground" role="status">
+              {t('routeReferenceNoResults')}
+            </p>
+          ) : null}
+          {footerVisible ? (
+            <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate">
+                {catalog?.updated_at
+                  ? t('routeReferenceUpdatedAt', {
+                      time: formatDateTime(
+                        catalog.updated_at,
+                        locale,
+                        { dateStyle: 'short', timeStyle: 'short' },
+                        timeZone.effective,
+                      ),
+                    })
+                  : t('routeReferenceNoCache')}
+              </span>
               <Button
-                className="min-h-6 px-2 py-0 text-xs"
-                onClick={() => void catalogQuery.refetch()}
+                aria-busy={catalogState.pending}
+                className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-3.5"
+                disabled={refreshDisabled}
+                onClick={() => void handleRefresh()}
+                title={
+                  catalogState.cooldownRemaining > 0
+                    ? t('routeReferenceRateLimited', {
+                        seconds: catalogState.cooldownRemaining,
+                      })
+                    : undefined
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    closePopover(true)
+                  } else if (event.key === 'Tab') {
+                    event.preventDefault()
+                    if (event.shiftKey) {
+                      searchRef.current?.focus()
+                      return
+                    }
+                    closePopover(false)
+                    moveFocusOut(false)
+                  }
+                }}
+                ref={refreshRef}
                 type="button"
                 variant="outline"
               >
-                {t('retry')}
+                {catalogState.pending &&
+                catalogState.pendingOrigin === 'selector' ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {catalogState.cooldownRemaining > 0
+                  ? t('routeReferenceRetrySeconds', {
+                      seconds: catalogState.cooldownRemaining,
+                    })
+                  : failureMessage
+                    ? t('retry')
+                    : t('refresh')}
               </Button>
             </div>
-          ) : globalDisabled ? (
-            <p
-              className="px-2 pt-2 text-xs text-muted-foreground"
-              role="status"
-            >
-              {t('routeReferenceGlobalHint')}
-            </p>
-          ) : !catalogLoading && matchingModels.length === 0 ? (
-            <p
-              className="px-2 pt-2 text-xs text-muted-foreground"
-              role="status"
-            >
-              {t('routeReferenceNoResults')}
-            </p>
           ) : null}
         </PopoverContent>
       </Popover>

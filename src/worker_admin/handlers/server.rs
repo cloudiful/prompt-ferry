@@ -301,6 +301,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/settings/stream-delta-batching",
             get(get_stream_delta_batching).patch(set_stream_delta_batching),
         )
+        .route(
+            "/admin/openrouter-models/refresh",
+            post(refresh_openrouter_models),
+        )
         .route("/admin/openrouter-models", get(list_openrouter_models))
         .route(
             "/admin/model-catalog-overrides",

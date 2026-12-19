@@ -156,7 +156,7 @@ pub(super) async fn preview_model_routes(
         load,
         tokio::time::timeout(
             Duration::from_secs(6),
-            Metadata::load(&state.config_repository)
+            Metadata::load(&state.config_repository, &state.openrouter_catalog,)
         )
     );
     let metadata = metadata.ok().flatten();

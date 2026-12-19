@@ -405,6 +405,7 @@ pub struct AdminState {
     pub lease_pool: PgPool,
     pub user_store: UserStore,
     pub config_repository: ConfigRepository,
+    pub(crate) openrouter_catalog: Arc<crate::worker::OpenRouterCatalog>,
     pub replay_cache: ReplayCache,
     /// The shared Valkey revision this process resolved at startup. A newer
     /// database revision means the process is stale until it restarts.
@@ -739,6 +740,9 @@ impl AdminState {
     pub fn new(init: AdminStateInit) -> Self {
         let user_store = UserStore::postgres(&init.pool);
         let config_repository = ConfigRepository::postgres(&init.pool);
+        let openrouter_catalog = Arc::new(crate::worker::OpenRouterCatalog::new(
+            config_repository.clone(),
+        ));
         Self {
             native_tls: false,
             node_setup: None,
@@ -748,6 +752,7 @@ impl AdminState {
             lease_pool: init.lease_pool,
             user_store,
             config_repository,
+            openrouter_catalog,
             replay_cache: init.replay_cache,
             shared_valkey: init.shared_valkey,
             node_registry: init.node_registry,

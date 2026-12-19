@@ -1,54 +1,18 @@
 use crate::{
     db::{ConfigRepository, OPENROUTER_MODEL_OFF, RouteCapabilities},
     worker_admin_types::{
-        ModelCatalogOverride, ModelCatalogSettings, OpenRouterCatalogModel,
-        OpenRouterCatalogResponse, catalog_modality, catalog_price,
+        ModelCatalogOverride, ModelCatalogSettings, OpenRouterCatalogModel, catalog_modality,
+        catalog_price,
     },
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
-
-const CATALOG_REFRESH_SECS: u64 = 21_600;
-const CATALOG_RETRY_SECS: u64 = 300;
-const PRIMARY_CATALOG_URL: &str = "https://openrouter.ai/api/v1/models";
-const EMBEDDINGS_CATALOG_URL: &str = "https://openrouter.ai/api/v1/embeddings/models";
 
 #[derive(Default)]
-struct SourceCache {
-    rows: Option<Vec<Value>>,
-    due_at: Option<Instant>,
-}
-
-impl SourceCache {
-    fn due(&self, now: Instant) -> bool {
-        self.due_at.is_none_or(|due| now >= due)
-    }
-
-    fn record(&mut self, result: Option<Vec<Value>>, now: Instant) {
-        match result {
-            Some(rows) => {
-                self.rows = Some(rows);
-                self.due_at = Some(now + Duration::from_secs(CATALOG_REFRESH_SECS));
-            }
-            None => self.due_at = Some(now + Duration::from_secs(CATALOG_RETRY_SECS)),
-        }
-    }
-}
-
-#[derive(Default)]
-struct Cache {
-    primary: SourceCache,
-    embeddings: SourceCache,
-    directory: Option<Arc<Directory>>,
-}
-
-#[derive(Default)]
-struct Directory {
+pub(super) struct Directory {
     full: HashMap<String, Value>,
     short: HashMap<String, Option<String>>,
     folded_full: HashMap<String, Option<String>>,
@@ -90,24 +54,6 @@ pub(super) fn reference_mode_value(value: Option<&str>) -> ReferenceMode<'_> {
 }
 
 impl Directory {
-    fn parse_rows(bytes: &[u8]) -> Option<Vec<Value>> {
-        let mut body: Value = serde_json::from_slice(bytes).ok()?;
-        let rows = body.get_mut("data")?.as_array_mut()?;
-        if rows.is_empty() || rows.len() > 8192 {
-            return None;
-        }
-        let mut seen = HashSet::new();
-        let mut parsed = Vec::with_capacity(rows.len());
-        for row in rows.drain(..) {
-            let id = row.get("id")?.as_str()?;
-            if id.is_empty() || id.len() > 512 || !seen.insert(id.to_owned()) {
-                return None;
-            }
-            parsed.push(row);
-        }
-        Some(parsed)
-    }
-
     fn index_entry(map: &mut HashMap<String, Option<String>>, key: String, id: &str) {
         map.entry(key)
             .and_modify(|value| *value = None)
@@ -134,7 +80,10 @@ impl Directory {
         }
     }
 
-    fn combined(primary: Option<&[Value]>, embeddings: Option<&[Value]>) -> Option<Arc<Self>> {
+    pub(super) fn combined(
+        primary: Option<&[Value]>,
+        embeddings: Option<&[Value]>,
+    ) -> Option<Arc<Self>> {
         let mut directory = Self::default();
         if let Some(rows) = primary {
             directory.extend(rows);
@@ -173,70 +122,7 @@ impl Directory {
         self.resolve_folded(&self.folded_short, &input.to_ascii_lowercase())
     }
 
-    async fn fetch_body(client: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
-        let mut response = client.get(url).send().await.ok()?;
-        if !response.status().is_success() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-                return None;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Some(bytes)
-    }
-
-    fn client() -> Option<reqwest::Client> {
-        reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(3))
-            .build()
-            .ok()
-    }
-
-    async fn fetch_catalog(client: Option<&reqwest::Client>, url: &str) -> Option<Vec<Value>> {
-        let bytes = Self::fetch_body(client?, url).await?;
-        Self::parse_rows(&bytes)
-    }
-
-    async fn cached() -> Option<Arc<Self>> {
-        static CACHE: Mutex<Option<Cache>> = Mutex::const_new(None);
-        let mut guard = CACHE.lock().await;
-        let now = Instant::now();
-        let cache = guard.get_or_insert_with(Cache::default);
-        let refresh_primary = cache.primary.due(now);
-        let refresh_embeddings = cache.embeddings.due(now);
-        if !refresh_primary && !refresh_embeddings {
-            return cache.directory.clone();
-        }
-        let client = Self::client();
-        if refresh_primary && refresh_embeddings {
-            let (primary, embeddings) = tokio::join!(
-                Self::fetch_catalog(client.as_ref(), PRIMARY_CATALOG_URL),
-                Self::fetch_catalog(client.as_ref(), EMBEDDINGS_CATALOG_URL),
-            );
-            let now = Instant::now();
-            cache.primary.record(primary, now);
-            cache.embeddings.record(embeddings, now);
-        } else if refresh_primary {
-            let primary = Self::fetch_catalog(client.as_ref(), PRIMARY_CATALOG_URL).await;
-            cache.primary.record(primary, Instant::now());
-        } else {
-            let embeddings = Self::fetch_catalog(client.as_ref(), EMBEDDINGS_CATALOG_URL).await;
-            cache.embeddings.record(embeddings, Instant::now());
-        }
-        let directory = Self::combined(
-            cache.primary.rows.as_deref(),
-            cache.embeddings.rows.as_deref(),
-        );
-        cache.directory = directory.clone();
-        directory
-    }
-
-    fn catalog_models(&self) -> Vec<OpenRouterCatalogModel> {
+    pub(super) fn catalog_models(&self) -> Vec<OpenRouterCatalogModel> {
         let mut models = self
             .full
             .values()
@@ -253,6 +139,106 @@ impl Directory {
         models.sort_by(|a, b| a.id.cmp(&b.id));
         models
     }
+}
+
+pub(super) fn parse_catalog_body(bytes: &[u8]) -> Option<Vec<Value>> {
+    let body: Value = serde_json::from_slice(bytes).ok()?;
+    sanitize_rows(body.get("data")?.as_array()?)
+}
+
+pub(super) fn parse_persisted_catalog(catalog: &Value) -> Option<Vec<Value>> {
+    sanitize_rows(catalog.as_array()?)
+}
+
+fn sanitize_rows(rows: &[Value]) -> Option<Vec<Value>> {
+    if rows.is_empty() || rows.len() > 8192 {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut parsed = Vec::with_capacity(rows.len());
+    for row in rows {
+        let sanitized = sanitize_row(row)?;
+        let id = sanitized.get("id")?.as_str()?;
+        if !seen.insert(id.to_owned()) {
+            return None;
+        }
+        parsed.push(sanitized);
+    }
+    Some(parsed)
+}
+
+fn sanitize_row(row: &Value) -> Option<Value> {
+    let id = row.get("id")?.as_str()?;
+    if id.is_empty() || id.len() > 512 {
+        return None;
+    }
+    let mut out = Map::new();
+    out.insert("id".to_owned(), Value::String(id.to_owned()));
+    if let Some(name) = row
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 256 && s.trim() == *s)
+        .filter(|s| !s.contains(char::is_control))
+    {
+        out.insert("name".to_owned(), Value::String(name.to_owned()));
+    }
+    if let Some(context) = valid_token(&row["context_length"]) {
+        out.insert("context_length".to_owned(), context);
+    }
+    let mut top_provider = Map::new();
+    for key in ["context_length", "max_completion_tokens"] {
+        if let Some(value) = valid_token(&row["top_provider"][key]) {
+            top_provider.insert(key.to_owned(), value);
+        }
+    }
+    if !top_provider.is_empty() {
+        out.insert("top_provider".to_owned(), Value::Object(top_provider));
+    }
+    let mut architecture = Map::new();
+    for field in ["input_modalities", "output_modalities"] {
+        if let Some(values) = safe_strings(&row["architecture"][field], field) {
+            architecture.insert(field.to_owned(), values);
+        }
+    }
+    if !architecture.is_empty() {
+        out.insert("architecture".to_owned(), Value::Object(architecture));
+    }
+    if let Some(values) = safe_strings(&row["supported_parameters"], "supported_parameters") {
+        out.insert("supported_parameters".to_owned(), values);
+    }
+    let mut pricing = Map::new();
+    for field in ["prompt", "completion"] {
+        if let Some(value) = row["pricing"]
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|s| catalog_price(s))
+        {
+            pricing.insert(field.to_owned(), Value::String(value.to_owned()));
+        }
+    }
+    if !pricing.is_empty() {
+        out.insert("pricing".to_owned(), Value::Object(pricing));
+    }
+    Some(Value::Object(out))
+}
+
+fn valid_token(value: &Value) -> Option<Value> {
+    value
+        .as_u64()
+        .filter(|n| (1..=100_000_000).contains(n))
+        .map(Value::from)
+}
+
+fn safe_strings(value: &Value, field: &str) -> Option<Value> {
+    let values = value.as_array()?;
+    let mut seen = HashSet::new();
+    let mut filtered = Vec::new();
+    for item in values.iter().filter_map(Value::as_str) {
+        if safe_field(field, item) && seen.insert(item.to_owned()) {
+            filtered.push(Value::String(item.to_owned()));
+        }
+    }
+    Some(Value::Array(filtered))
 }
 
 pub(super) fn safe_field(field: &str, s: &str) -> bool {
@@ -301,22 +287,28 @@ pub(crate) struct Metadata {
 }
 
 impl Metadata {
-    pub(crate) async fn load(repo: &ConfigRepository) -> Option<Self> {
+    pub(crate) async fn load(
+        repo: &ConfigRepository,
+        catalog: &Arc<super::openrouter_catalog::OpenRouterCatalog>,
+    ) -> Option<Self> {
         let config = repo
             .get_json_setting::<ModelCatalogSettings>(ModelCatalogSettings::KEY)
             .await
             .ok()?
             .unwrap_or_default();
         config.validate().ok()?;
-        Some(Self::new(config).await)
+        Some(Self::new(config, catalog).await)
     }
 
-    async fn new(config: ModelCatalogSettings) -> Self {
+    async fn new(
+        config: ModelCatalogSettings,
+        catalog: &Arc<super::openrouter_catalog::OpenRouterCatalog>,
+    ) -> Self {
         let automatic = config.automatic;
         Self {
             automatic,
             directory: if automatic {
-                Directory::cached().await
+                catalog.directory_for_metadata().await
             } else {
                 None
             },
@@ -412,35 +404,6 @@ impl Metadata {
             None => ReferenceLookup::Missing,
         }
     }
-}
-
-pub(crate) async fn openrouter_catalog(
-    repo: &ConfigRepository,
-) -> anyhow::Result<OpenRouterCatalogResponse> {
-    let config = repo
-        .get_json_setting::<ModelCatalogSettings>(ModelCatalogSettings::KEY)
-        .await?
-        .unwrap_or_default();
-    config.validate().map_err(anyhow::Error::msg)?;
-    if !config.automatic {
-        return Ok(OpenRouterCatalogResponse {
-            automatic: false,
-            available: false,
-            models: Vec::new(),
-        });
-    }
-    let Some(directory) = Directory::cached().await else {
-        return Ok(OpenRouterCatalogResponse {
-            automatic: true,
-            available: false,
-            models: Vec::new(),
-        });
-    };
-    Ok(OpenRouterCatalogResponse {
-        automatic: true,
-        available: true,
-        models: directory.catalog_models(),
-    })
 }
 
 impl From<ModelCatalogOverride> for RouteCapabilities {

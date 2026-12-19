@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use utoipa::ToSchema;
@@ -116,16 +117,37 @@ impl crate::db::RouteCapabilities {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OpenRouterCatalogModel {
     pub id: String,
     pub name: String,
     pub context_length: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenRouterCatalogStatus {
+    Disabled,
+    Refreshing,
+    Ready,
+    Stale,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OpenRouterCatalogError {
+    pub category: String,
+    pub status: Option<u16>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OpenRouterCatalogResponse {
     pub automatic: bool,
     pub available: bool,
     pub models: Vec<OpenRouterCatalogModel>,
+    pub status: OpenRouterCatalogStatus,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub error: Option<OpenRouterCatalogError>,
+    pub retry_at: Option<DateTime<Utc>>,
 }

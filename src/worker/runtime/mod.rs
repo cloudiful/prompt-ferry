@@ -1,6 +1,9 @@
 mod admin_proxy;
 mod ai;
-pub(crate) use ai::models::{Metadata, openrouter_catalog, preview_capabilities};
+pub(crate) use ai::models::{
+    Metadata, OpenRouterCatalog, OpenRouterRefreshOutcome, openrouter_catalog, openrouter_refresh,
+    preview_capabilities,
+};
 mod background_job;
 mod billing;
 mod bootstrap;
@@ -22,6 +25,7 @@ mod lifecycle;
 mod mcp_catalog_refresh;
 mod mcp_support;
 mod node;
+mod openrouter_catalog_refresh;
 mod prompt_log;
 mod quota_observation_collector;
 mod raw_maintenance;

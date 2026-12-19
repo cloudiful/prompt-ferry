@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { Button, Checkbox, Input, Select } from '@cloudiful/ui/controls'
-import { ChevronRight, RotateCcw } from 'lucide-react'
+import { ChevronRight, LoaderCircle, RotateCcw } from 'lucide-react'
 import type { RouteCapabilities } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
+import { useOpenRouterCatalog } from '@/lib/openrouter-catalog'
 import { OpenRouterModelSelect } from '@/components/endpoints/OpenRouterModelSelect'
 import {
   displayValue,
@@ -160,6 +161,7 @@ export function CapabilityEditor({
   disabled?: boolean
 }) {
   const { t } = useLocale()
+  const catalogState = useOpenRouterCatalog({ poll: false })
   const reference =
     draft.openrouter_model !== undefined
       ? draft.openrouter_model
@@ -291,6 +293,32 @@ export function CapabilityEditor({
       {t('retry')}
     </Button>
   )
+  const catalogRetryAction = (
+    <Button
+      aria-busy={catalogState.pending}
+      className="min-h-6 gap-1 px-2 py-0 text-xs [&_svg]:size-3.5"
+      disabled={catalogState.pending || catalogState.cooldownRemaining > 0}
+      onClick={() => void catalogState.refresh('notice')}
+      title={
+        catalogState.cooldownRemaining > 0
+          ? t('routeReferenceRateLimited', {
+              seconds: catalogState.cooldownRemaining,
+            })
+          : undefined
+      }
+      type="button"
+      variant="outline"
+    >
+      {catalogState.pending && catalogState.pendingOrigin === 'notice' ? (
+        <LoaderCircle aria-hidden="true" className="animate-spin" />
+      ) : null}
+      {catalogState.cooldownRemaining > 0
+        ? t('routeReferenceRetrySeconds', {
+            seconds: catalogState.cooldownRemaining,
+          })
+        : t('retry')}
+    </Button>
+  )
   let notice: {
     error: boolean
     text: string
@@ -306,7 +334,7 @@ export function CapabilityEditor({
     notice = {
       error: true,
       text: t('routeReferenceCatalogHint'),
-      actions: retryAction,
+      actions: catalogRetryAction,
     }
   } else if (status === 'manual_missing') {
     notice = {
@@ -354,6 +382,20 @@ export function CapabilityEditor({
       text: t('routePartial'),
       actions: retryAction,
     }
+  }
+  if (catalogState.refreshFailed) {
+    const text = t('routeReferenceRefreshFailed')
+    notice = notice
+      ? {
+          ...notice,
+          error: true,
+          text: `${notice.text} · ${text}`,
+        }
+      : {
+          error: true,
+          text,
+          actions: catalogRetryAction,
+        }
   }
 
   return (
