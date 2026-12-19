@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod mcp_oauth;
 pub mod model_routes;
 pub mod model_routes_map;
+pub mod openrouter_catalog;
 pub mod relay_snapshot;
 pub mod settings;
 pub mod snapshot;
@@ -32,6 +33,7 @@ pub use import::{
     ImportError, apply_config_import, preview_config_import,
 };
 pub use model_routes::{UnifiedModelRoute, UnifiedModelRoutePage, UnifiedModelRouteTarget};
+pub use openrouter_catalog::OpenRouterCatalogSnapshot;
 pub use settings::UnifiedSetting;
 pub use snapshot::{
     ClientKeySnapshot, ConfigBackendKind, ConfigSnapshot, EndpointApiKeySnapshot,

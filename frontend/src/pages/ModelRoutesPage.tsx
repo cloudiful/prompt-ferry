@@ -42,6 +42,7 @@ import {
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { useRoutePreview } from '@/lib/route-capabilities'
+import { useOpenRouterCatalog } from '@/lib/openrouter-catalog'
 import { PreviewStatus } from '@/components/endpoints/RouteCapabilities'
 import {
   endpointRecordsQueryKey,
@@ -150,6 +151,7 @@ export function ModelRoutesPage() {
     ...listUserOptionsOptions(),
     enabled: isAdmin && me !== null,
   })
+  const catalogState = useOpenRouterCatalog({ enabled: isAdmin, poll: true })
 
   const createModelRoute = useMutation(createModelRouteMutation())
   const updateModelRoute = useMutation(updateModelRouteMutation())
@@ -668,6 +670,7 @@ export function ModelRoutesPage() {
       </div>
       {readOnly ? null : dialogForm ? (
         <ModelRouteDialog
+          dismissPending={catalogState.pending}
           endpoints={endpoints}
           endpointOptions={endpoints.map((endpoint) => ({
             label: endpoint.name,

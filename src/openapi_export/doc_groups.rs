@@ -162,6 +162,7 @@ pub(super) struct IdentityApiDoc;
         get_model_route_whitelist,
         get_model_catalog, set_model_catalog,
         list_openrouter_models,
+        refresh_openrouter_models,
         set_model_route_whitelist,
         get_stream_delta_batching,
         set_stream_delta_batching

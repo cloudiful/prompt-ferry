@@ -1504,6 +1504,12 @@ export type OpenRouterBalance = {
     total_usage?: number | null;
 };
 
+export type OpenRouterCatalogError = {
+    category: string;
+    source: string;
+    status?: number | null;
+};
+
 export type OpenRouterCatalogModel = {
     context_length?: number | null;
     id: string;
@@ -1513,8 +1519,14 @@ export type OpenRouterCatalogModel = {
 export type OpenRouterCatalogResponse = {
     automatic: boolean;
     available: boolean;
+    error?: OpenRouterCatalogError | null;
     models: Array<OpenRouterCatalogModel>;
+    retry_at?: string | null;
+    status: OpenRouterCatalogStatus;
+    updated_at?: string | null;
 };
+
+export type OpenRouterCatalogStatus = 'disabled' | 'refreshing' | 'ready' | 'stale' | 'unavailable';
 
 export type OpenRouterSpend = {
     daily: number;
@@ -4024,6 +4036,29 @@ export type ListOpenrouterModelsResponses = {
 };
 
 export type ListOpenrouterModelsResponse = ListOpenrouterModelsResponses[keyof ListOpenrouterModelsResponses];
+
+export type RefreshOpenrouterModelsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/openrouter-models/refresh';
+};
+
+export type RefreshOpenrouterModelsErrors = {
+    /**
+     * OpenRouter model catalog refresh is rate limited
+     */
+    429: unknown;
+};
+
+export type RefreshOpenrouterModelsResponses = {
+    /**
+     * Refreshed OpenRouter model catalog
+     */
+    200: OpenRouterCatalogResponse;
+};
+
+export type RefreshOpenrouterModelsResponse = RefreshOpenrouterModelsResponses[keyof RefreshOpenrouterModelsResponses];
 
 export type ListRequestRecordsData = {
     body?: never;

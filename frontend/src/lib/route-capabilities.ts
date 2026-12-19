@@ -138,11 +138,30 @@ export function displayValue(key: CapabilityKey, source: RouteCapabilities) {
 
 export function isValidOpenRouterModel(value: string): boolean {
   if (value === 'off') return true
-  const separator = value.indexOf('/')
-  if (separator <= 0 || separator === value.length - 1) return false
-  if (value.length > 512 || value.trim() !== value) return false
-  if (value.includes('*') || /\p{Cc}/u.test(value)) return false
-  return !/\s/u.test(value)
+  if (
+    new TextEncoder().encode(value).length > 512 ||
+    value.trim() !== value ||
+    value.includes('*') ||
+    /\p{Cc}/u.test(value) ||
+    /\s/u.test(value)
+  ) {
+    return false
+  }
+  const segments = value.split('/')
+  if (segments.length !== 2) return false
+  let [provider, model] = segments
+  if (provider === undefined || model === undefined) return false
+  if (provider.startsWith('~')) provider = provider.slice(1)
+  if (
+    !provider ||
+    !model ||
+    !/^[A-Za-z0-9_.-]+$/.test(provider) ||
+    !/^[A-Za-z0-9_.:@-]+$/.test(model) ||
+    model.split(':').some((segment) => segment === '')
+  ) {
+    return false
+  }
+  return true
 }
 
 export function openRouterReferenceMode(

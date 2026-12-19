@@ -42,8 +42,50 @@ pub(super) async fn list_openrouter_models(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Endpoint).await {
         return response.into_response();
     }
-    match crate::worker::openrouter_catalog(&state.config_repository).await {
+    match crate::worker::openrouter_catalog(&state.config_repository, &state.openrouter_catalog)
+        .await
+    {
         Ok(catalog) => Json(catalog).into_response(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/openrouter-models/refresh",
+    responses(
+        (status = 200, body = OpenRouterCatalogResponse, description = "Refreshed OpenRouter model catalog"),
+        (status = 429, description = "OpenRouter model catalog refresh is rate limited")
+    ),
+    tag = "settings"
+)]
+pub(super) async fn refresh_openrouter_models(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Settings).await {
+        return response.into_response();
+    }
+    match crate::worker::openrouter_refresh(&state.config_repository, &state.openrouter_catalog)
+        .await
+    {
+        Ok(crate::worker::OpenRouterRefreshOutcome::Updated(catalog)) => {
+            Json(catalog).into_response()
+        }
+        Ok(crate::worker::OpenRouterRefreshOutcome::RateLimited { retry_at }) => {
+            let retry_after = (retry_at - chrono::Utc::now()).num_seconds().max(1);
+            let mut response = error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "openrouter_catalog_refresh_rate_limited",
+                "catalog refresh is rate limited",
+            );
+            if let Ok(value) = axum::http::HeaderValue::from_str(&retry_after.to_string()) {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, value);
+            }
+            response
+        }
         Err(err) => internal(&state, err),
     }
 }

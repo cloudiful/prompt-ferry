@@ -18,9 +18,12 @@ use tracing::warn;
 
 mod catalog;
 mod metadata;
+mod openrouter_catalog;
 use crate::worker_admin_types::RouteOpenRouterStatus;
 pub(crate) use metadata::Metadata;
-pub(crate) use metadata::openrouter_catalog;
+pub(crate) use openrouter_catalog::{
+    OpenRouterCatalog, OpenRouterRefreshOutcome, openrouter_catalog, openrouter_refresh,
+};
 
 #[derive(Default)]
 pub(crate) struct PreviewCapabilities {
@@ -200,7 +203,8 @@ pub(super) async fn process_models_request(
     };
     let mut catalog = catalog::Catalog::new(&routes);
     if !anthropic {
-        catalog.metadata = metadata::Metadata::load(&state.config_repository).await;
+        catalog.metadata =
+            metadata::Metadata::load(&state.config_repository, &state.openrouter_catalog).await;
     }
     let mut success = false;
     let mut last_error_status = StatusCode::BAD_GATEWAY;

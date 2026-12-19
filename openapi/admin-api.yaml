@@ -1413,6 +1413,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OpenRouterCatalogResponse'
+  /api/v1/admin/openrouter-models/refresh:
+    post:
+      tags:
+      - settings
+      operationId: refresh_openrouter_models
+      responses:
+        '200':
+          description: Refreshed OpenRouter model catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenRouterCatalogResponse'
+        '429':
+          description: OpenRouter model catalog refresh is rate limited
   /api/v1/admin/request-records:
     get:
       tags:
@@ -6628,6 +6642,22 @@ components:
           - number
           - 'null'
           format: double
+    OpenRouterCatalogError:
+      type: object
+      required:
+      - category
+      - source
+      properties:
+        category:
+          type: string
+        source:
+          type: string
+        status:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
     OpenRouterCatalogModel:
       type: object
       required:
@@ -6650,15 +6680,40 @@ components:
       - automatic
       - available
       - models
+      - status
       properties:
         automatic:
           type: boolean
         available:
           type: boolean
+        error:
+          oneOf:
+          - $ref: '#/components/schemas/OpenRouterCatalogError'
+          - type: 'null'
         models:
           type: array
           items:
             $ref: '#/components/schemas/OpenRouterCatalogModel'
+        retry_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        status:
+          $ref: '#/components/schemas/OpenRouterCatalogStatus'
+        updated_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    OpenRouterCatalogStatus:
+      type: string
+      enum:
+      - disabled
+      - refreshing
+      - ready
+      - stale
+      - unavailable
     OpenRouterSpend:
       type: object
       required:

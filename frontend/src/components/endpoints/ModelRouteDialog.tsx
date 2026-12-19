@@ -64,6 +64,7 @@ const NATIVE_API_LABELS: Record<
 }
 
 type ModelRouteDialogProps = {
+  dismissPending?: boolean
   endpoints: ProviderEndpoint[]
   endpointOptions: EndpointOption[]
   initialForm: ModelRouteForm
@@ -77,6 +78,7 @@ type ModelRouteDialogProps = {
 }
 
 export function ModelRouteDialog({
+  dismissPending = false,
   endpoints,
   endpointOptions,
   initialForm,
@@ -239,26 +241,28 @@ export function ModelRouteDialog({
     setSettingsTargetIndex(null)
   }
 
+  const dismissDisabled = savePending || dismissPending
+
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => !savePending && onOpenChange(next)}
+      onOpenChange={(next) => !dismissDisabled && onOpenChange(next)}
     >
       <DialogContent
         showCloseButton={false}
         className="max-h-[min(94dvh,58rem)] border-0 p-0 sm:max-w-[min(64rem,calc(100vw_-_2rem))]"
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
-          if (savePending) event.preventDefault()
+          if (dismissDisabled) event.preventDefault()
         }}
         onInteractOutside={(event) => {
-          if (savePending) event.preventDefault()
+          if (dismissDisabled) event.preventDefault()
         }}
       >
         <DialogFrame
-          pending={savePending}
+          pending={dismissDisabled}
           closeLabel={t('close')}
-          onClose={() => !savePending && onOpenChange(false)}
+          onClose={() => !dismissDisabled && onOpenChange(false)}
           title={
             <DialogTitle asChild>
               <span>
@@ -270,10 +274,14 @@ export function ModelRouteDialog({
             <DialogFooter className="w-full">
               <Button
                 className="text-sm"
-                disabled={savePending}
-                onClick={() =>
-                  selectedTarget ? backToTargets() : onOpenChange(false)
-                }
+                disabled={savePending || (!selectedTarget && dismissPending)}
+                onClick={() => {
+                  if (selectedTarget) {
+                    backToTargets()
+                    return
+                  }
+                  if (!dismissPending) onOpenChange(false)
+                }}
                 type="button"
                 variant="outline"
               >
