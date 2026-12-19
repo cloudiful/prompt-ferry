@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
-import { ArrowLeft, Globe, Info, LoaderCircle } from 'lucide-react'
+import { ChevronRight, Eye, EyeOff, Info, LoaderCircle } from 'lucide-react'
 import type {
   McpCatalogResponse,
   McpProviderDescriptor,
@@ -22,7 +22,7 @@ import { McpCatalogMultiSelect } from '@/components/mcp/McpCatalogMultiSelect'
 import { McpEnvironmentEditor } from '@/components/mcp/McpEnvironmentEditor'
 import { McpOAuthPanel } from '@/components/mcp/McpOAuthPanel'
 import { ProxySettingsFields } from '@/components/shared/ProxySettingsFields'
-import { Button, Input, Label } from '@cloudiful/ui/controls'
+import { Badge, Button, Input } from '@cloudiful/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -62,8 +62,6 @@ type McpDialogProps = {
   users: User[]
 }
 
-type DialogView = 'main' | 'proxy'
-
 export function McpDialog({
   catalog,
   catalogError,
@@ -86,7 +84,7 @@ export function McpDialog({
 }: McpDialogProps) {
   const { t } = useLocale()
   const idPrefix = useId()
-  const [view, setView] = useState<DialogView>('main')
+  const [urlVisible, setUrlVisible] = useState(false)
   const form = useForm<
     McpForm,
     undefined,
@@ -107,14 +105,10 @@ export function McpDialog({
     },
     validators: {
       onSubmit: ({ value }) =>
-        isProxyUrlValid(value.proxy_url) ? undefined : t('proxyAddress'),
+        isProxyUrlValid(value.proxy_url) ? undefined : t('mcpProxyInvalid'),
     },
   })
   const values = useStore(form.store, (state) => state.values)
-  const submitAttempts = useStore(
-    form.store,
-    (state) => state.submissionAttempts,
-  )
   const submitError = useStore(form.store, (state) =>
     state.submissionAttempts > 0 && typeof state.errorMap.onSubmit === 'string'
       ? state.errorMap.onSubmit
@@ -147,15 +141,19 @@ export function McpDialog({
     values.tool_filter_mode === 'whitelist'
       ? t('allowedToolsPlaceholder')
       : t('disabledToolsPlaceholder')
-  const proxyValid =
-    submitAttempts === 0
-      ? isProxyUrlValid(values.proxy_url)
-      : typeof form.store.state.errorMap.onSubmit === 'undefined'
   const sourceBoundAdmin = isAdmin && values.source_endpoint_id !== null
-
+  const proxyInvalid = !isProxyUrlValid(values.proxy_url)
+  const proxyConfigured = values.proxy_url.trim() !== ''
+  const proxySavedKept = !proxyConfigured && values.has_saved_proxy_url === true
+  const advancedDirty =
+    values.lifecycle_policy !== initialForm.lifecycle_policy ||
+    values.lifecycle_manual_protocol_version !==
+      initialForm.lifecycle_manual_protocol_version ||
+    values.proxy_url.trim() !== initialForm.proxy_url.trim() ||
+    values.has_saved_proxy_url !== initialForm.has_saved_proxy_url
   useEffect(() => {
-    setView('main')
-  }, [open])
+    setUrlVisible(false)
+  }, [open, initialForm.server_id, values.provider_kind, values.transport])
 
   useEffect(() => {
     if (
@@ -172,6 +170,7 @@ export function McpDialog({
   ])
 
   function setTransport(transport: McpForm['transport']): void {
+    setUrlVisible(false)
     form.setFieldValue('transport', transport)
     if (transport !== 'builtin_minimax' && values.source_endpoint_id) {
       form.setFieldValue('source_endpoint_id', null)
@@ -196,18 +195,21 @@ export function McpDialog({
   }
 
   const ids = {
-    auth: `${idPrefix}-auth`,
     aggregate: `${idPrefix}-aggregate`,
+    auth: `${idPrefix}-auth`,
+    basic: `${idPrefix}-basic`,
+    command: `${idPrefix}-command`,
+    connection: `${idPrefix}-connection`,
     lifecyclePolicy: `${idPrefix}-lifecycle-policy`,
-    protocolVersion: `${idPrefix}-protocol-version`,
     name: `${idPrefix}-name`,
     owner: `${idPrefix}-owner`,
     provider: `${idPrefix}-provider`,
+    protocolVersion: `${idPrefix}-protocol-version`,
     scope: `${idPrefix}-scope`,
     toolFilter: `${idPrefix}-tool-filter`,
+    toolFilterSection: `${idPrefix}-tool-filter-section`,
     transport: `${idPrefix}-transport`,
     url: `${idPrefix}-url`,
-    command: `${idPrefix}-command`,
   }
 
   if (!isAdmin)
@@ -235,7 +237,7 @@ export function McpDialog({
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
-        className="max-h-[min(94vh,58rem)] overflow-y-auto sm:max-w-[min(calc(100vw_-_2rem),56rem)]"
+        className="flex max-h-[min(94dvh,58rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(calc(100vw_-_2rem),56rem)]"
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (savePending) event.preventDefault()
@@ -245,11 +247,11 @@ export function McpDialog({
         }}
         showCloseButton={!savePending}
       >
-        <DialogHeader>
-          <DialogTitle>{header}</DialogTitle>
+        <DialogHeader className="shrink-0 border-b bg-background px-4 py-3 pr-10 sm:px-6">
+          <DialogTitle className="break-words text-base">{header}</DialogTitle>
         </DialogHeader>
         <form
-          className="grid min-w-0 gap-4"
+          className="flex min-h-0 flex-1 flex-col"
           noValidate
           id="mcp-server-form"
           onSubmit={(event) => {
@@ -258,47 +260,33 @@ export function McpDialog({
             if (!savePending) void form.handleSubmit()
           }}
         >
-          <fieldset className="grid min-w-0 gap-3" disabled={savePending}>
-            {view === 'proxy' ? (
-              <>
-                <div className="flex min-w-0 items-center gap-2">
-                  <Button
-                    className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
-                    aria-label={t('cancel')}
-                    onClick={() => setView('main')}
-                    type="button"
-                    variant="ghost"
-                  >
-                    <ArrowLeft aria-hidden="true" />
-                  </Button>
-                  <h3 className="font-medium">{t('proxySettings')}</h3>
-                </div>
-                <div className="grid min-w-0 gap-2 rounded-md border bg-muted p-3">
-                  <div className="flex items-center gap-2">
-                    <Label>{t('proxyUrl')}</Label>
-                    <InfoHint text={t('mcpProxyUrlHint')} />
-                  </div>
-                  <ProxySettingsFields
-                    hasSaved={values.has_saved_proxy_url}
-                    onChange={updateProxy}
-                    proxyUrl={values.proxy_url}
-                  />
-                  {!proxyValid ? (
-                    <Alert tone="danger" density="compact">
-                      {t('proxyAddress')}
-                    </Alert>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <>
-                <div
-                  className={
-                    isAdmin
-                      ? 'grid min-w-0 gap-3 md:grid-cols-[9rem_minmax(0,1fr)_minmax(0,1fr)]'
-                      : 'grid min-w-0 gap-3 md:grid-cols-2'
-                  }
-                >
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+            <fieldset className="grid min-w-0 gap-5" disabled={savePending}>
+              <section
+                aria-labelledby={ids.basic}
+                className="grid min-w-0 gap-3"
+              >
+                <h3 className="text-sm font-medium" id={ids.basic}>
+                  {t('mcpBasicInfo')}
+                </h3>
+                <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                  <Field className="md:col-span-2" label={t('name')}>
+                    <form.Field name="name">
+                      {(field) => (
+                        <Input
+                          className="w-full md:text-sm"
+                          aria-label={t('name')}
+                          autoComplete="off"
+                          id={ids.name}
+                          onChange={(event) =>
+                            field.handleChange(event.currentTarget.value)
+                          }
+                          placeholder={t('name')}
+                          value={field.state.value}
+                        />
+                      )}
+                    </form.Field>
+                  </Field>
                   {isAdmin ? (
                     <Field label={t('scope')}>
                       <form.Field name="scope">
@@ -334,24 +322,7 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : null}
-                  <Field label={t('name')}>
-                    <form.Field name="name">
-                      {(field) => (
-                        <Input
-                          className="w-full md:text-sm"
-                          aria-label={t('name')}
-                          autoComplete="off"
-                          id={ids.name}
-                          onChange={(event) =>
-                            field.handleChange(event.currentTarget.value)
-                          }
-                          placeholder={t('name')}
-                          value={field.state.value}
-                        />
-                      )}
-                    </form.Field>
-                  </Field>
-                  <Field label={t('aggregateNamingModePassthroughPreferred')}>
+                  <Field label={t('aggregateNamingMode')}>
                     <form.Field name="aggregate_naming_mode">
                       {(field) => (
                         <Select
@@ -365,9 +336,7 @@ export function McpDialog({
                           value={field.state.value}
                         >
                           <SelectTrigger
-                            aria-label={t(
-                              'aggregateNamingModePassthroughPreferred',
-                            )}
+                            aria-label={t('aggregateNamingMode')}
                             className="w-full"
                             disabled={sourceBoundAdmin}
                             id={ids.aggregate}
@@ -386,46 +355,59 @@ export function McpDialog({
                       )}
                     </form.Field>
                   </Field>
-                </div>
-                {isAdmin && values.scope === 'user' ? (
-                  <Field label={t('owner')}>
-                    <form.Field name="owner_user_id">
-                      {(field) => (
-                        <Select
-                          onValueChange={(value) =>
-                            field.handleChange(value ? Number(value) : null)
-                          }
-                          value={
-                            field.state.value == null
-                              ? undefined
-                              : String(field.state.value)
-                          }
-                        >
-                          <SelectTrigger
-                            aria-label={t('ownerUser')}
-                            className="w-full sm:max-w-md"
-                            id={ids.owner}
+                  {isAdmin && values.scope === 'user' ? (
+                    <Field className="md:col-span-2" label={t('owner')}>
+                      <form.Field name="owner_user_id">
+                        {(field) => (
+                          <Select
+                            onValueChange={(value) =>
+                              field.handleChange(value ? Number(value) : null)
+                            }
+                            value={
+                              field.state.value == null
+                                ? undefined
+                                : String(field.state.value)
+                            }
                           >
-                            <SelectValue placeholder={t('ownerUser')} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {users.map((user) => (
-                              <SelectItem
-                                key={user.user_id}
-                                value={String(user.user_id)}
-                              >
-                                {user.login_name} — {user.display_name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </form.Field>
-                  </Field>
-                ) : null}
+                            <SelectTrigger
+                              aria-label={t('ownerUser')}
+                              className="w-full"
+                              id={ids.owner}
+                            >
+                              <SelectValue placeholder={t('ownerUser')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {users.map((user) => (
+                                <SelectItem
+                                  key={user.user_id}
+                                  value={String(user.user_id)}
+                                >
+                                  {user.login_name} — {user.display_name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </form.Field>
+                    </Field>
+                  ) : null}
+                </div>
+              </section>
 
-                <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
-                  <Field label={t('transport')}>
+              <section
+                aria-labelledby={ids.connection}
+                className="grid min-w-0 gap-3 border-t pt-4"
+              >
+                <h3 className="text-sm font-medium" id={ids.connection}>
+                  {t('mcpConnection')}
+                </h3>
+                <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                  <Field
+                    className={
+                      values.transport === 'http' ? undefined : 'md:col-span-2'
+                    }
+                    label={t('mcpTransport')}
+                  >
                     <form.Field name="transport">
                       {(field) => (
                         <Select
@@ -435,8 +417,8 @@ export function McpDialog({
                           value={field.state.value}
                         >
                           <SelectTrigger
-                            aria-label={t('transport')}
-                            className="w-full sm:max-w-md"
+                            aria-label={t('mcpTransport')}
+                            className="w-full"
                             id={ids.transport}
                           >
                             <SelectValue />
@@ -454,53 +436,7 @@ export function McpDialog({
                       )}
                     </form.Field>
                   </Field>
-                  {values.transport === 'http' && !hostedPreset ? (
-                    <Field label={t('url')}>
-                      <form.Field name="url">
-                        {(field) => (
-                          <Input
-                            className="w-full md:text-sm"
-                            aria-label={t('endpoint')}
-                            autoComplete="url"
-                            id={ids.url}
-                            onChange={(event) =>
-                              field.handleChange(event.currentTarget.value)
-                            }
-                            placeholder="http://127.0.0.1:3000/mcp"
-                            value={field.state.value}
-                          />
-                        )}
-                      </form.Field>
-                    </Field>
-                  ) : values.transport === 'stdio' ? (
-                    <div className="flex min-w-0 items-center gap-1">
-                      <form.Field name="command_argv_text">
-                        {(field) => (
-                          <Input
-                            className="w-full md:text-sm"
-                            aria-label={t('stdioCommandHint')}
-                            autoComplete="off"
-                            id={ids.command}
-                            onChange={(event) =>
-                              field.handleChange(event.currentTarget.value)
-                            }
-                            placeholder='["uvx", "minimax-coding-plan-mcp", "-y"]'
-                            value={field.state.value}
-                          />
-                        )}
-                      </form.Field>
-                      <InfoHint text={t('stdioCommandHint')} />
-                    </div>
-                  ) : values.transport === 'builtin_minimax' ? (
-                    <div className="flex min-w-0 items-center gap-2 rounded-md border bg-muted p-3 text-sm text-muted-foreground">
-                      <Info aria-hidden="true" className="size-4 shrink-0" />
-                      <span>{t('minimaxManagedHint')}</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {values.transport === 'http' ? (
-                  <>
+                  {values.transport === 'http' ? (
                     <Field
                       hint={t('providerDefaultUrlHint')}
                       label={t('providerKind')}
@@ -508,12 +444,15 @@ export function McpDialog({
                       <form.Field name="provider_kind">
                         {(field) => (
                           <Select
-                            onValueChange={field.handleChange}
+                            onValueChange={(value) => {
+                              setUrlVisible(false)
+                              field.handleChange(value)
+                            }}
                             value={field.state.value || 'generic'}
                           >
                             <SelectTrigger
                               aria-label={t('providerKind')}
-                              className="w-full sm:max-w-md"
+                              className="w-full"
                               id={ids.provider}
                             >
                               <SelectValue />
@@ -534,62 +473,141 @@ export function McpDialog({
                         )}
                       </form.Field>
                     </Field>
-                    {!hostedPreset ? (
-                      <Field label={t('authMode')}>
-                        <form.Field name="auth_mode">
+                  ) : null}
+                  {values.transport === 'http' && !hostedPreset ? (
+                    <Field
+                      className="md:col-span-2"
+                      label={t('mcpUpstreamUrl')}
+                    >
+                      <div className="flex min-w-0 items-center gap-1">
+                        <form.Field name="url">
                           {(field) => (
-                            <Select
-                              onValueChange={(value) =>
-                                field.handleChange(
-                                  value as McpForm['auth_mode'],
-                                )
+                            <Input
+                              className="w-full md:text-sm"
+                              aria-label={t('mcpUpstreamUrl')}
+                              autoComplete="off"
+                              id={ids.url}
+                              onChange={(event) =>
+                                field.handleChange(event.currentTarget.value)
                               }
+                              placeholder="http://127.0.0.1:3000/mcp"
+                              type={urlVisible ? 'text' : 'password'}
                               value={field.state.value}
-                            >
-                              <SelectTrigger
-                                aria-label={t('authMode')}
-                                className="w-full"
-                                id={ids.auth}
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="none">
-                                  {t('authModeNone')}
-                                </SelectItem>
-                                <SelectItem value="bearer">
-                                  {t('authModeBearer')}
-                                </SelectItem>
-                                <SelectItem value="basic">
-                                  {t('authModeBasic')}
-                                </SelectItem>
-                                {values.transport === 'http' &&
-                                values.scope === 'user' &&
-                                !hostedPreset ? (
-                                  <SelectItem value="oauth">
-                                    {t('authModeOAuth')}
-                                  </SelectItem>
-                                ) : null}
-                              </SelectContent>
-                            </Select>
+                            />
                           )}
                         </form.Field>
-                      </Field>
-                    ) : null}
-                    {values.auth_mode === 'oauth' && oauthServer ? (
+                        <Button
+                          aria-controls={ids.url}
+                          aria-label={
+                            urlVisible ? t('mcpHideUrl') : t('mcpShowUrl')
+                          }
+                          aria-pressed={urlVisible}
+                          className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
+                          onClick={() => setUrlVisible((visible) => !visible)}
+                          type="button"
+                          variant="ghost"
+                        >
+                          {urlVisible ? (
+                            <EyeOff aria-hidden="true" />
+                          ) : (
+                            <Eye aria-hidden="true" />
+                          )}
+                        </Button>
+                      </div>
+                    </Field>
+                  ) : values.transport === 'stdio' ? (
+                    <Field
+                      className="md:col-span-2"
+                      hint={t('stdioCommandHint')}
+                      label={t('mcpStdioCommand')}
+                    >
+                      <form.Field name="command_argv_text">
+                        {(field) => (
+                          <Input
+                            className="w-full md:text-sm"
+                            aria-label={t('mcpStdioCommand')}
+                            autoComplete="off"
+                            id={ids.command}
+                            onChange={(event) =>
+                              field.handleChange(event.currentTarget.value)
+                            }
+                            placeholder='["uvx", "minimax-coding-plan-mcp", "-y"]'
+                            value={field.state.value}
+                          />
+                        )}
+                      </form.Field>
+                    </Field>
+                  ) : values.transport === 'builtin_minimax' ? (
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
+                      <Info
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{t('minimaxManagedHint')}</span>
+                    </p>
+                  ) : null}
+                  {values.transport === 'http' && !hostedPreset ? (
+                    <Field className="md:col-span-2" label={t('authMode')}>
+                      <form.Field name="auth_mode">
+                        {(field) => (
+                          <Select
+                            onValueChange={(value) =>
+                              field.handleChange(value as McpForm['auth_mode'])
+                            }
+                            value={field.state.value}
+                          >
+                            <SelectTrigger
+                              aria-label={t('authMode')}
+                              className="w-full"
+                              id={ids.auth}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">
+                                {t('authModeNone')}
+                              </SelectItem>
+                              <SelectItem value="bearer">
+                                {t('authModeBearer')}
+                              </SelectItem>
+                              <SelectItem value="basic">
+                                {t('authModeBasic')}
+                              </SelectItem>
+                              {values.transport === 'http' &&
+                              values.scope === 'user' &&
+                              !hostedPreset ? (
+                                <SelectItem value="oauth">
+                                  {t('authModeOAuth')}
+                                </SelectItem>
+                              ) : null}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </form.Field>
+                    </Field>
+                  ) : null}
+                  {values.transport === 'http' &&
+                  values.auth_mode === 'oauth' &&
+                  oauthServer ? (
+                    <div className="md:col-span-2">
                       <McpOAuthPanel
                         onConnect={onOAuthConnect}
                         onDisconnect={onOAuthDisconnect}
                         pending={oauthPending}
                         server={oauthServer}
                       />
-                    ) : null}
-                    {values.auth_mode === 'oauth' && !oauthServer ? (
-                      <p className="text-xs text-muted-foreground">
-                        {t('oauthHint')}
-                      </p>
-                    ) : null}
-                    {values.auth_mode === 'bearer' ? (
+                    </div>
+                  ) : null}
+                  {values.transport === 'http' &&
+                  values.auth_mode === 'oauth' &&
+                  !oauthServer ? (
+                    <p className="text-xs text-muted-foreground md:col-span-2">
+                      {t('oauthHint')}
+                    </p>
+                  ) : null}
+                  {values.transport === 'http' &&
+                  values.auth_mode === 'bearer' ? (
+                    <div className="md:col-span-2">
                       <form.Field name="bearer_tokens">
                         {(field) => (
                           <McpBearerTokensEditor
@@ -599,78 +617,52 @@ export function McpDialog({
                           />
                         )}
                       </form.Field>
-                    ) : null}
-                    {values.auth_mode === 'basic' && !hostedPreset ? (
-                      <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                        <Field label={t('authModeBasic')}>
-                          <form.Field name="basic_username">
-                            {(field) => (
-                              <Input
-                                className="w-full md:text-sm"
-                                aria-label={t('basicUsernamePlaceholder')}
-                                autoComplete="username"
-                                onChange={(event) =>
-                                  field.handleChange(event.currentTarget.value)
-                                }
-                                placeholder={t('basicUsernamePlaceholder')}
-                                value={field.state.value}
-                              />
-                            )}
-                          </form.Field>
-                        </Field>
-                        <Field label={t('basicPasswordPlaceholder')}>
-                          <form.Field name="basic_password">
-                            {(field) => (
-                              <Input
-                                className="w-full md:text-sm"
-                                aria-label={t('basicPasswordPlaceholder')}
-                                autoComplete="new-password"
-                                onChange={(event) =>
-                                  field.handleChange(event.currentTarget.value)
-                                }
-                                placeholder={
-                                  values.has_basic_password
-                                    ? t('savedSecret')
-                                    : t('basicPasswordPlaceholder')
-                                }
-                                type="password"
-                                value={field.state.value}
-                              />
-                            )}
-                          </form.Field>
-                        </Field>
-                      </div>
-                    ) : null}
-                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span>{t('proxyUrl')}</span>
-                      <InfoHint text={t('mcpProxyUrlHint')} />
-                      {values.has_saved_proxy_url ? (
-                        <span className="rounded-full border px-2 py-0.5">
-                          {t('saved')}
-                        </span>
-                      ) : null}
-                      <Button
-                        className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
-                        aria-label={t('proxyUrl')}
-                        aria-pressed={
-                          values.proxy_url.trim() !== '' ||
-                          values.has_saved_proxy_url
-                        }
-                        onClick={() => setView('proxy')}
-                        type="button"
-                        variant={
-                          values.proxy_url.trim() !== '' ||
-                          values.has_saved_proxy_url
-                            ? 'primary'
-                            : 'outline'
-                        }
-                      >
-                        <Globe aria-hidden="true" />
-                      </Button>
                     </div>
-                  </>
-                ) : null}
-
+                  ) : null}
+                  {values.transport === 'http' &&
+                  values.auth_mode === 'basic' &&
+                  !hostedPreset ? (
+                    <div className="grid min-w-0 gap-3 md:col-span-2 md:grid-cols-2">
+                      <Field label={t('basicUsernamePlaceholder')}>
+                        <form.Field name="basic_username">
+                          {(field) => (
+                            <Input
+                              className="w-full md:text-sm"
+                              aria-label={t('basicUsernamePlaceholder')}
+                              autoComplete="username"
+                              onChange={(event) =>
+                                field.handleChange(event.currentTarget.value)
+                              }
+                              placeholder={t('basicUsernamePlaceholder')}
+                              value={field.state.value}
+                            />
+                          )}
+                        </form.Field>
+                      </Field>
+                      <Field label={t('basicPasswordPlaceholder')}>
+                        <form.Field name="basic_password">
+                          {(field) => (
+                            <Input
+                              className="w-full md:text-sm"
+                              aria-label={t('basicPasswordPlaceholder')}
+                              autoComplete="new-password"
+                              onChange={(event) =>
+                                field.handleChange(event.currentTarget.value)
+                              }
+                              placeholder={
+                                values.has_basic_password
+                                  ? t('savedSecret')
+                                  : t('basicPasswordPlaceholder')
+                              }
+                              type="password"
+                              value={field.state.value}
+                            />
+                          )}
+                        </form.Field>
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
                 {values.transport === 'stdio' ? (
                   <form.Field name="environment_variables">
                     {(field) => (
@@ -682,39 +674,169 @@ export function McpDialog({
                     )}
                   </form.Field>
                 ) : null}
+              </section>
 
-                <section className="grid min-w-0 gap-3 rounded-md border bg-muted p-3">
-                  <div className="grid min-w-0 gap-3 md:grid-cols-3">
-                    <Field label={t('toolFilterMode')}>
-                      <form.Field name="tool_filter_mode">
-                        {(field) => (
-                          <Select
-                            onValueChange={(value) =>
-                              field.handleChange(
-                                value as McpForm['tool_filter_mode'],
-                              )
-                            }
-                            value={field.state.value}
+              <section
+                aria-labelledby={ids.toolFilterSection}
+                className="grid min-w-0 gap-3 border-t pt-4"
+              >
+                <h3 className="text-sm font-medium" id={ids.toolFilterSection}>
+                  {t('mcpToolFilterSection')}
+                </h3>
+                <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                  <Field className="md:col-span-2" label={t('toolFilterMode')}>
+                    <form.Field name="tool_filter_mode">
+                      {(field) => (
+                        <Select
+                          onValueChange={(value) =>
+                            field.handleChange(
+                              value as McpForm['tool_filter_mode'],
+                            )
+                          }
+                          value={field.state.value}
+                        >
+                          <SelectTrigger
+                            aria-label={t('toolFilterMode')}
+                            className="w-full"
+                            id={ids.toolFilter}
                           >
-                            <SelectTrigger
-                              aria-label={t('toolFilterMode')}
-                              className="w-full"
-                              id={ids.toolFilter}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="blacklist">
-                                {t('toolFilterModeBlacklist')}
-                              </SelectItem>
-                              <SelectItem value="whitelist">
-                                {t('toolFilterModeWhitelist')}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="blacklist">
+                              {t('toolFilterModeBlacklist')}
+                            </SelectItem>
+                            <SelectItem value="whitelist">
+                              {t('toolFilterModeWhitelist')}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </form.Field>
+                  </Field>
+                  <Field label={toolLabel}>
+                    {values.tool_filter_mode === 'whitelist' ? (
+                      <form.Field name="allowed_tools">
+                        {(field) => (
+                          <McpCatalogMultiSelect
+                            disabled={savePending}
+                            items={catalog.tools}
+                            loading={catalogLoading}
+                            onChange={field.handleChange}
+                            placeholder={toolPlaceholder}
+                            value={field.state.value}
+                          />
                         )}
                       </form.Field>
-                    </Field>
+                    ) : (
+                      <form.Field name="disabled_tools">
+                        {(field) => (
+                          <McpCatalogMultiSelect
+                            disabled={savePending}
+                            items={catalog.tools}
+                            loading={catalogLoading}
+                            onChange={field.handleChange}
+                            placeholder={toolPlaceholder}
+                            value={field.state.value}
+                          />
+                        )}
+                      </form.Field>
+                    )}
+                  </Field>
+                  <Field
+                    hint={t('disabledResourcesHint')}
+                    label={t('disabledResources')}
+                  >
+                    <form.Field name="disabled_resources">
+                      {(field) => (
+                        <McpCatalogMultiSelect
+                          disabled={savePending}
+                          items={catalog.resources}
+                          loading={catalogLoading}
+                          onChange={field.handleChange}
+                          placeholder={t('disabledResourcesPlaceholder')}
+                          value={field.state.value}
+                        />
+                      )}
+                    </form.Field>
+                  </Field>
+                </div>
+                {catalogError ? (
+                  <Alert
+                    className="flex flex-wrap items-center justify-between gap-2"
+                    role="alert"
+                  >
+                    <span>{t('error')}</span>
+                    <Button
+                      className="text-sm"
+                      onClick={onRefreshCatalog}
+                      type="button"
+                      variant="outline"
+                    >
+                      {t('retry')}
+                    </Button>
+                  </Alert>
+                ) : null}
+                {catalogLoading ? (
+                  <div
+                    aria-label={t('loadingTools')}
+                    className="flex items-center gap-2 text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="size-4 animate-spin"
+                    />
+                    {t('loadingTools')}
+                  </div>
+                ) : null}
+                {hasCatalogPreview ? (
+                  <AggregatePreview catalog={catalog} />
+                ) : null}
+              </section>
+
+              <details className="group min-w-0 border-t pt-4">
+                <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center gap-2 rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-4 shrink-0 transition-transform group-open:rotate-90"
+                  />
+                  <span>{t('mcpAdvancedConnection')}</span>
+                  {advancedDirty ? (
+                    <Badge className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
+                      {t('mcpModified')}
+                    </Badge>
+                  ) : null}
+                  {!proxyInvalid && proxyConfigured ? (
+                    <Badge className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
+                      {t('mcpProxyConfigured')}
+                    </Badge>
+                  ) : !proxyInvalid && proxySavedKept ? (
+                    <Badge className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
+                      {t('mcpProxySaved')}
+                    </Badge>
+                  ) : null}
+                  {values.lifecycle_policy !== 'auto' ? (
+                    <Badge className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
+                      {t('lifecyclePolicyLegacy')}
+                    </Badge>
+                  ) : null}
+                  {values.lifecycle_manual_protocol_version ? (
+                    <Badge className="shrink-0 px-1.5 py-0 font-mono text-[11px] font-normal">
+                      {values.lifecycle_manual_protocol_version}
+                    </Badge>
+                  ) : null}
+                  {proxyInvalid ? (
+                    <Badge
+                      className="shrink-0 px-1.5 py-0 text-[11px] font-normal"
+                      tone="danger"
+                    >
+                      {t('mcpProxyInvalid')}
+                    </Badge>
+                  ) : null}
+                </summary>
+                <div className="mt-3 grid min-w-0 gap-3">
+                  <div className="grid min-w-0 gap-3 md:grid-cols-2">
                     <Field
                       hint={t('lifecyclePolicyHint')}
                       label={t('lifecyclePolicy')}
@@ -782,131 +904,60 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   </div>
-                  <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                    <Field label={toolLabel}>
-                      {values.tool_filter_mode === 'whitelist' ? (
-                        <form.Field name="allowed_tools">
-                          {(field) => (
-                            <McpCatalogMultiSelect
-                              disabled={savePending}
-                              items={catalog.tools}
-                              loading={catalogLoading}
-                              onChange={field.handleChange}
-                              placeholder={toolPlaceholder}
-                              value={field.state.value}
-                            />
-                          )}
-                        </form.Field>
-                      ) : (
-                        <form.Field name="disabled_tools">
-                          {(field) => (
-                            <McpCatalogMultiSelect
-                              disabled={savePending}
-                              items={catalog.tools}
-                              loading={catalogLoading}
-                              onChange={field.handleChange}
-                              placeholder={toolPlaceholder}
-                              value={field.state.value}
-                            />
-                          )}
-                        </form.Field>
-                      )}
-                    </Field>
-                    <Field
-                      hint={t('disabledResourcesHint')}
-                      label={t('disabledResources')}
-                    >
-                      <form.Field name="disabled_resources">
-                        {(field) => (
-                          <McpCatalogMultiSelect
-                            disabled={savePending}
-                            items={catalog.resources}
-                            loading={catalogLoading}
-                            onChange={field.handleChange}
-                            placeholder={t('disabledResourcesPlaceholder')}
-                            value={field.state.value}
-                          />
-                        )}
-                      </form.Field>
-                    </Field>
-                  </div>
-                  {catalogError ? (
-                    <Alert
-                      className="flex flex-wrap items-center justify-between gap-2"
-                      role="alert"
-                    >
-                      <span>{t('error')}</span>
-                      <Button
-                        className="text-sm"
-                        onClick={onRefreshCatalog}
-                        type="button"
-                        variant="outline"
-                      >
-                        {t('retry')}
-                      </Button>
-                    </Alert>
-                  ) : null}
-                  {catalogLoading ? (
-                    <div
-                      aria-label={t('loadingTools')}
-                      className="flex items-center gap-2 text-xs text-muted-foreground"
-                      role="status"
-                    >
-                      <LoaderCircle
-                        aria-hidden="true"
-                        className="size-4 animate-spin"
+                  {values.transport === 'http' ? (
+                    <div className="grid min-w-0 gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-medium">
+                        <span>{t('proxyUrl')}</span>
+                        <InfoHint text={t('mcpProxyUrlHint')} />
+                      </div>
+                      <ProxySettingsFields
+                        hasSaved={values.has_saved_proxy_url}
+                        onChange={updateProxy}
+                        proxyUrl={values.proxy_url}
                       />
-                      {t('loadingTools')}
+                      {proxyInvalid ? (
+                        <Alert density="compact" role="alert" tone="danger">
+                          {t('mcpProxyInvalid')}
+                        </Alert>
+                      ) : null}
                     </div>
                   ) : null}
-                  {hasCatalogPreview ? (
-                    <div className="grid min-w-0 gap-3 rounded-md border bg-background p-3">
-                      <h3 className="text-xs font-medium">
-                        {t('aggregatePreview')}
-                      </h3>
-                      <CatalogPreview
-                        items={catalog.tools}
-                        label={t('tools')}
-                      />
-                      <CatalogPreview
-                        items={catalog.resources}
-                        label={t('resources')}
-                      />
-                      <CatalogPreview
-                        items={catalog.prompts}
-                        label={t('prompts')}
-                      />
-                    </div>
-                  ) : null}
-                </section>
-              </>
-            )}
-          </fieldset>
-          <DialogFooter className="border-t pt-3">
-            {submitError && view !== 'proxy' ? (
-              <Alert tone="danger" density="compact">
+                </div>
+              </details>
+            </fieldset>
+          </div>
+          <DialogFooter className="flex shrink-0 flex-col gap-2 border-t bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-6">
+            {submitError ? (
+              <Alert
+                className="w-full sm:mr-auto sm:w-auto"
+                density="compact"
+                role="alert"
+                tone="danger"
+              >
                 {submitError}
               </Alert>
             ) : null}
-            <Button
-              className="text-sm"
-              disabled={savePending}
-              onClick={close}
-              type="button"
-              variant="outline"
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              className="text-sm [&_svg]:size-4"
-              disabled={savePending || !proxyValid}
-              type="submit"
-            >
-              {savePending ? (
-                <LoaderCircle aria-hidden="true" className="animate-spin" />
-              ) : null}
-              {t('save')}
-            </Button>
+            <div className="flex shrink-0 justify-end gap-2">
+              <Button
+                className="text-sm"
+                disabled={savePending}
+                onClick={close}
+                type="button"
+                variant="outline"
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                className="text-sm [&_svg]:size-4"
+                disabled={savePending || proxyInvalid}
+                type="submit"
+              >
+                {savePending ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : null}
+                {t('save')}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -916,13 +967,18 @@ export function McpDialog({
 
 type FieldProps = {
   children: ReactNode
+  className?: string
   hint?: string
   label: string
 }
 
-function Field({ children, hint, label }: FieldProps) {
+function Field({ children, className, hint, label }: FieldProps) {
   return (
-    <div className="grid min-w-0 gap-1.5">
+    <div
+      className={['grid min-w-0 gap-1.5', className ?? '']
+        .filter(Boolean)
+        .join(' ')}
+    >
       <div className="flex min-w-0 items-center gap-1 text-xs font-medium">
         <span>{label}</span>
         {hint ? <InfoHint text={hint} /> : null}
@@ -940,29 +996,93 @@ function InfoHint({ text }: { text: string }) {
   )
 }
 
-function CatalogPreview({
-  items,
-  label,
-}: {
-  items: McpCatalogResponse['tools']
-  label: string
-}) {
-  if (items.length === 0) return null
+function AggregatePreview({ catalog }: { catalog: McpCatalogResponse }) {
+  const { t } = useLocale()
+  const [query, setQuery] = useState('')
+  const categories = useMemo(
+    () => [
+      { items: catalog.tools, key: 'tools', label: t('tools') },
+      { items: catalog.resources, key: 'resources', label: t('resources') },
+      { items: catalog.prompts, key: 'prompts', label: t('prompts') },
+    ],
+    [catalog.prompts, catalog.resources, catalog.tools, t],
+  )
+  const total = categories.reduce(
+    (count, category) => count + category.items.length,
+    0,
+  )
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const visibleCategories = categories
+    .map((category) => ({
+      ...category,
+      items:
+        normalizedQuery === ''
+          ? category.items
+          : category.items.filter((item) =>
+              `${item.name} ${item.aggregate_names.join(' ')}`
+                .toLocaleLowerCase()
+                .includes(normalizedQuery),
+            ),
+    }))
+    .filter((category) => category.items.length > 0)
+
   return (
-    <section className="grid min-w-0 gap-1">
-      <h4 className="text-xs font-medium">{label}</h4>
-      <ul className="grid min-w-0 gap-1">
-        {items.map((item) => (
-          <li className="grid min-w-0 gap-0.5 text-xs" key={item.name}>
-            <span className="min-w-0 truncate font-mono" title={item.name}>
-              {item.name}
-            </span>
-            <span className="break-words font-mono text-muted-foreground">
-              → {item.aggregate_names.join(', ')}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <details className="group min-w-0 border-t pt-3">
+      <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center gap-2 rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 shrink-0 transition-transform group-open:rotate-90"
+        />
+        <span>{t('aggregatePreview')}</span>
+        <span className="text-xs font-normal text-muted-foreground">
+          {t('mcpAggregatePreviewCount', { count: total })}
+        </span>
+      </summary>
+      <div className="mt-2 grid min-w-0 gap-2">
+        <Input
+          aria-label={`${t('filter')} ${t('aggregatePreview')}`}
+          autoComplete="off"
+          className="w-full md:text-sm"
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          placeholder={t('filter')}
+          value={query}
+        />
+        <div className="max-h-64 min-w-0 overflow-y-auto rounded-md border p-2">
+          {visibleCategories.length === 0 ? (
+            <p className="py-2 text-xs text-muted-foreground">{t('noData')}</p>
+          ) : (
+            <div className="grid min-w-0 gap-3">
+              {visibleCategories.map((category) => (
+                <section className="grid min-w-0 gap-1" key={category.key}>
+                  <h4 className="text-xs font-medium">
+                    {category.label} ({category.items.length})
+                  </h4>
+                  <ul className="grid min-w-0 gap-1">
+                    {category.items.map((item) => (
+                      <li
+                        className="grid min-w-0 gap-0.5 border-b py-1 text-xs last:border-b-0"
+                        key={item.name}
+                      >
+                        <span
+                          className="min-w-0 break-words font-mono"
+                          title={item.name}
+                        >
+                          {item.name}
+                        </span>
+                        {item.aggregate_names.length > 0 ? (
+                          <span className="break-words font-mono text-muted-foreground">
+                            → {item.aggregate_names.join(', ')}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </details>
   )
 }

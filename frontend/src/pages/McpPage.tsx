@@ -30,6 +30,7 @@ import {
 import type { McpForm } from '@/models'
 import { McpDialog } from '@/components/mcp/McpDialog'
 import { McpTable } from '@/components/mcp/McpTable'
+import { McpToolsDialog } from '@/components/mcp/McpToolsDialog'
 import {
   testResultKey,
   type TestResultSurface,
@@ -107,12 +108,17 @@ export function McpPage() {
     null,
   )
   const [dialogServer, setDialogServer] = useState<McpServer | null>(null)
+  const [toolsDialogOpen, setToolsDialogOpen] = useState(false)
+  const [toolsDialogServer, setToolsDialogServer] = useState<McpServer | null>(
+    null,
+  )
   const firstRef = useRef(first)
   const rowsRef = useRef(rows)
   const dialogOpenRef = useRef(false)
   const dialogServerIdRef = useRef<string | null>(null)
   const dialogGenerationRef = useRef(0)
   const editReturnTargetRef = useRef<HTMLButtonElement | null>(null)
+  const toolsReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
   const oauthPopupsRef = useRef(new Map<string, OwnedOAuthPopup>())
   const mountedRef = useRef(true)
@@ -137,7 +143,7 @@ export function McpPage() {
   })
   const providersQuery = useQuery({
     ...listMcpProvidersOptions(),
-    enabled: me !== null,
+    enabled: isAdmin && me !== null,
   })
   const usersQuery = useQuery({
     ...listUserOptionsOptions(),
@@ -154,6 +160,11 @@ export function McpPage() {
     ...getMcpCatalogOptions({ path: { server_id: catalogServerId } }),
     enabled: catalogEnabled,
     staleTime: Infinity,
+  })
+  const toolsServerId = toolsDialogServer?.server_id ?? ''
+  const toolsCatalogQuery = useQuery({
+    ...getMcpCatalogOptions({ path: { server_id: toolsServerId } }),
+    enabled: toolsDialogOpen && toolsDialogServer !== null,
   })
 
   const createServer = useMutation(createMcpServerMutation())
@@ -213,24 +224,10 @@ export function McpPage() {
   const users = usersQuery.data?.users ?? EMPTY_USERS
   const labels = useMemo(
     () => ({
-      aggregateNamingModePassthroughPreferredShort: t(
-        'aggregateNamingModePassthroughPreferredShort',
-      ),
-      aggregateNamingModeQualifiedOnlyShort: t(
-        'aggregateNamingModeQualifiedOnlyShort',
-      ),
-      managedMinimax: t('minimaxManaged'),
-      privateScope: t('privateScope'),
-      publicScope: t('publicScope'),
-      providerGenericLabel: t('providerGeneric'),
-      providerLabels: Object.fromEntries(
-        providers.map((provider) => [provider.id, provider.display_name]),
-      ),
-      hostedProviderIds: providers
-        .filter((provider) => provider.default_url != null)
-        .map((provider) => provider.id),
+      mcpScopePersonal: t('mcpScopePersonal'),
+      mcpScopePublic: t('mcpScopePublic'),
     }),
-    [providers, t],
+    [t],
   )
   const workspace = useMemo(
     () =>
@@ -290,6 +287,19 @@ export function McpPage() {
     setDialogOpen(false)
     setDialogInitialForm(null)
     setDialogServer(null)
+  }
+
+  function openToolsDialog(
+    server: McpServer,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    toolsReturnTargetRef.current = trigger ?? null
+    setToolsDialogServer(server)
+    setToolsDialogOpen(true)
+  }
+
+  function changeToolsDialogOpen(open: boolean): void {
+    setToolsDialogOpen(open)
   }
 
   function changeDialogOpen(open: boolean): void {
@@ -600,11 +610,10 @@ export function McpPage() {
   }
 
   async function refreshPage(): Promise<void> {
-    const reads: Promise<unknown>[] = [
-      serverPageQuery.refetch(),
-      providersQuery.refetch(),
-    ]
-    if (isAdmin) reads.push(usersQuery.refetch())
+    const reads: Promise<unknown>[] = [serverPageQuery.refetch()]
+    if (isAdmin) {
+      reads.push(providersQuery.refetch(), usersQuery.refetch())
+    }
     await Promise.all(reads)
   }
 
@@ -690,6 +699,7 @@ export function McpPage() {
         onResultOpenChange={changeTestResultOpen}
         onTest={(server, surface) => void testServer(server, surface)}
         onToggle={(server) => void toggleServer(server)}
+        onViewTools={openToolsDialog}
         openResultKey={openTestResultKey}
         pendingActions={pendingActions}
         rows={currentPage?.rows ?? rows}
@@ -735,6 +745,24 @@ export function McpPage() {
           users={users}
         />
       ) : null}
+      <McpToolsDialog
+        catalog={toolsCatalogQuery.data ?? EMPTY_MCP_CATALOG}
+        error={toolsCatalogQuery.isError}
+        isAdmin={isAdmin}
+        loading={toolsCatalogQuery.isFetching}
+        onCloseAutoFocus={(event) => {
+          const target = toolsReturnTargetRef.current
+          toolsReturnTargetRef.current = null
+          if (target?.isConnected) {
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }
+        }}
+        onOpenChange={changeToolsDialogOpen}
+        onRetry={() => void toolsCatalogQuery.refetch()}
+        open={toolsDialogOpen}
+        server={toolsDialogServer}
+      />
     </section>
   )
 }

@@ -44,9 +44,28 @@ impl McpCatalogService {
     pub async fn catalog_for_server(
         &self,
         servers: &[McpServer],
-        server_name: &str,
+        server_id: uuid::Uuid,
     ) -> anyhow::Result<McpCatalogResponse> {
-        let Some(named) = servers.iter().find(|server| server.name == server_name) else {
+        self.catalog_for_server_with_visibility(servers, server_id, CatalogVisibility::Admin)
+            .await
+    }
+
+    pub async fn public_catalog_for_server(
+        &self,
+        servers: &[McpServer],
+        server_id: uuid::Uuid,
+    ) -> anyhow::Result<McpCatalogResponse> {
+        self.catalog_for_server_with_visibility(servers, server_id, CatalogVisibility::Public)
+            .await
+    }
+
+    async fn catalog_for_server_with_visibility(
+        &self,
+        servers: &[McpServer],
+        server_id: uuid::Uuid,
+        visibility: CatalogVisibility,
+    ) -> anyhow::Result<McpCatalogResponse> {
+        let Some(named) = servers.iter().find(|server| server.server_id == server_id) else {
             return Err(anyhow::anyhow!("mcp server not found or disabled"));
         };
         // One operation context for the whole helper: the named acquisition and
@@ -75,20 +94,31 @@ impl McpCatalogService {
                     category = "mcp_catalog_cache",
                     server_name = %server.name,
                     error = %err,
-                    "MCP sibling catalog lookup was bounded out; the server is missing from the admin catalog"
+                    "MCP sibling catalog lookup was bounded out; the server is missing from the server catalog"
                 ),
             }
         }
         drop(operation);
-        let tools = entries_for_kind(&loaded, AggregateKind::Tools, CatalogVisibility::Admin);
-        let resources =
-            entries_for_kind(&loaded, AggregateKind::Resources, CatalogVisibility::Admin);
-        let prompts = entries_for_kind(&loaded, AggregateKind::Prompts, CatalogVisibility::Admin);
+        let tools = entries_for_kind(&loaded, AggregateKind::Tools, visibility);
+        if visibility == CatalogVisibility::Public {
+            let mut tools = catalog_items_for_server(&tools, server_id, AggregateKind::Tools);
+            for item in &mut tools {
+                item.title = None;
+                item.description = None;
+            }
+            return Ok(McpCatalogResponse {
+                tools,
+                resources: Vec::new(),
+                prompts: Vec::new(),
+            });
+        }
+        let resources = entries_for_kind(&loaded, AggregateKind::Resources, visibility);
+        let prompts = entries_for_kind(&loaded, AggregateKind::Prompts, visibility);
 
         Ok(McpCatalogResponse {
-            tools: catalog_items_for_server(&tools, server_name, AggregateKind::Tools),
-            resources: catalog_items_for_server(&resources, server_name, AggregateKind::Resources),
-            prompts: catalog_items_for_server(&prompts, server_name, AggregateKind::Prompts),
+            tools: catalog_items_for_server(&tools, server_id, AggregateKind::Tools),
+            resources: catalog_items_for_server(&resources, server_id, AggregateKind::Resources),
+            prompts: catalog_items_for_server(&prompts, server_id, AggregateKind::Prompts),
         })
     }
 

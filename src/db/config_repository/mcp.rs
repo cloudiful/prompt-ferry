@@ -21,9 +21,9 @@ impl super::ConfigRepository {
             if is_admin {
                 crate::db::list_mcp_servers_page(self.pool(), first, rows).await
             } else {
-                crate::db::list_user_mcp_servers_page(
+                crate::db::list_visible_mcp_servers_page(
                     self.pool(),
-                    user_id.expect("non-admin MCP requests require a user id"),
+                    Some(user_id.expect("non-admin MCP requests require a user id")),
                     first,
                     rows,
                 )
@@ -46,6 +46,14 @@ impl super::ConfigRepository {
 
     pub async fn get_mcp_server(&self, server_id: Uuid) -> Result<Option<McpServer>> {
         crate::db::get_mcp_server(self.pool(), server_id).await
+    }
+
+    pub async fn get_visible_mcp_server_by_id(
+        &self,
+        user_id: Option<i64>,
+        server_id: Uuid,
+    ) -> Result<Option<McpServer>> {
+        crate::db::get_visible_mcp_server_by_id(self.pool(), user_id, server_id).await
     }
 
     pub async fn get_user_mcp_server(

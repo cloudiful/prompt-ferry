@@ -5,13 +5,10 @@ export type McpServerListItemView = {
   server_id: string
   name: string
   enabled: boolean
-  transport: string
-  provider_label: string
-  show_provider_badge: boolean
-  endpoint_label: string
+  scope: 'admin' | 'user'
   scope_label: string
-  timeout_label: string
-  naming_mode_label: string
+  auth_mode: string
+  owner_user_id: number | null
   test_message: string
   test_ok: boolean | null
 }
@@ -22,14 +19,8 @@ export type McpServerWorkspaceView = {
 }
 
 type McpViewLabels = {
-  aggregateNamingModePassthroughPreferredShort: string
-  aggregateNamingModeQualifiedOnlyShort: string
-  managedMinimax: string
-  privateScope: string
-  publicScope: string
-  providerGenericLabel: string
-  providerLabels: Record<string, string>
-  hostedProviderIds: string[]
+  mcpScopePersonal: string
+  mcpScopePublic: string
 }
 
 export function createMcpServerListItemView(
@@ -39,38 +30,19 @@ export function createMcpServerListItemView(
     testResult?: McpTestResponse | null
   },
 ): McpServerListItemView {
+  const scope = server.scope === 'user' ? 'user' : 'admin'
   return {
     server,
     server_id: server.server_id,
     name: server.name,
     enabled: server.enabled,
-    transport:
-      server.transport === 'builtin_minimax'
-        ? options.labels.managedMinimax
-        : server.transport,
-    provider_label:
-      server.provider_kind != null && server.provider_kind !== ''
-        ? (options.labels.providerLabels[server.provider_kind] ??
-          server.provider_kind)
-        : options.labels.providerGenericLabel,
-    show_provider_badge:
-      server.provider_kind != null &&
-      options.labels.hostedProviderIds.includes(server.provider_kind),
-    endpoint_label:
-      server.transport === 'builtin_minimax'
-        ? options.labels.managedMinimax
-        : server.transport === 'http'
-          ? (server.url ?? '-')
-          : (server.command ?? '-'),
+    scope,
     scope_label:
-      server.scope === 'admin'
-        ? options.labels.publicScope
-        : options.labels.privateScope,
-    timeout_label: `${server.timeout_ms}ms`,
-    naming_mode_label:
-      server.aggregate_naming_mode === 'qualified_only'
-        ? options.labels.aggregateNamingModeQualifiedOnlyShort
-        : options.labels.aggregateNamingModePassthroughPreferredShort,
+      scope === 'admin'
+        ? options.labels.mcpScopePublic
+        : options.labels.mcpScopePersonal,
+    auth_mode: server.auth_mode,
+    owner_user_id: server.owner_user_id ?? null,
     test_message: options.testResult?.message || '-',
     test_ok: options.testResult?.ok ?? null,
   }

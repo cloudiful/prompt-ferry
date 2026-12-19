@@ -160,10 +160,39 @@ pub async fn list_visible_mcp_servers(
         .filter(mcp_servers::Column::Enabled.eq(true))
         .filter(visible_to(user_id))
         .order_by_asc(mcp_servers::Column::Name)
+        .order_by_asc(mcp_servers::Column::ServerId)
         .all(&db)
         .await
         .map_err(native_error)?;
     Ok(rows.into_iter().map(server_from_model).collect())
+}
+
+pub async fn list_visible_mcp_servers_page(
+    pool: &PgPool,
+    user_id: Option<i64>,
+    first: i64,
+    rows: i64,
+) -> Result<(i64, Vec<McpServer>)> {
+    let db = postgres_connection(pool);
+    let total = mcp_servers::Entity::find()
+        .filter(mcp_servers::Column::Enabled.eq(true))
+        .filter(visible_to(user_id))
+        .count(&db)
+        .await
+        .map_err(native_error)? as i64;
+    let first = std::cmp::Ord::max(first, 0);
+    let rows = rows.clamp(1, 200);
+    let servers = mcp_servers::Entity::find()
+        .filter(mcp_servers::Column::Enabled.eq(true))
+        .filter(visible_to(user_id))
+        .order_by_asc(mcp_servers::Column::Name)
+        .order_by_asc(mcp_servers::Column::ServerId)
+        .limit(rows as u64)
+        .offset(first as u64)
+        .all(&db)
+        .await
+        .map_err(native_error)?;
+    Ok((total, servers.into_iter().map(server_from_model).collect()))
 }
 
 pub async fn get_visible_mcp_server(
@@ -174,6 +203,21 @@ pub async fn get_visible_mcp_server(
     let db = postgres_connection(pool);
     let row = mcp_servers::Entity::find()
         .filter(mcp_servers::Column::Name.eq(name))
+        .filter(mcp_servers::Column::Enabled.eq(true))
+        .filter(visible_to(user_id))
+        .one(&db)
+        .await
+        .map_err(native_error)?;
+    Ok(row.map(server_from_model))
+}
+
+pub async fn get_visible_mcp_server_by_id(
+    pool: &PgPool,
+    user_id: Option<i64>,
+    server_id: uuid::Uuid,
+) -> Result<Option<McpServer>> {
+    let db = postgres_connection(pool);
+    let row = mcp_servers::Entity::find_by_id(server_id)
         .filter(mcp_servers::Column::Enabled.eq(true))
         .filter(visible_to(user_id))
         .one(&db)
