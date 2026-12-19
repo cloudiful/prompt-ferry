@@ -130,7 +130,13 @@ export function EndpointOAuthBrowserLogin({
       setBrowser(outcome.value)
     } catch (cause) {
       if (claimed && currentFlowIsValid(snapshot, flowGeneration)) {
-        setMessage(oauthErrorMessageKey(cause))
+        const errorKey = oauthErrorMessageKey(cause)
+        if (browserRef.current) {
+          setInputError(errorKey)
+          setMessage(null)
+        } else {
+          setMessage(errorKey)
+        }
       }
     } finally {
       if (claimed && flowGenerationRef.current === flowGeneration) {
@@ -206,7 +212,8 @@ export function EndpointOAuthBrowserLogin({
         claimed &&
         currentFlowIsValid(snapshot, flowGeneration, flow.flow_id)
       ) {
-        setMessage(oauthErrorMessageKey(cause))
+        setInputError(oauthErrorMessageKey(cause))
+        setMessage(null)
       }
     } finally {
       if (claimed && flowGenerationRef.current === flowGeneration) {
@@ -280,7 +287,7 @@ export function EndpointOAuthBrowserLogin({
             <Input
               aria-describedby={
                 inputError
-                  ? 'endpoint-oauth-redirect-hint endpoint-oauth-redirect-error'
+                  ? 'endpoint-oauth-redirect-error'
                   : 'endpoint-oauth-redirect-hint'
               }
               aria-invalid={inputError ? true : undefined}
@@ -296,12 +303,6 @@ export function EndpointOAuthBrowserLogin({
               type="password"
               value={redirectUrl}
             />
-            <p
-              className="text-xs text-muted-foreground"
-              id="endpoint-oauth-redirect-hint"
-            >
-              {t('endpointOAuthRedirectHint')}
-            </p>
             {inputError ? (
               <p
                 className="break-words text-sm text-destructive"
@@ -310,7 +311,14 @@ export function EndpointOAuthBrowserLogin({
               >
                 {t(inputError)}
               </p>
-            ) : null}
+            ) : (
+              <p
+                className="text-xs text-muted-foreground"
+                id="endpoint-oauth-redirect-hint"
+              >
+                {t('endpointOAuthRedirectHint')}
+              </p>
+            )}
           </div>
           <Button
             className="justify-self-start text-sm [&_svg]:size-4"

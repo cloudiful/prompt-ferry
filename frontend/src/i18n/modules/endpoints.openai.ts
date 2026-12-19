@@ -37,27 +37,23 @@ export const endpointOpenAiMessages = {
     endpointOAuthBrowserRestart: '重新获取授权链接',
     endpointOAuthOpenAuthorize: '打开授权链接',
     endpointOAuthAuthorizeUrl: '授权链接',
-    endpointOAuthRedirectUrl: '粘贴最终跳转地址',
-    endpointOAuthRedirectPlaceholder: 'http://localhost:1455/auth/callback?...',
-    endpointOAuthRedirectHint:
-      '浏览器完成授权后，复制地址栏中的完整地址粘贴到上方；即使 localhost 无法打开，也可复制该地址。',
+    endpointOAuthRedirectUrl: '跳转地址',
+    endpointOAuthRedirectPlaceholder: '粘贴授权后的完整地址',
+    endpointOAuthRedirectHint: '即使 localhost 无法打开，也可复制该地址。',
     endpointOAuthComplete: '完成登录',
     endpointOAuthCopy: '复制',
     endpointOAuthClearConfirmTitle: '清除 ChatGPT 凭据？',
     endpointOAuthClearConfirmDescription:
       '清除后立即生效：将移除已保存的凭据，并把上游计划切回官方 API Key，需重新登录才能使用订阅计划。',
     endpointOAuthClearConfirm: '立即清除',
-    endpointOAuthErrorRequired: '请粘贴最终跳转地址。',
-    endpointOAuthErrorInvalidLink:
-      '跳转地址无效，请粘贴浏览器地址栏中的完整地址。',
+    endpointOAuthErrorRequired: '请粘贴授权后的完整地址。',
+    endpointOAuthErrorInvalidLink: '地址无效，请粘贴浏览器地址栏中的完整地址。',
     endpointOAuthErrorAuthorizeLink:
-      '这是授权链接，请粘贴登录后跳转到的最终地址。',
-    endpointOAuthErrorMissingCode:
-      '跳转地址缺少 code，请复制登录完成后的完整地址。',
-    endpointOAuthErrorMissingState:
-      '跳转地址缺少 state，请复制登录完成后的完整地址。',
+      '这是授权链接，请粘贴授权完成后的完整地址。',
+    endpointOAuthErrorMissingCode: '地址不完整，请完成登录后复制完整地址。',
+    endpointOAuthErrorMissingState: '地址不完整，请重新复制授权后的完整地址。',
     endpointOAuthErrorStateMismatch:
-      '跳转地址的 state 不匹配，请重新获取授权链接并登录。',
+      '此地址来自之前的登录，请重新获取授权链接并登录。',
     endpointOAuthErrorDenied: '授权已取消或拒绝，请重试。',
     endpointOAuthErrorExpired: '授权流程已过期，请重新开始登录。',
     endpointOAuthErrorInvalidGrant: '授权已失效，请重新登录。',
@@ -102,27 +98,28 @@ export const endpointOpenAiMessages = {
     endpointOAuthBrowserRestart: 'Get new authorize link',
     endpointOAuthOpenAuthorize: 'Open authorize link',
     endpointOAuthAuthorizeUrl: 'Authorize link',
-    endpointOAuthRedirectUrl: 'Paste final redirect address',
-    endpointOAuthRedirectPlaceholder: 'http://localhost:1455/auth/callback?...',
+    endpointOAuthRedirectUrl: 'Redirect address',
+    endpointOAuthRedirectPlaceholder:
+      'Paste the full address after authorization',
     endpointOAuthRedirectHint:
-      'After completing authorization in the browser, copy the full address from the address bar and paste it above; even if localhost cannot open, you can still copy the address.',
+      'Even if localhost cannot open, you can still copy the address.',
     endpointOAuthComplete: 'Complete login',
     endpointOAuthCopy: 'Copy',
     endpointOAuthClearConfirmTitle: 'Clear ChatGPT credential?',
     endpointOAuthClearConfirmDescription:
       'This takes effect immediately: the stored credential is removed and the upstream plan falls back to the Platform API key. Sign in again to use the subscription plan.',
     endpointOAuthClearConfirm: 'Clear now',
-    endpointOAuthErrorRequired: 'Paste the final redirect address.',
+    endpointOAuthErrorRequired: 'Paste the full address after authorization.',
     endpointOAuthErrorInvalidLink:
-      'Invalid redirect address. Paste the full address from the browser address bar.',
+      'Invalid address. Paste the full address from the browser address bar.',
     endpointOAuthErrorAuthorizeLink:
-      'This is the authorize link. Paste the final address you land on after login.',
+      'This is the authorize link. Paste the full address after authorization.',
     endpointOAuthErrorMissingCode:
-      'The redirect address is missing the code. Copy the full address after login completes.',
+      'The address is incomplete. Finish signing in and copy the full address.',
     endpointOAuthErrorMissingState:
-      'The redirect address is missing the state. Copy the full address after login completes.',
+      'The address is incomplete. Copy the full address after authorization again.',
     endpointOAuthErrorStateMismatch:
-      'The redirect address state does not match. Get a new authorize link and sign in again.',
+      'This address is from an earlier login. Get a new authorize link and sign in again.',
     endpointOAuthErrorDenied:
       'Authorization was cancelled or denied. Try again.',
     endpointOAuthErrorExpired: 'The login flow expired. Start again.',
