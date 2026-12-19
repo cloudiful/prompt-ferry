@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id,client_name,redirect_uri,resource,expires_at FROM mcp_downstream_grants\nWHERE issuer=$1 AND user_id=$2 AND expires_at>now() AND request_hash IS NULL\nORDER BY expires_at DESC\n",
+  "query": "UPDATE mcp_downstream_grants SET user_id=$1, session_hash=$2\nWHERE issuer=$3 AND request_hash=$4 AND expires_at>now()\nAND (session_hash IS NULL OR (session_hash=$2 AND user_id=$1))\nRETURNING id,client_id,client_name,redirect_uri,resource,expires_at\n",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "client_name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "redirect_uri",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "resource",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -61,8 +72,10 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Text",
-        "Int8"
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -70,8 +83,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "0574dc62c7ab0ca38ae2dfd0d89901118ba992ec518ae24f45f6c68b22592844"
+  "hash": "a11766181f7ff60756c5790a1e82e6eebf331a69dcea8e29b18b72b4f8614b16"
 }

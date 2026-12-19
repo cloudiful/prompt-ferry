@@ -5,6 +5,7 @@ use uuid::Uuid;
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct DownstreamGrant {
     pub id: Uuid,
+    pub client_id: String,
     pub client_name: String,
     pub redirect_uri: String,
     pub resource: String,
@@ -60,6 +61,37 @@ pub async fn start(pool: &PgPool, r: Request<'_>) -> Result<bool> {
         Uuid::new_v4(),
         r.issuer,
         r.client,
+        r.redirect,
+        r.resource,
+        r.state,
+        r.challenge,
+        r.hash
+    )
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(inserted == 1)
+}
+
+pub struct CimdRequest<'a> {
+    pub issuer: &'a str,
+    pub client: &'a str,
+    pub name: &'a str,
+    pub redirect: &'a str,
+    pub resource: &'a str,
+    pub state: Option<&'a str>,
+    pub challenge: &'a str,
+    pub hash: &'a str,
+}
+pub async fn start_cimd(pool: &PgPool, r: CimdRequest<'_>) -> Result<bool> {
+    let mut tx = admission(pool).await?;
+    let inserted = sqlx::query_file!(
+        "src/sql/downstream/request_cimd.sql",
+        Uuid::new_v4(),
+        r.issuer,
+        r.client,
+        r.name,
         r.redirect,
         r.resource,
         r.state,

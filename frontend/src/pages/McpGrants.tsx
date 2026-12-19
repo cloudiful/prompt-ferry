@@ -19,12 +19,27 @@ export function GrantDetails({
   consent?: boolean
 }) {
   const { t, locale } = useLocale()
+  let source: string | null = null
+  try {
+    const url = new URL(grant.client_id)
+    if (url.protocol === 'https:' && !url.username && !url.password) {
+      source = url.host
+    }
+  } catch {
+    source = null
+  }
   return (
     <dl className="grid min-w-0 gap-1 whitespace-normal [overflow-wrap:anywhere]">
       <dt className="font-medium">{t('grantClient')}</dt>
       <dd>
         <bdi>{grant.client_name}</bdi>
       </dd>
+      {source && (
+        <>
+          <dt className="mt-1 font-medium">{t('grantSource')}</dt>
+          <dd dir="ltr">{source}</dd>
+        </>
+      )}
       <dt className="mt-1 font-medium">{t('grantCallback')}</dt>
       <dd dir="ltr">{grant.redirect_uri}</dd>
       <dt className="mt-1 font-medium">{t('grantResource')}</dt>

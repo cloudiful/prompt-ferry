@@ -4,6 +4,7 @@ export const authMessages = {
     grantList: '我的 MCP 授权',
     grantDetails: '授权详情',
     grantClient: '客户端（自报名称，未经验证）',
+    grantSource: '客户端来源域',
     grantCallback: '回调地址',
     grantResource: '资源',
     grantPermission:
@@ -71,6 +72,7 @@ export const authMessages = {
     grantList: 'My MCP grants',
     grantDetails: 'Grant details',
     grantClient: 'Client (self-reported, unverified)',
+    grantSource: 'Client source domain',
     grantCallback: 'Callback URL',
     grantResource: 'Resource',
     grantPermission:
