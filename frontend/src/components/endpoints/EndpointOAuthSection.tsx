@@ -1,8 +1,8 @@
-import { RefreshCw, Trash2 } from 'lucide-react'
+import { LoaderCircle, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { EndpointOAuthStatusResponse } from '@/generated/admin-api'
+import type { MessageKey } from '@/i18n'
 import type { AsyncActionOutcome } from '@/lib/async-action'
-import { formatApiError } from '@/api'
 import {
   clearEndpointOAuthToken,
   getEndpointOAuthStatus,
@@ -10,11 +10,19 @@ import {
 } from '@/api/endpoint-oauth'
 import { EndpointOAuthBrowserLogin } from '@/components/endpoints/EndpointOAuthBrowserLogin'
 import { EndpointOAuthDeviceLogin } from '@/components/endpoints/EndpointOAuthDeviceLogin'
-import { Button } from '@cloudiful/ui/controls'
-import { useLocale } from '@/lib/i18n'
-import { copyText } from '@/lib/clipboard'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import {
-  sanitizeOAuthErrorMessage,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuTrigger,
+} from '@cloudiful/ui/menu'
+import { ConfirmDialog } from '@cloudiful/ui/overlay'
+import { useLocale } from '@/lib/i18n'
+import {
+  oauthErrorCode,
+  oauthErrorMessageKey,
   type OAuthStatusSnapshot,
   type RunOAuthAction,
 } from '@/models/endpoints/oauth'
@@ -56,9 +64,14 @@ export function EndpointOAuthSection({
 }: EndpointOAuthSectionProps) {
   const { locale, t } = useLocale()
   const [status, setStatus] = useState<EndpointOAuthStatusResponse | null>(null)
-  const [statusError, setStatusError] = useState('')
+  const [statusError, setStatusError] = useState<MessageKey | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [loginMethod, setLoginMethod] = useState<'browser' | 'device'>(
+    'browser',
+  )
+  const [reloginOpen, setReloginOpen] = useState(false)
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
   const readGenerationRef = useRef(0)
   const activeRef = useRef(true)
   const identityRef = useRef({ endpointId, dialogGeneration })
@@ -88,7 +101,7 @@ export function EndpointOAuthSection({
   ): void {
     if (!isCurrent(snapshot)) return
     setStatus(next)
-    setStatusError('')
+    setStatusError(null)
     onStatusRef.current(snapshot, {
       has_oauth_token: next.has_oauth_token,
       plan: next.plan,
@@ -99,7 +112,7 @@ export function EndpointOAuthSection({
     const snapshot = captureRef.current()
     if (!isCurrent(snapshot)) return
     const requestGeneration = ++readGenerationRef.current
-    setStatusError('')
+    setStatusError(null)
     try {
       const next = await getEndpointOAuthStatus(snapshot.endpointId)
       if (
@@ -114,9 +127,7 @@ export function EndpointOAuthSection({
         requestGeneration === readGenerationRef.current &&
         isCurrent(snapshot)
       ) {
-        setStatusError(
-          sanitizeOAuthErrorMessage(formatApiError(cause), [], t('error')),
-        )
+        setStatusError(oauthErrorMessageKey(cause))
       }
     }
   }
@@ -155,15 +166,24 @@ export function EndpointOAuthSection({
   useEffect(() => {
     activeRef.current = true
     setStatus(null)
-    setStatusError('')
+    setStatusError(null)
     setRefreshing(false)
     setClearing(false)
+    setLoginMethod('browser')
+    setReloginOpen(false)
+    setClearConfirmOpen(false)
     void refreshStatus()
     return () => {
       activeRef.current = false
       readGenerationRef.current += 1
     }
   }, [dialogGeneration, endpointId])
+
+  useEffect(() => {
+    if (status?.state !== 'invalidated') {
+      setReloginOpen(false)
+    }
+  }, [status?.state])
 
   async function refreshToken(): Promise<void> {
     const snapshot = captureRef.current()
@@ -174,17 +194,26 @@ export function EndpointOAuthSection({
         async () => {
           claimed = true
           setRefreshing(true)
-          setStatusError('')
-          const next = await refreshEndpointOAuthToken(snapshot.endpointId)
-          applyStatus(snapshot, next)
+          setStatusError(null)
+          try {
+            const next = await refreshEndpointOAuthToken(snapshot.endpointId)
+            applyStatus(snapshot, next)
+          } catch (cause) {
+            if (oauthErrorCode(cause) === 'oauth_invalid_grant') {
+              if (isCurrent(snapshot)) await refreshStatus()
+            }
+            throw cause
+          }
         },
         'oauth-refresh',
       )
     } catch (cause) {
-      if (claimed && isCurrent(snapshot)) {
-        setStatusError(
-          sanitizeOAuthErrorMessage(formatApiError(cause), [], t('error')),
-        )
+      if (
+        claimed &&
+        isCurrent(snapshot) &&
+        oauthErrorCode(cause) !== 'oauth_invalid_grant'
+      ) {
+        setStatusError(oauthErrorMessageKey(cause))
       }
     } finally {
       if (claimed && isCurrent(snapshot)) {
@@ -197,22 +226,32 @@ export function EndpointOAuthSection({
     const snapshot = captureRef.current()
     let claimed = false
     try {
-      await runGuarded(
+      const outcome = await runGuarded(
         snapshot.endpointId,
         async () => {
           claimed = true
           setClearing(true)
-          setStatusError('')
+          setStatusError(null)
           await clearEndpointOAuthToken(snapshot.endpointId)
-          if (isCurrent(snapshot)) await refreshStatus()
+          if (!isCurrent(snapshot)) return
+          applyStatus(snapshot, {
+            endpoint_id: snapshot.endpointId,
+            plan: 'platform_api_key',
+            has_oauth_token: false,
+            expires_at: null,
+            expired: false,
+            state: 'not_logged_in',
+          })
+          await refreshStatus()
         },
         'oauth-clear',
       )
+      if (claimed && outcome.executed && isCurrent(snapshot)) {
+        setClearConfirmOpen(false)
+      }
     } catch (cause) {
       if (claimed && isCurrent(snapshot)) {
-        setStatusError(
-          sanitizeOAuthErrorMessage(formatApiError(cause), [], t('error')),
-        )
+        setStatusError(oauthErrorMessageKey(cause))
       }
     } finally {
       if (claimed && isCurrent(snapshot)) {
@@ -221,112 +260,227 @@ export function EndpointOAuthSection({
     }
   }
 
-  async function copy(value: string): Promise<void> {
-    try {
-      await copyText(value)
-    } catch {
-      // Clipboard access is optional; copy remains an explicit action.
-    }
+  function openClearConfirm(): void {
+    setStatusError(null)
+    setClearConfirmOpen(true)
   }
 
+  const state = status?.state ?? 'not_logged_in'
   const hasToken = status?.has_oauth_token ?? false
-  const plan = status?.plan ?? 'platform_api_key'
   const expiresAt = status?.expires_at
-  const statusText = !hasToken
-    ? t('endpointOAuthNotLoggedIn')
-    : status?.expired
-      ? t('endpointOAuthExpired')
-      : t('endpointOAuthLoggedIn')
-  const statusTone = !hasToken
-    ? 'border-muted text-muted-foreground'
-    : status?.expired
-      ? 'border-amber-500/40 text-amber-700 dark:text-amber-300'
-      : 'border-emerald-600/40 text-emerald-700 dark:text-emerald-300'
+  const canLogin =
+    status !== null && (state === 'not_logged_in' || state === 'invalidated')
+  const loginHidden = state === 'invalidated' && !reloginOpen
+  const stateLabel =
+    state === 'invalidated'
+      ? t('endpointOAuthInvalidated')
+      : state === 'expired'
+        ? t('endpointOAuthExpired')
+        : state === 'valid'
+          ? t('endpointOAuthLoggedIn')
+          : t('endpointOAuthNotLoggedIn')
+  const stateTone =
+    state === 'invalidated'
+      ? 'danger'
+      : state === 'expired'
+        ? 'warning'
+        : state === 'valid'
+          ? 'success'
+          : 'neutral'
 
   return (
-    <section
-      aria-label={t('endpointOAuth')}
-      className="grid min-w-0 gap-3 rounded-lg border p-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+    <section aria-label={t('endpointOAuth')} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="text-sm font-medium">{t('endpointOAuth')}</span>
-          <span
-            className={`rounded-full border px-2 py-0.5 text-xs ${statusTone}`}
-          >
-            {statusText}
-          </span>
-          {hasToken ? (
-            <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-              {plan === 'chatgpt_subscription'
-                ? t('endpointPlanChatgptSubscription')
-                : t('endpointPlanPlatformApiKey')}
+          {status ? (
+            <Badge tone={stateTone}>{stateLabel}</Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              {t('endpointOAuthLoading')}
+            </span>
+          )}
+          {status && hasToken && state !== 'invalidated' && expiresAt ? (
+            <span className="text-xs text-muted-foreground">
+              {t('endpointOAuthExpiresAt')}:{' '}
+              {formatExpiresAt(expiresAt, locale)}
             </span>
           ) : null}
         </div>
-        {hasToken ? (
-          <div className="flex items-center gap-2">
-            <Button
-              className="text-sm [&_svg]:size-4"
-              disabled={actionPending || refreshing || clearing}
-              onClick={() => void refreshToken()}
-              type="button"
-              variant="outline"
-            >
-              {refreshing ? (
-                <RefreshCw aria-hidden="true" className="animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              {t('endpointOAuthRefresh')}
-            </Button>
-            <Button
-              className="text-sm [&_svg]:size-4"
-              disabled={actionPending || refreshing || clearing}
-              onClick={() => void clearToken()}
-              type="button"
-              variant="outline"
-            >
-              {clearing ? (
-                <Trash2 aria-hidden="true" className="animate-pulse" />
-              ) : (
-                <Trash2 aria-hidden="true" />
-              )}
-              {t('endpointOAuthClear')}
-            </Button>
+        {status && (hasToken || state === 'invalidated') ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {state === 'expired' ? (
+              <Button
+                className="text-sm [&_svg]:size-4"
+                disabled={actionPending || refreshing || clearing}
+                onClick={() => void refreshToken()}
+                type="button"
+                variant="outline"
+              >
+                {refreshing ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {t('endpointOAuthRefresh')}
+              </Button>
+            ) : null}
+            {state === 'invalidated' ? (
+              <Button
+                aria-controls="endpoint-oauth-login"
+                aria-expanded={reloginOpen}
+                className="text-sm [&_svg]:size-4"
+                disabled={actionPending || clearing}
+                onClick={() => setReloginOpen((open) => !open)}
+                type="button"
+              >
+                {reloginOpen
+                  ? t('endpointOAuthCollapseLogin')
+                  : t('endpointOAuthRelogin')}
+              </Button>
+            ) : null}
+            {hasToken ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label={t('endpointOAuthMore')}
+                    className="text-sm [&_svg]:size-4"
+                    disabled={actionPending || refreshing || clearing}
+                    type="button"
+                    variant="outline"
+                  >
+                    {refreshing ? (
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="animate-spin"
+                      />
+                    ) : (
+                      <MoreHorizontal aria-hidden="true" />
+                    )}
+                    {t('endpointOAuthMore')}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuContent align="end" data-theme="dark">
+                    {state === 'valid' ? (
+                      <DropdownMenuItem
+                        disabled={refreshing || clearing}
+                        onSelect={() => void refreshToken()}
+                      >
+                        <RefreshCw aria-hidden="true" className="size-4" />
+                        {t('endpointOAuthRefresh')}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem
+                      data-variant="destructive"
+                      disabled={refreshing || clearing}
+                      onSelect={openClearConfirm}
+                    >
+                      <Trash2 aria-hidden="true" className="size-4" />
+                      {t('endpointOAuthClear')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenuPortal>
+              </DropdownMenu>
+            ) : null}
           </div>
         ) : null}
       </div>
       {statusError ? (
-        <p className="break-words text-sm text-destructive">{statusError}</p>
-      ) : null}
-      {hasToken && expiresAt ? (
-        <p className="text-xs text-muted-foreground">
-          {t('endpointOAuthExpiresAt')}: {formatExpiresAt(expiresAt, locale)}
-        </p>
-      ) : null}
-      {!hasToken ? (
-        <div className="grid gap-4 border-t pt-3">
-          <EndpointOAuthDeviceLogin
-            actionPending={actionPending}
-            captureStatusSnapshot={captureRef.current}
-            dialogGeneration={dialogGeneration}
-            endpointId={endpointId}
-            isSnapshotCurrent={isCurrentRef.current}
-            refreshStatus={refreshStatus}
-            runAction={(id, action, label) => runGuarded(id, action, label)}
-          />
-          <EndpointOAuthBrowserLogin
-            actionPending={actionPending}
-            captureStatusSnapshot={captureRef.current}
-            dialogGeneration={dialogGeneration}
-            endpointId={endpointId}
-            isSnapshotCurrent={isCurrentRef.current}
-            refreshStatus={refreshStatus}
-            runAction={(id, action, label) => runGuarded(id, action, label)}
-          />
+        <div className="flex flex-wrap items-center gap-2" role="alert">
+          <p className="break-words text-sm text-destructive">
+            {t(statusError)}
+          </p>
+          {status === null ? (
+            <Button
+              className="text-sm"
+              disabled={refreshing}
+              onClick={() => void refreshStatus()}
+              type="button"
+              variant="outline"
+            >
+              {t('retry')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
+      {canLogin ? (
+        <div
+          className={loginHidden ? 'hidden' : 'grid min-w-0 gap-3'}
+          hidden={loginHidden}
+          id="endpoint-oauth-login"
+        >
+          <fieldset className="grid gap-1">
+            <legend className="text-xs font-medium">
+              {t('endpointOAuthMethod')}
+            </legend>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <label className="inline-flex min-h-8 items-center gap-2">
+                <input
+                  checked={loginMethod === 'browser'}
+                  name={`endpoint-oauth-method-${endpointId}`}
+                  onChange={() => setLoginMethod('browser')}
+                  type="radio"
+                />
+                <span>{t('endpointOAuthBrowserLogin')}</span>
+                <Badge tone="info">{t('endpointOAuthRecommended')}</Badge>
+              </label>
+              <label className="inline-flex min-h-8 items-center gap-2">
+                <input
+                  checked={loginMethod === 'device'}
+                  name={`endpoint-oauth-method-${endpointId}`}
+                  onChange={() => setLoginMethod('device')}
+                  type="radio"
+                />
+                <span>{t('endpointOAuthDeviceLogin')}</span>
+              </label>
+            </div>
+          </fieldset>
+          <div hidden={loginMethod !== 'browser'}>
+            <EndpointOAuthBrowserLogin
+              actionPending={actionPending}
+              captureStatusSnapshot={captureRef.current}
+              dialogGeneration={dialogGeneration}
+              endpointId={endpointId}
+              isSnapshotCurrent={isCurrentRef.current}
+              refreshStatus={refreshStatus}
+              runAction={(id, action, label) => runGuarded(id, action, label)}
+            />
+          </div>
+          <div hidden={loginMethod !== 'device'}>
+            <EndpointOAuthDeviceLogin
+              actionPending={actionPending}
+              captureStatusSnapshot={captureRef.current}
+              dialogGeneration={dialogGeneration}
+              endpointId={endpointId}
+              isSnapshotCurrent={isCurrentRef.current}
+              refreshStatus={refreshStatus}
+              runAction={(id, action, label) => runGuarded(id, action, label)}
+            />
+          </div>
+        </div>
+      ) : null}
+      <ConfirmDialog
+        cancelLabel={t('cancel')}
+        confirmLabel={t('endpointOAuthClearConfirm')}
+        description={t('endpointOAuthClearConfirmDescription')}
+        destructive
+        onConfirm={() => void clearToken()}
+        onOpenChange={(open) => {
+          if (!open && (clearing || actionPending)) return
+          setClearConfirmOpen(open)
+          if (!open) setStatusError(null)
+        }}
+        open={clearConfirmOpen}
+        pending={actionPending || clearing}
+        title={t('endpointOAuthClearConfirmTitle')}
+      >
+        {statusError ? (
+          <p className="break-words text-sm text-destructive" role="alert">
+            {t(statusError)}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </section>
   )
 }

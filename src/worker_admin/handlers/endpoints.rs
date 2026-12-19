@@ -741,7 +741,7 @@ async fn test_chatgpt_subscription_endpoint(
         Err(err) => return internal(state, err),
     };
     let started = Instant::now();
-    let (access_token, account_id) = match chatgpt_backend::resolve_subscription_access_token(
+    if let Err(err) = chatgpt_backend::fetch_stored_endpoint_quota(
         &state.config_repository,
         &client,
         endpoint_id,
@@ -749,33 +749,7 @@ async fn test_chatgpt_subscription_endpoint(
     )
     .await
     {
-        Ok(resolved) => resolved,
-        Err(err) => {
-            return Json(EndpointTestResponse {
-                ok: false,
-                status: None,
-                duration_ms: started.elapsed().as_millis(),
-                model_count: None,
-                native_api: None,
-                native_api_source: None,
-                message: truncate_message(&maybe_redact(state, &err.to_string())),
-            })
-            .into_response();
-        }
-    };
-    match chatgpt_backend::fetch_chatgpt_quota(&client, &access_token, account_id.as_deref()).await
-    {
-        Ok(_) => Json(EndpointTestResponse {
-            ok: true,
-            status: Some(200),
-            duration_ms: started.elapsed().as_millis(),
-            model_count: None,
-            native_api: Some(native_api.as_str().to_string()),
-            native_api_source: Some(native_api_source),
-            message: "OK, ChatGPT subscription credential verified".to_string(),
-        })
-        .into_response(),
-        Err(err) => Json(EndpointTestResponse {
+        return Json(EndpointTestResponse {
             ok: false,
             status: match &err {
                 chatgpt_backend::ChatgptBackendError::Upstream { status, .. } => *status,
@@ -787,6 +761,16 @@ async fn test_chatgpt_subscription_endpoint(
             native_api_source: None,
             message: truncate_message(&maybe_redact(state, &err.to_string())),
         })
-        .into_response(),
+        .into_response();
     }
+    Json(EndpointTestResponse {
+        ok: true,
+        status: Some(200),
+        duration_ms: started.elapsed().as_millis(),
+        model_count: None,
+        native_api: Some(native_api.as_str().to_string()),
+        native_api_source: Some(native_api_source),
+        message: "OK, ChatGPT subscription credential verified".to_string(),
+    })
+    .into_response()
 }

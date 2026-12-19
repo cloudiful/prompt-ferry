@@ -355,7 +355,7 @@ async fn insert_endpoint_oauth(conn: &mut PgConnection, domains: &SnapshotDomain
     }
     let mut query = QueryBuilder::new(
         "INSERT INTO endpoint_oauth_tokens (endpoint_id, access_token, refresh_token, expires_at, \
-         created_at, updated_at) ",
+         invalidated_at, created_at, updated_at) ",
     );
     query.push_values(tokens, |mut row, endpoint| {
         let oauth = endpoint
@@ -366,6 +366,7 @@ async fn insert_endpoint_oauth(conn: &mut PgConnection, domains: &SnapshotDomain
             .push_bind(oauth.access_token.clone())
             .push_bind(oauth.refresh_token.clone())
             .push_bind(oauth.expires_at)
+            .push_bind(oauth.invalidated_at)
             .push_bind(endpoint.created_at)
             .push_bind(endpoint.updated_at);
     });

@@ -4,6 +4,8 @@
 //! plus device-code). Tokens go straight into the R2a envelope, so token types
 //! carry no `Debug`/`Serialize` and every upstream message is truncated.
 
+use std::time::Duration;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::Rng;
 use reqwest::Client;
@@ -15,6 +17,7 @@ use super::truncate_message;
 pub(super) const CHATGPT_ISSUER: &str = "https://auth.openai.com";
 pub(super) const BROWSER_REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const CHATGPT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const OAUTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct PkceCodes {
@@ -188,10 +191,9 @@ pub async fn poll_device_authorization(
         }
         // ChatGPT keeps returning 403 (or 404) until the code is confirmed.
         403 | 404 => Ok(DevicePollOutcome::Pending),
-        status if status == 429 || status >= 500 => Err(classify_error(status, &value)),
+        status if status == 429 || status >= 500 => Err(classify_error(status)),
         _ => Ok(DevicePollOutcome::Denied(
-            error_message(&value)
-                .unwrap_or_else(|| format!("ChatGPT rejected the device code (HTTP {status})")),
+            "ChatGPT rejected the device authorization".to_string(),
         )),
     }
 }
@@ -253,12 +255,10 @@ pub fn parse_redirect_url(
     let params = parsed
         .query_pairs()
         .collect::<std::collections::HashMap<_, _>>();
-    if let Some(error) = params.get("error") {
-        let message = params
-            .get("error_description")
-            .map(|description| description.to_string())
-            .unwrap_or_else(|| error.to_string());
-        return Err(ChatgptOAuthError::AuthorizationDenied(message));
+    if params.contains_key("error") {
+        return Err(ChatgptOAuthError::AuthorizationDenied(
+            "ChatGPT authorization was denied or cancelled".to_string(),
+        ));
     }
     let Some(code) = params
         .get("code")
@@ -310,48 +310,105 @@ fn parse_interval(value: &Value) -> Option<u64> {
 }
 
 fn error_message(body: &Value) -> Option<String> {
-    let error = body.get("error")?;
-    error
-        .get("message")
+    if let Some(error) = body.get("error") {
+        if let Some(message) = error
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+        {
+            return Some(message.to_string());
+        }
+    }
+    for field in ["error_description", "message", "detail"] {
+        if let Some(message) = body
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+        {
+            return Some(message.to_string());
+        }
+    }
+    body.get("error")
         .and_then(Value::as_str)
-        .or_else(|| body.get("error_description").and_then(Value::as_str))
-        .or_else(|| error.as_str())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
         .map(str::to_string)
 }
 
 fn error_code(body: &Value) -> Option<String> {
-    match body.get("error")? {
-        Value::String(code) => Some(code.clone()),
-        error => error.get("code")?.as_str().map(str::to_string),
+    match body.get("error") {
+        Some(Value::String(code)) => Some(code.clone()),
+        Some(error) => error
+            .get("code")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        None => body.get("code").and_then(Value::as_str).map(str::to_string),
     }
 }
 
-fn classify_error(status: u16, body: &Value) -> ChatgptOAuthError {
-    let message = error_message(body)
-        .unwrap_or_else(|| format!("ChatGPT OAuth request failed with HTTP {status}"));
+fn is_definitive_grant_rejection(status: u16, body: &Value, fallback: Option<&str>) -> bool {
+    if !matches!(status, 400 | 401 | 403) {
+        return false;
+    }
+    if let Some(code) = error_code(body) {
+        let code = code.trim().to_ascii_lowercase();
+        if matches!(
+            code.as_str(),
+            "invalid_grant"
+                | "session_ended"
+                | "session_revoked"
+                | "token_revoked"
+                | "refresh_token_revoked"
+                | "refresh_token_reused"
+        ) {
+            return true;
+        }
+    }
+    let message = error_message(body).unwrap_or_default();
+    is_session_ended_message(&message)
+        || body
+            .get("detail")
+            .and_then(Value::as_str)
+            .is_some_and(is_session_ended_message)
+        || fallback.is_some_and(is_session_ended_message)
+}
+
+fn is_session_ended_message(message: &str) -> bool {
+    message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+        == "your session has ended. please log in again."
+}
+
+fn classify_error(status: u16) -> ChatgptOAuthError {
     if status == 429 {
-        return ChatgptOAuthError::RateLimited(message);
+        return ChatgptOAuthError::RateLimited(
+            "ChatGPT OAuth request was rate limited; try again later".to_string(),
+        );
     }
     ChatgptOAuthError::Upstream {
         status: Some(status),
-        message,
+        message: "ChatGPT OAuth request failed".to_string(),
     }
 }
 
-/// Token-endpoint classification: 400/401 means the grant was rejected.
-fn classify_token_error(status: u16, body: &Value) -> ChatgptOAuthError {
-    if matches!(status, 400 | 401) && error_code(body).is_none_or(|code| code == "invalid_grant") {
-        let message = error_message(body)
-            .unwrap_or_else(|| "ChatGPT rejected the authorization grant".to_string());
-        return ChatgptOAuthError::InvalidGrant(message);
+fn classify_token_error(status: u16, body: &Value, fallback: Option<&str>) -> ChatgptOAuthError {
+    if is_definitive_grant_rejection(status, body, fallback) {
+        return ChatgptOAuthError::InvalidGrant(
+            "ChatGPT subscription session has ended; complete the OAuth login again".to_string(),
+        );
     }
-    classify_error(status, body)
+    classify_error(status)
 }
 
-fn transport_error(error: reqwest::Error) -> ChatgptOAuthError {
+fn transport_error(_error: reqwest::Error) -> ChatgptOAuthError {
     ChatgptOAuthError::Upstream {
-        status: error.status().map(|status| status.as_u16()),
-        message: truncate_message(&error.to_string()),
+        status: None,
+        message: "ChatGPT OAuth network request failed; try again".to_string(),
     }
 }
 
@@ -373,6 +430,7 @@ async fn post_form(
         .join("&");
     let response = client
         .post(url)
+        .timeout(OAUTH_REQUEST_TIMEOUT)
         .header("content-type", "application/x-www-form-urlencoded")
         .body(body)
         .send()
@@ -386,13 +444,16 @@ async fn decode_response(
     token_endpoint: bool,
 ) -> Result<Value, ChatgptOAuthError> {
     let status = response.status().as_u16();
-    let value = response.json::<Value>().await.unwrap_or(Value::Null);
+    let text = response.text().await.unwrap_or_default();
+    let value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         return Ok(value);
     }
+    let trimmed = text.trim();
+    let response_text = (!trimmed.is_empty()).then(|| truncate_message(trimmed));
     Err(if token_endpoint {
-        classify_token_error(status, &value)
+        classify_token_error(status, &value, response_text.as_deref())
     } else {
-        classify_error(status, &value)
+        classify_error(status)
     })
 }

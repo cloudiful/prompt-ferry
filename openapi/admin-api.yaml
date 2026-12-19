@@ -4494,6 +4494,13 @@ components:
           type: array
           items:
             type: string
+    EndpointOAuthState:
+      type: string
+      enum:
+      - not_logged_in
+      - valid
+      - expired
+      - invalidated
     EndpointOAuthStatusResponse:
       type: object
       description: |-
@@ -4504,6 +4511,7 @@ components:
       - plan
       - has_oauth_token
       - expired
+      - state
       properties:
         endpoint_id:
           type: string
@@ -4519,6 +4527,8 @@ components:
           type: boolean
         plan:
           $ref: '#/components/schemas/EndpointPlan'
+        state:
+          $ref: '#/components/schemas/EndpointOAuthState'
     EndpointPage:
       type: object
       required:

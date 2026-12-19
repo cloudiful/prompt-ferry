@@ -1,16 +1,17 @@
-import { Copy, ExternalLink, LoaderCircle } from 'lucide-react'
+import { ExternalLink, LoaderCircle, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { OAuthDeviceStartResponse } from '@/generated/admin-api'
-import { formatApiError } from '@/api'
+import type { MessageKey } from '@/i18n'
 import {
   pollEndpointDeviceLogin,
   startEndpointDeviceLogin,
 } from '@/api/endpoint-oauth'
+import { CopyButton } from '@cloudiful/ui/feedback'
 import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
-import { copyText } from '@/lib/clipboard'
 import {
-  sanitizeOAuthErrorMessage,
+  oauthErrorMessageKey,
+  safeOAuthUrl,
   type OAuthStatusSnapshot,
   type RunOAuthAction,
 } from '@/models/endpoints/oauth'
@@ -23,17 +24,6 @@ type EndpointOAuthDeviceLoginProps = {
   isSnapshotCurrent: (snapshot: OAuthStatusSnapshot) => boolean
   refreshStatus: () => Promise<void>
   runAction: RunOAuthAction
-}
-
-function safeVerificationUrl(value: string): string | null {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:'
-      ? url.toString()
-      : null
-  } catch {
-    return null
-  }
 }
 
 export function EndpointOAuthDeviceLogin({
@@ -49,7 +39,7 @@ export function EndpointOAuthDeviceLogin({
   const [device, setDevice] = useState<OAuthDeviceStartResponse | null>(null)
   const [starting, setStarting] = useState(false)
   const [polling, setPolling] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<MessageKey | null>(null)
   const deviceRef = useRef<OAuthDeviceStartResponse | null>(null)
   const startingRef = useRef(false)
   const pollingRef = useRef(false)
@@ -87,7 +77,7 @@ export function EndpointOAuthDeviceLogin({
     setDevice(null)
     setStarting(false)
     setPolling(false)
-    setMessage('')
+    setMessage(null)
     return () => releaseFlow()
   }, [dialogGeneration, endpointId])
 
@@ -151,7 +141,7 @@ export function EndpointOAuthDeviceLogin({
         flowEndpointIdRef.current = ''
         deviceRef.current = null
         setDevice(null)
-        setMessage('')
+        setMessage(null)
       }
     } catch (cause) {
       if (claimed && currentFlowIsValid(snapshot, flowGeneration, flowId)) {
@@ -159,9 +149,7 @@ export function EndpointOAuthDeviceLogin({
         flowEndpointIdRef.current = ''
         deviceRef.current = null
         setDevice(null)
-        setMessage(
-          sanitizeOAuthErrorMessage(formatApiError(cause), [], t('error')),
-        )
+        setMessage(oauthErrorMessageKey(cause))
       }
     } finally {
       if (claimed && flowGenerationRef.current === flowGeneration) {
@@ -190,7 +178,7 @@ export function EndpointOAuthDeviceLogin({
           flowEndpointIdRef.current = snapshot.endpointId
           startingRef.current = true
           setStarting(true)
-          setMessage('')
+          setMessage(null)
           return startEndpointDeviceLogin(snapshot.endpointId)
         },
         'oauth-device-start',
@@ -207,9 +195,7 @@ export function EndpointOAuthDeviceLogin({
       }, intervalSeconds * 1000)
     } catch (cause) {
       if (claimed && currentFlowIsValid(snapshot, flowGeneration)) {
-        setMessage(
-          sanitizeOAuthErrorMessage(formatApiError(cause), [], t('error')),
-        )
+        setMessage(oauthErrorMessageKey(cause))
       }
     } finally {
       if (claimed && flowGenerationRef.current === flowGeneration) {
@@ -219,55 +205,78 @@ export function EndpointOAuthDeviceLogin({
     }
   }
 
-  const verificationUrl = device
-    ? safeVerificationUrl(device.verification_uri)
-    : null
-
-  async function copy(value: string): Promise<void> {
-    try {
-      await copyText(value)
-    } catch {
-      // The value remains selectable when clipboard access is unavailable.
-    }
+  const verificationUrl = device ? safeOAuthUrl(device.verification_uri) : null
+  const copyLabels = {
+    idle: t('copy'),
+    copied: t('copyDone'),
+    failed: t('copyFailed'),
   }
 
   return (
-    <section aria-label={t('endpointOAuthDeviceLogin')} className="grid gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-medium">
-          {t('endpointOAuthDeviceLogin')}
-        </span>
+    <section aria-label={t('endpointOAuthDeviceLogin')} className="grid gap-3">
+      {!device ? (
         <Button
-          className="text-sm [&_svg]:size-4"
+          className="text-sm justify-self-start [&_svg]:size-4"
           disabled={actionPending || starting || polling}
           onClick={() => void startDevice()}
           type="button"
-          variant="outline"
         >
           {starting ? (
             <LoaderCircle aria-hidden="true" className="animate-spin" />
           ) : null}
           {t('endpointOAuthDeviceStart')}
         </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {t('endpointOAuthDeviceHint')}
-      </p>
-      {device ? (
+      ) : (
         <div className="grid min-w-0 gap-2">
-          <div className="flex items-center gap-2">
+          <p className="text-xs text-muted-foreground">
+            {t('endpointOAuthDeviceHint')}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
             <code className="rounded bg-muted px-2 py-1 font-mono text-sm">
               {device.user_code}
             </code>
-            <Button
-              className="shrink-0 p-0 size-6 min-h-6 min-w-6 [&_svg]:size-4"
-              aria-label={t('endpointOAuthCopy')}
+            <CopyButton
               disabled={actionPending}
-              onClick={() => void copy(device.user_code)}
+              labels={copyLabels}
+              value={device.user_code}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {verificationUrl ? (
+              <a
+                className="inline-flex min-h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                href={verificationUrl}
+                rel="noreferrer"
+                target="_blank"
+              >
+                <ExternalLink aria-hidden="true" className="size-4" />
+                {t('endpointOAuthOpenVerification')}
+              </a>
+            ) : (
+              <span className="break-all text-sm">
+                {device.verification_uri}
+              </span>
+            )}
+            {verificationUrl ? (
+              <CopyButton
+                disabled={actionPending}
+                labels={copyLabels}
+                value={verificationUrl}
+              />
+            ) : null}
+            <Button
+              className="text-sm [&_svg]:size-4"
+              disabled={actionPending || starting || polling}
+              onClick={() => void startDevice()}
               type="button"
-              variant="ghost"
+              variant="outline"
             >
-              <Copy aria-hidden="true" />
+              {starting ? (
+                <LoaderCircle aria-hidden="true" className="animate-spin" />
+              ) : (
+                <RefreshCw aria-hidden="true" />
+              )}
+              {t('endpointOAuthDeviceRestart')}
             </Button>
           </div>
           <p
@@ -281,22 +290,13 @@ export function EndpointOAuthDeviceLogin({
               />
             ) : null}
             <span>{t('endpointOAuthDeviceWaiting')}</span>
-            {verificationUrl ? (
-              <a href={verificationUrl} rel="noreferrer" target="_blank">
-                <ExternalLink
-                  aria-hidden="true"
-                  className="mr-1 inline size-3"
-                />
-                {verificationUrl}
-              </a>
-            ) : (
-              <span className="break-all">{device.verification_uri}</span>
-            )}
           </p>
         </div>
-      ) : null}
+      )}
       {message ? (
-        <p className="break-words text-sm text-destructive">{message}</p>
+        <p className="break-words text-sm text-destructive" role="alert">
+          {t(message)}
+        </p>
       ) : null}
     </section>
   )

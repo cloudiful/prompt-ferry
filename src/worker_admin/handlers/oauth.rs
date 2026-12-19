@@ -5,13 +5,15 @@
 //! pending-login registry plus R2a persistence in `oauth_session`; this module
 //! owns the admin routes and is the public test surface (`worker_admin::oauth`).
 
-use super::chatgpt_backend::chatgpt_oauth_issuer;
+use super::chatgpt_backend::{
+    ChatgptBackendError, chatgpt_oauth_issuer, refresh_stored_endpoint_token,
+};
 use super::oauth_client::BROWSER_REDIRECT_URI;
 use super::oauth_session::{
     PendingBrowserFlow, PendingDeviceFlow, browser_flow, complete_login, device_flow,
     endpoint_not_found, ensure_login_endpoint, flow_not_found, oauth_client, oauth_error_response,
-    oauth_status_response, persist_token, publish_token_snapshot, remove_browser_flow,
-    remove_device_flow, store_browser_flow, store_device_flow, token_expired,
+    oauth_status_response, publish_token_snapshot, remove_browser_flow, remove_device_flow,
+    store_browser_flow, store_device_flow,
 };
 use super::*;
 use crate::openapi_export::schemas::ErrorEnvelope;
@@ -371,46 +373,53 @@ pub(super) async fn oauth_refresh(
         }
         Err(err) => return internal(&state, err),
     };
-    // Refresh on expiry only; a valid token is reported as-is.
-    if !token_expired(token.expires_at) {
-        return oauth_status_response(&state, endpoint_id).await;
+    if token.invalidated_at.is_some() {
+        return oauth_error_response(
+            &state,
+            ChatgptOAuthError::InvalidGrant(
+                "ChatGPT subscription session has ended; complete the OAuth login again"
+                    .to_string(),
+            ),
+        );
     }
     let client = match oauth_client(&state, endpoint_id).await {
         Ok(client) => client,
         Err(response) => return response.into_response(),
     };
-    match refresh_chatgpt_tokens(&client, &chatgpt_oauth_issuer(), &token.refresh_token).await {
-        Ok(tokens) => {
-            // The refresh response may omit a rotated refresh token; keep the
-            // stored one in that case.
-            let refresh_token = tokens.refresh_token.unwrap_or(token.refresh_token);
-            match persist_token(
-                &state,
-                endpoint_id,
-                tokens.access_token,
-                refresh_token,
-                tokens.expires_in_seconds,
-            )
-            .await
-            {
-                Ok(()) => oauth_status_response(&state, endpoint_id).await,
-                Err(response) => response.into_response(),
-            }
-        }
-        Err(error @ ChatgptOAuthError::InvalidGrant(_)) => {
-            // Revoked/expired refresh token: drop the stored credential so the
-            // derived plan falls back to platform_api_key.
-            if let Err(err) = state
-                .config_repository
-                .clear_endpoint_oauth_token(endpoint_id)
-                .await
-            {
-                return internal(&state, err);
-            }
+    match refresh_stored_endpoint_token(&state.config_repository, &client, endpoint_id).await {
+        Ok(_) => {
             publish_token_snapshot(&state).await;
-            oauth_error_response(&state, error)
+            oauth_status_response(&state, endpoint_id).await
         }
-        Err(error) => oauth_error_response(&state, error),
+        Err(ChatgptBackendError::InvalidGrant(message)) => {
+            publish_token_snapshot(&state).await;
+            oauth_error_response(&state, ChatgptOAuthError::InvalidGrant(message))
+        }
+        Err(ChatgptBackendError::NotConfigured(message)) => {
+            if message.starts_with("no ChatGPT OAuth token is stored") {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "oauth_not_configured",
+                    &maybe_redact(&state, &message),
+                )
+            } else {
+                internal(&state, anyhow::anyhow!(message))
+            }
+        }
+        Err(ChatgptBackendError::Upstream {
+            status: Some(429),
+            message,
+        }) => oauth_error_response(&state, ChatgptOAuthError::RateLimited(message)),
+        Err(ChatgptBackendError::Upstream { status, message }) => {
+            oauth_error_response(&state, ChatgptOAuthError::Upstream { status, message })
+        }
+        Err(ChatgptBackendError::Timeout) => oauth_error_response(
+            &state,
+            ChatgptOAuthError::Upstream {
+                status: None,
+                message: "ChatGPT OAuth token refresh timed out".to_string(),
+            },
+        ),
     }
 }
 

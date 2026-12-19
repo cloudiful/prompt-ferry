@@ -51,44 +51,27 @@ impl ChatGptQuotaFetcher for StoredOAuthQuotaFetcher {
             // Issue #1004 P1: the admin credential probe and this quota
             // service share one resolution path, so an expired token is
             // refreshed (and the rotated credential persisted) identically.
-            let (access_token, account_id) =
-                match chatgpt_backend::resolve_subscription_access_token(
-                    repository,
-                    &client,
-                    endpoint_id,
-                    &token,
-                )
-                .await
-                {
-                    Ok(resolved) => resolved,
-                    Err(ChatgptBackendError::InvalidGrant(_)) => {
-                        return Err(ChatGptQuotaError::Auth);
-                    }
-                    Err(ChatgptBackendError::NotConfigured(_)) => {
-                        return Err(ChatGptQuotaError::Storage);
-                    }
-                    Err(ChatgptBackendError::Timeout) => {
-                        return Err(ChatGptQuotaError::Timeout);
-                    }
-                    Err(ChatgptBackendError::Upstream { .. }) => {
-                        return Err(ChatGptQuotaError::Upstream);
-                    }
-                };
-            chatgpt_backend::fetch_chatgpt_quota(&client, &access_token, account_id.as_deref())
-                .await
-                .map_err(|error| match error {
-                    ChatgptBackendError::NotConfigured(_) => ChatGptQuotaError::NotConfigured,
-                    ChatgptBackendError::InvalidGrant(_) => ChatGptQuotaError::Auth,
-                    ChatgptBackendError::Timeout => ChatGptQuotaError::Timeout,
-                    ChatgptBackendError::Upstream {
-                        status: Some(200), ..
-                    } => ChatGptQuotaError::InvalidQuota,
-                    ChatgptBackendError::Upstream {
-                        status: Some(401 | 403),
-                        ..
-                    } => ChatGptQuotaError::Auth,
-                    ChatgptBackendError::Upstream { .. } => ChatGptQuotaError::Upstream,
-                })
+            let quota = chatgpt_backend::fetch_stored_endpoint_quota(
+                repository,
+                &client,
+                endpoint_id,
+                &token,
+            )
+            .await
+            .map_err(|error| match error {
+                ChatgptBackendError::NotConfigured(_) => ChatGptQuotaError::Storage,
+                ChatgptBackendError::InvalidGrant(_) => ChatGptQuotaError::Auth,
+                ChatgptBackendError::Timeout => ChatGptQuotaError::Timeout,
+                ChatgptBackendError::Upstream {
+                    status: Some(200), ..
+                } => ChatGptQuotaError::InvalidQuota,
+                ChatgptBackendError::Upstream {
+                    status: Some(401 | 403),
+                    ..
+                } => ChatGptQuotaError::Auth,
+                ChatgptBackendError::Upstream { .. } => ChatGptQuotaError::Upstream,
+            })?;
+            Ok(quota)
         })
     }
 }

@@ -211,6 +211,15 @@ pub enum OAuthLoginStatus {
     Complete,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointOAuthState {
+    NotLoggedIn,
+    Valid,
+    Expired,
+    Invalidated,
+}
+
 /// Issue #599 R2b: device-code login start. The admin UI shows `user_code` and
 /// `verification_uri`, then polls the device poll route at `interval_seconds`
 /// (plus a small safety margin).
@@ -268,6 +277,7 @@ pub struct EndpointOAuthStatusResponse {
     pub has_oauth_token: bool,
     pub expires_at: Option<DateTime<Utc>>,
     pub expired: bool,
+    pub state: EndpointOAuthState,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]

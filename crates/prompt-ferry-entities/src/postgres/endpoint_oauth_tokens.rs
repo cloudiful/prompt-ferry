@@ -12,6 +12,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub refresh_token: Option<String>,
     pub expires_at: Option<DateTimeUtc>,
+    pub invalidated_at: Option<DateTimeUtc>,
     #[sea_orm(
         column_type = "TimestampWithTimeZone",
         default_expr = "Expr::current_timestamp()"
@@ -31,6 +32,7 @@ impl std::fmt::Debug for Model {
             .field("access_token", &"[REDACTED]")
             .field("refresh_token", &"[REDACTED]")
             .field("expires_at", &self.expires_at)
+            .field("invalidated_at", &self.invalidated_at)
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()

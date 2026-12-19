@@ -219,7 +219,12 @@ mod tests {
         },
         TriggerTable {
             table: "endpoint_oauth_tokens",
-            config: &["access_token", "refresh_token", "expires_at"],
+            config: &[
+                "access_token",
+                "refresh_token",
+                "expires_at",
+                "invalidated_at",
+            ],
             ignored: &["endpoint_id", "created_at", "updated_at"],
         },
         TriggerTable {
@@ -561,10 +566,16 @@ mod tests {
                 table.config.join(", "),
                 table.table
             );
-            let update_sql = if table.table == "model_endpoint_rules" {
-                include_str!("../../migrations/20261218165111_route_capabilities.up.sql")
-            } else {
-                sql
+            let update_sql = match table.table {
+                "model_endpoint_rules" => {
+                    include_str!("../../migrations/20261218165111_route_capabilities.up.sql")
+                }
+                "endpoint_oauth_tokens" => {
+                    include_str!(
+                        "../../migrations/20261219100508_endpoint_oauth_token_invalidated_at.up.sql"
+                    )
+                }
+                _ => sql,
             };
             let start = update_sql
                 .find(&update)

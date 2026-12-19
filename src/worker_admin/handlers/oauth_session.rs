@@ -127,19 +127,24 @@ pub(super) async fn oauth_client(
 async fn stored_token_status(
     state: &AdminState,
     endpoint_id: Uuid,
-) -> anyhow::Result<(bool, Option<chrono::DateTime<Utc>>)> {
-    let Some(token) = state
+) -> anyhow::Result<Option<db::EndpointOAuthToken>> {
+    state
         .config_repository
         .get_endpoint_oauth_token(endpoint_id)
-        .await?
-    else {
-        return Ok((false, None));
-    };
-    Ok((true, token.expires_at))
+        .await
 }
 
 pub(super) fn token_expired(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
     expires_at.is_some_and(|expires_at| expires_at <= Utc::now())
+}
+
+fn oauth_state(token: Option<&db::EndpointOAuthToken>) -> EndpointOAuthState {
+    match token {
+        None => EndpointOAuthState::NotLoggedIn,
+        Some(token) if token.invalidated_at.is_some() => EndpointOAuthState::Invalidated,
+        Some(token) if token_expired(token.expires_at) => EndpointOAuthState::Expired,
+        Some(_) => EndpointOAuthState::Valid,
+    }
 }
 
 pub(super) async fn oauth_status_response(state: &AdminState, endpoint_id: Uuid) -> Response {
@@ -149,12 +154,15 @@ pub(super) async fn oauth_status_response(state: &AdminState, endpoint_id: Uuid)
         Err(err) => return internal(state, err),
     };
     match stored_token_status(state, endpoint_id).await {
-        Ok((has_oauth_token, expires_at)) => Json(EndpointOAuthStatusResponse {
+        Ok(token) => Json(EndpointOAuthStatusResponse {
             endpoint_id,
             plan: endpoint.plan,
-            has_oauth_token,
-            expires_at,
-            expired: token_expired(expires_at),
+            has_oauth_token: token.is_some(),
+            expires_at: token.as_ref().and_then(|token| token.expires_at),
+            expired: token
+                .as_ref()
+                .is_some_and(|token| token_expired(token.expires_at)),
+            state: oauth_state(token.as_ref()),
         })
         .into_response(),
         Err(err) => internal(state, err),

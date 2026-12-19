@@ -210,9 +210,13 @@ async fn chatgpt_subscription_usage(
             );
         }
     };
-    let account_id = chatgpt_backend::codex_account_id_from_access_token(&token.access_token);
-    match chatgpt_backend::fetch_chatgpt_quota(&client, &token.access_token, account_id.as_deref())
-        .await
+    match chatgpt_backend::fetch_stored_endpoint_quota(
+        &state.config_repository,
+        &client,
+        endpoint_id,
+        &token,
+    )
+    .await
     {
         Ok(quota) => Json(quota_status::decorate_usage(
             &state.token_plan_quota,
