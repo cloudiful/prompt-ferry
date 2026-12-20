@@ -170,6 +170,7 @@ mod tests {
             path: "/mcp".to_string(),
             headers: Vec::new(),
             body: br#"{"method":"tools/call"}"#.to_vec(),
+            downstream_grant: None,
             user_id: Some(7),
             client_key_hash: None,
             http_request_content_encoding: None,

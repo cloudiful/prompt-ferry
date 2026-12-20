@@ -44,6 +44,7 @@ pub(super) fn aggregate_initialize_result() -> anyhow::Result<Value> {
         .enable_resources()
         .enable_prompts()
         .enable_completions()
+        .enable_tool_list_changed()
         .build();
     let result = InitializeResult::new(capabilities)
         .with_protocol_version(DEFAULT_PROTOCOL_VERSION)

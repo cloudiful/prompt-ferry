@@ -66,6 +66,7 @@ impl IntoResponse for Error {
             "server_error" => StatusCode::INTERNAL_SERVER_ERROR,
             "disabled" => StatusCode::NOT_FOUND,
             "access_denied" => StatusCode::FORBIDDEN,
+            "conflict" => StatusCode::CONFLICT,
             "temporarily_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
         };
@@ -249,7 +250,9 @@ async fn register(
         || r.token_endpoint_auth_method
             .as_deref()
             .is_some_and(|v| v != "none")
-        || r.scope.as_deref().is_some_and(|v| v != "mcp")
+        || r.scope
+            .as_deref()
+            .is_some_and(|v| store::ScopeSpec::parse(v).is_none())
         || r.response_types.is_some_and(|v| v != ["code"])
         || r.grant_types.is_some_and(|v| {
             !v.iter().any(|t| t == "authorization_code")
@@ -259,11 +262,17 @@ async fn register(
     {
         return Err(Error("invalid_client_metadata"));
     }
+    let scope = r
+        .scope
+        .as_deref()
+        .and_then(store::ScopeSpec::parse)
+        .unwrap_or_else(store::ScopeSpec::default_mcp)
+        .canonical();
     let id = secret("mcp_");
     if !store::register(&s.pool, &id, &i, &name, &r.redirect_uris).await? {
         return Err(Error("temporarily_unavailable"));
     }
-    Ok((StatusCode::CREATED,Json(json!({"client_id":id,"client_name":name,"redirect_uris":r.redirect_uris,"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":"mcp"}))).into_response())
+    Ok((StatusCode::CREATED,Json(json!({"client_id":id,"client_name":name,"redirect_uris":r.redirect_uris,"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"scope":scope}))).into_response())
 }
 fn content(h: &HeaderMap, expected: &str) -> Result<()> {
     if h.get_all("content-type").iter().count() != 1
@@ -305,7 +314,9 @@ impl Params {
             }
         }
         let p = Self(map);
-        if p.opt("scope").is_some_and(|v| v != "mcp") {
+        if p.opt("scope")
+            .is_some_and(|v| store::ScopeSpec::parse(v).is_none())
+        {
             return Err(Error("invalid_scope"));
         }
         if p.opt("client_secret").is_some() || p.opt("client_assertion").is_some() {
@@ -338,6 +349,11 @@ async fn authorize(State(s): State<AdminState>, RawQuery(q): RawQuery) -> Result
     if !resource.strip_prefix(&i).is_some_and(path_ok) {
         return Err(Error("invalid_target"));
     }
+    let requested_scope = match p.opt("scope") {
+        Some(raw) => store::ScopeSpec::parse(raw).ok_or(Error("invalid_scope"))?,
+        None => store::ScopeSpec::default_mcp(),
+    }
+    .canonical();
     let request = secret("req_");
     let redirect = p.get("redirect_uri")?;
     if !callback(redirect) {
@@ -370,6 +386,7 @@ async fn authorize(State(s): State<AdminState>, RawQuery(q): RawQuery) -> Result
                 state: p.opt("state"),
                 challenge,
                 hash: &hash(&request),
+                requested_scope: &requested_scope,
             },
         )
         .await?
@@ -384,6 +401,7 @@ async fn authorize(State(s): State<AdminState>, RawQuery(q): RawQuery) -> Result
                 state: p.opt("state"),
                 challenge,
                 hash: &hash(&request),
+                requested_scope: &requested_scope,
             },
         )
         .await?
@@ -413,7 +431,8 @@ async fn token(
 ) -> Result<Json<serde_json::Value>> {
     let i = issuer(&s)?;
     let p = form(&h, &body, query)?;
-    let (credential, challenge, redirect) = match p.get("grant_type")? {
+    let grant_type = p.get("grant_type")?;
+    let (credential, challenge, redirect) = match grant_type {
         "authorization_code" => {
             let v = p.get("code_verifier")?;
             if !(43..=128).contains(&v.len())
@@ -428,9 +447,21 @@ async fn token(
         "refresh_token" => (p.get("refresh_token")?, None, None),
         _ => return Err(Error("unsupported_grant_type")),
     };
+    let requested_scope = if grant_type == "refresh_token" {
+        match p.opt("scope") {
+            Some(raw) => Some(
+                store::ScopeSpec::parse(raw)
+                    .ok_or(Error("invalid_scope"))?
+                    .canonical(),
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
     let access = secret("pfmcp_");
     let refresh = secret("pfr_");
-    if !store::exchange(
+    let scope = match store::exchange(
         &s.pool,
         store::Exchange {
             issuer: &i,
@@ -442,14 +473,17 @@ async fn token(
             access: &hash(&access),
             refresh: &hash(&refresh),
             resource: p.opt("resource"),
+            requested_scope: requested_scope.as_deref(),
         },
     )
     .await?
     {
-        return Err(Error("invalid_grant"));
-    }
+        store::ExchangeOutcome::Accepted(scope) => scope,
+        store::ExchangeOutcome::ScopeMismatch => return Err(Error("invalid_scope")),
+        store::ExchangeOutcome::InvalidGrant => return Err(Error("invalid_grant")),
+    };
     Ok(Json(
-        json!({"access_token":access,"refresh_token":refresh,"expires_in":600,"token_type":"Bearer","scope":"mcp"}),
+        json!({"access_token":access,"refresh_token":refresh,"expires_in":600,"token_type":"Bearer","scope":scope}),
     ))
 }
 async fn revoke(

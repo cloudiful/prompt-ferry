@@ -9,6 +9,7 @@
 //! the settings that the database owns.
 
 use rand::RngExt;
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -183,7 +184,7 @@ async fn reconcile_node_config(
             revision = after_publish;
             continue;
         }
-        invalidate_configuration_caches(state).await?;
+        invalidate_configuration_caches(state, &mut fingerprints.mcp_servers).await?;
         applied.commit(after_publish);
         info!(
             revision = after_publish,
@@ -200,10 +201,43 @@ async fn reconcile_node_config(
 /// a configuration change already selects a different entry. The MCP catalog
 /// is keyed by the server id alone and must be invalidated when configuration
 /// changes on another node.
-async fn invalidate_configuration_caches(state: &AdminState) -> anyhow::Result<()> {
-    for server in db::list_mcp_servers(&state.pool).await? {
-        state.mcp_catalog_service.invalidate(server.server_id).await;
+async fn invalidate_configuration_caches(
+    state: &AdminState,
+    known: &mut HashMap<uuid::Uuid, (chrono::DateTime<chrono::Utc>, bool)>,
+) -> anyhow::Result<()> {
+    let servers = db::list_mcp_servers(&state.pool).await?;
+    let mut current = HashMap::with_capacity(servers.len());
+    for server in &servers {
+        current.insert(server.server_id, (server.updated_at, server.enabled));
     }
+    for server in &servers {
+        match known.get(&server.server_id) {
+            Some(&(generation, enabled))
+                if generation == server.updated_at && enabled == server.enabled => {}
+            Some(_) => {
+                if server.enabled {
+                    state
+                        .mcp_catalog_service
+                        .clear_refresh_failure(server)
+                        .await;
+                    state.mcp_catalog_service.spawn_refresh(server.clone());
+                } else {
+                    state.mcp_catalog_service.invalidate(server.server_id).await;
+                }
+            }
+            None => {
+                if server.enabled {
+                    state.mcp_catalog_service.spawn_refresh(server.clone());
+                }
+            }
+        }
+    }
+    for server_id in known.keys() {
+        if !current.contains_key(server_id) {
+            state.mcp_catalog_service.invalidate(*server_id).await;
+        }
+    }
+    *known = current;
     Ok(())
 }
 
@@ -220,6 +254,7 @@ fn node_reconnect_delay(attempt: u32) -> Duration {
 #[derive(Default)]
 struct RefreshFingerprints {
     redaction: Option<u64>,
+    mcp_servers: HashMap<uuid::Uuid, (chrono::DateTime<chrono::Utc>, bool)>,
 }
 
 /// Gather and apply the database-backed configuration without publishing.

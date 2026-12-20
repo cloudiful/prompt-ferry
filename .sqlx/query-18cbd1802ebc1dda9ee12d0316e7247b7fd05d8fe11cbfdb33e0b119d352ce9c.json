@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE mcp_downstream_grants SET user_id=$1, session_hash=$2\nWHERE issuer=$3 AND request_hash=$4 AND expires_at>now()\nAND (session_hash IS NULL OR (session_hash=$2 AND user_id=$1))\nRETURNING id,client_id,client_name,redirect_uri,resource,expires_at\n",
+  "query": "UPDATE mcp_downstream_grants SET user_id=$1, session_hash=$2\nWHERE issuer=$3 AND request_hash=$4 AND expires_at>now()\nAND (session_hash IS NULL OR (session_hash=$2 AND user_id=$1))\nRETURNING id,client_id,client_name,redirect_uri,resource,requested_scope,scope,policy,authorized_at,last_used_at,expires_at\n",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,61 @@
       },
       {
         "ordinal": 5,
+        "name": "requested_scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "requested_scope"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "policy",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "policy"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "authorized_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "authorized_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "expires_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -84,8 +139,13 @@
       false,
       false,
       false,
+      false,
+      false,
+      true,
+      true,
+      true,
       false
     ]
   },
-  "hash": "a11766181f7ff60756c5790a1e82e6eebf331a69dcea8e29b18b72b4f8614b16"
+  "hash": "18cbd1802ebc1dda9ee12d0316e7247b7fd05d8fe11cbfdb33e0b119d352ce9c"
 }

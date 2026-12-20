@@ -10,7 +10,7 @@ use rmcp::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::db::McpServer;
+use crate::db::{McpServer, downstream::GrantPolicy};
 
 use super::{
     McpRuntimeStorage, ProxyService, RequestScope, filtering,
@@ -23,7 +23,8 @@ use super::{
 use crate::mcp::McpCatalogService;
 use crate::mcp::output_schema::normalize_tools_list_result;
 use crate::mcp::targeting::{
-    PrefixedTarget, parse_prefixed_name, parse_resource_target, parse_resource_template_target,
+    AggregateNameKind, PrefixedTarget, parse_prefixed_name, parse_resource_target,
+    parse_resource_template_target, resolve_aggregate_target_boxed,
 };
 
 struct AggregateCallContext<'a> {
@@ -33,6 +34,7 @@ struct AggregateCallContext<'a> {
     method: &'a str,
     storage: &'a McpRuntimeStorage,
     selected_credential: Option<crate::db::McpCredential>,
+    grant: Option<&'a GrantPolicy>,
 }
 
 impl ProxyService {
@@ -125,8 +127,21 @@ impl ProxyService {
                 .await;
         }
 
-        let Some(target) = parse_prefixed_name(params.name.as_ref()) else {
-            return Err(ErrorData::invalid_params("name must be server__name", None));
+        let target = if scope.grant.is_some() {
+            resolve_aggregate_target_boxed(
+                &scope.storage,
+                &scope.cache,
+                scope.user_id,
+                scope.grant.as_ref().map(|grant| &grant.policy),
+                params.name.as_ref(),
+                AggregateNameKind::Tools,
+            )
+            .await
+            .map_err(super::internal_error)?
+            .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
+        } else {
+            parse_prefixed_name(params.name.as_ref())
+                .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
         };
         self.forward_aggregate_call(
             AggregateCallContext {
@@ -136,6 +151,7 @@ impl ProxyService {
                 method: "tools/call",
                 storage: &scope.storage,
                 selected_credential: scope.selected_credential.clone(),
+                grant: scope.grant.as_ref().map(|grant| &grant.policy),
             },
             with_meta(params, meta),
             target,
@@ -191,6 +207,7 @@ impl ProxyService {
                     method: "resources/read",
                     storage: &scope.storage,
                     selected_credential: scope.selected_credential.clone(),
+                    grant: scope.grant.as_ref().map(|grant| &grant.policy),
                 },
                 with_meta(params, meta),
                 target,
@@ -229,8 +246,21 @@ impl ProxyService {
                 .await;
         }
 
-        let Some(target) = parse_prefixed_name(&params.name) else {
-            return Err(ErrorData::invalid_params("name must be server__name", None));
+        let target = if scope.grant.is_some() {
+            resolve_aggregate_target_boxed(
+                &scope.storage,
+                &scope.cache,
+                scope.user_id,
+                scope.grant.as_ref().map(|grant| &grant.policy),
+                &params.name,
+                AggregateNameKind::Prompts,
+            )
+            .await
+            .map_err(super::internal_error)?
+            .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
+        } else {
+            parse_prefixed_name(&params.name)
+                .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
         };
         self.forward_aggregate_call(
             AggregateCallContext {
@@ -240,6 +270,7 @@ impl ProxyService {
                 method: "prompts/get",
                 storage: &scope.storage,
                 selected_credential: scope.selected_credential.clone(),
+                grant: scope.grant.as_ref().map(|grant| &grant.policy),
             },
             with_meta(params, meta),
             target,
@@ -276,14 +307,28 @@ impl ProxyService {
             method: "completion/complete",
             storage: &scope.storage,
             selected_credential: scope.selected_credential.clone(),
+            grant: scope.grant.as_ref().map(|grant| &grant.policy),
         };
         match params.r#ref {
             Reference::Prompt(ref prompt) => {
-                let Some(target) = parse_prefixed_name(&prompt.name) else {
-                    return Err(ErrorData::invalid_params(
-                        "ref/prompt name must be server__name",
-                        None,
-                    ));
+                let target = if scope.grant.is_some() {
+                    resolve_aggregate_target_boxed(
+                        &scope.storage,
+                        &scope.cache,
+                        scope.user_id,
+                        scope.grant.as_ref().map(|grant| &grant.policy),
+                        &prompt.name,
+                        AggregateNameKind::Prompts,
+                    )
+                    .await
+                    .map_err(super::internal_error)?
+                    .ok_or_else(|| {
+                        ErrorData::invalid_params("ref/prompt name must be server__name", None)
+                    })?
+                } else {
+                    parse_prefixed_name(&prompt.name).ok_or_else(|| {
+                        ErrorData::invalid_params("ref/prompt name must be server__name", None)
+                    })?
                 };
                 self.forward_aggregate_call(
                     context,
@@ -353,6 +398,15 @@ impl ProxyService {
         field: &str,
     ) -> Result<Value, ErrorData> {
         let server = self.load_server(scope).await?;
+        let grant = scope.grant.as_ref().map(|grant| &grant.policy);
+        if let Some(grant) = grant {
+            if !grant.allows_server(server.server_id) {
+                return Err(ErrorData::invalid_params("server is not allowed", None));
+            }
+            if field != "tools" && !grant.allows_service_items(server.server_id) {
+                return Err(ErrorData::invalid_params("method is not allowed", None));
+            }
+        }
         // The named catalog is acquired through the coordinated service, so a
         // cold or old catalog is recovered instead of reported as missing.
         let snapshot = McpCatalogService::from_storage(&scope.storage, &scope.cache)
@@ -373,9 +427,10 @@ impl ProxyService {
                 .tools
                 .into_iter()
                 .filter(|item| {
-                    item.get("name")
-                        .and_then(Value::as_str)
-                        .is_none_or(|name| filtering::is_tool_allowed(&server, name))
+                    item.get("name").and_then(Value::as_str).is_none_or(|name| {
+                        filtering::is_tool_allowed(&server, name)
+                            && grant.is_none_or(|grant| grant.allows_tool(server.server_id, name))
+                    })
                 })
                 .collect(),
             "resources" => snapshot
@@ -462,6 +517,7 @@ impl ProxyService {
             json_request(context.request_id, context.method, required_params(params)?),
             context.conversation_id,
             context.selected_credential.as_ref(),
+            context.grant,
         )
         .await
         .map_err(super::value::dispatch_error)?;

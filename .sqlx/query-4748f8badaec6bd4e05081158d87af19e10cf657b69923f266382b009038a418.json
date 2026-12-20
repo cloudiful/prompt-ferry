@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id,client_id,client_name,redirect_uri,resource,expires_at FROM mcp_downstream_grants\nWHERE issuer=$1 AND user_id=$2 AND expires_at>now() AND request_hash IS NULL\nORDER BY expires_at DESC\n",
+  "query": "UPDATE mcp_downstream_grants g SET last_used_at=now()\nWHERE g.access_hash=$1 AND g.resource=$2 AND g.expires_at>now() AND g.access_until>now()\nAND g.policy IS NOT NULL AND g.authorized_at IS NOT NULL AND g.scope <> ''\nAND EXISTS (SELECT 1 FROM users u WHERE u.user_id=g.user_id AND u.is_active)\nRETURNING g.id AS grant_id, g.user_id, g.policy, g.scope, g.access_hash\n",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "grant_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,56 +16,45 @@
       },
       {
         "ordinal": 1,
-        "name": "client_id",
-        "type_info": "Text",
+        "name": "user_id",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "mcp_downstream_grants",
-            "name": "client_id"
+            "name": "user_id"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "client_name",
-        "type_info": "Text",
+        "name": "policy",
+        "type_info": "Jsonb",
         "origin": {
           "Table": {
             "table": "mcp_downstream_grants",
-            "name": "client_name"
+            "name": "policy"
           }
         }
       },
       {
         "ordinal": 3,
-        "name": "redirect_uri",
+        "name": "scope",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "mcp_downstream_grants",
-            "name": "redirect_uri"
+            "name": "scope"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "resource",
+        "name": "access_hash",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "mcp_downstream_grants",
-            "name": "resource"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
-        "name": "expires_at",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "mcp_downstream_grants",
-            "name": "expires_at"
+            "name": "access_hash"
           }
         }
       }
@@ -73,17 +62,16 @@
     "parameters": {
       "Left": [
         "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
       false,
+      true,
+      true,
       false,
-      false,
-      false,
-      false,
-      false
+      true
     ]
   },
-  "hash": "72e10dfcf78b016876208be9436bb48e5ae0fd57275a3b1fc2dfe50c74a29f1e"
+  "hash": "4748f8badaec6bd4e05081158d87af19e10cf657b69923f266382b009038a418"
 }

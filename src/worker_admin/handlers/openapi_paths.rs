@@ -25,8 +25,8 @@ pub(crate) use super::endpoints::{
 pub(crate) use super::init::{__path_setup_initialize, __path_setup_status};
 pub(crate) use super::mcp::{
     __path_create_mcp_server, __path_delete_mcp_server, __path_get_mcp_catalog,
-    __path_list_mcp_providers, __path_list_mcp_servers, __path_test_mcp_server,
-    __path_update_mcp_server,
+    __path_list_mcp_providers, __path_list_mcp_servers, __path_refresh_mcp_catalog,
+    __path_test_mcp_server, __path_update_mcp_server,
 };
 pub(crate) use super::mcp_oauth::{
     __path_disconnect_mcp_oauth, __path_get_mcp_oauth_status, __path_mcp_oauth_callback,

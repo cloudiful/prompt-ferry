@@ -49,22 +49,24 @@ pub(super) async fn list_mcp_servers(
         .list_mcp_servers_page(Some(user.user_id), user.is_admin, first, rows)
         .await;
     match result {
-        Ok((total, servers)) => Json(McpServerPageResponse {
-            servers: servers
-                .iter()
-                .map(|server| {
-                    let mut row = McpServer::from(server);
-                    if !user.is_admin || row.owner_user_id.is_some_and(|id| id != user.user_id) {
-                        row.redact_sensitive_config();
-                    }
-                    row
-                })
-                .collect(),
-            total,
-            first,
-            rows,
-        })
-        .into_response(),
+        Ok((total, servers)) => {
+            let mut rows_out = Vec::with_capacity(servers.len());
+            for server in &servers {
+                let mut row = McpServer::from(server);
+                if !user.is_admin || row.owner_user_id.is_some_and(|id| id != user.user_id) {
+                    row.redact_sensitive_config();
+                }
+                row.catalog_status = state.mcp_catalog_service.catalog_status(server).await;
+                rows_out.push(row);
+            }
+            Json(McpServerPageResponse {
+                servers: rows_out,
+                total,
+                first,
+                rows,
+            })
+            .into_response()
+        }
         Err(err) => internal(&state, err),
     }
 }
@@ -103,7 +105,9 @@ pub(super) async fn create_mcp_server(
             if server.enabled {
                 state.mcp_catalog_service.spawn_refresh(server.clone());
             }
-            Json(McpServer::from(&server)).into_response()
+            let mut row = McpServer::from(&server);
+            row.catalog_status = state.mcp_catalog_service.catalog_status(&server).await;
+            Json(row).into_response()
         }
         Err(err) => internal(&state, err),
     }
@@ -156,7 +160,9 @@ pub(super) async fn update_mcp_server(
             if server.enabled {
                 state.mcp_catalog_service.spawn_refresh(server.clone());
             }
-            Json(McpServer::from(&server)).into_response()
+            let mut row = McpServer::from(&server);
+            row.catalog_status = state.mcp_catalog_service.catalog_status(&server).await;
+            Json(row).into_response()
         }
         Ok(None) => error(StatusCode::NOT_FOUND, "not_found", "mcp server not found"),
         Err(err) => internal(&state, err),
@@ -366,6 +372,7 @@ pub(super) async fn get_mcp_catalog(
             tools: Vec::new(),
             resources: Vec::new(),
             prompts: Vec::new(),
+            catalog_status: McpCatalogStatus::disabled(),
         })
         .into_response();
     }
@@ -389,7 +396,14 @@ pub(super) async fn get_mcp_catalog(
             .await
     };
     match catalog {
-        Ok(catalog) => Json(catalog).into_response(),
+        Ok(mut catalog) => {
+            let diagnostic = state.mcp_catalog_service.catalog_status(&server).await;
+            catalog.catalog_status.fetched_at = diagnostic.fetched_at;
+            catalog.catalog_status.last_failure = diagnostic.last_failure;
+            catalog.catalog_status.backoff_active = diagnostic.backoff_active;
+            catalog.catalog_status.omitted = diagnostic.omitted;
+            Json(catalog).into_response()
+        }
         Err(err) if err.to_string().contains("not found or disabled") => {
             error(StatusCode::NOT_FOUND, "not_found", "mcp server not found")
         }
@@ -399,6 +413,100 @@ pub(super) async fn get_mcp_catalog(
             "mcp catalog is not ready",
         ),
         Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/mcp-servers/{server_id}/catalog/refresh",
+    params(("server_id" = uuid::Uuid, Path, description = "MCP server ID")),
+    responses((status = 200, body = McpCatalogResponse, description = "Refreshed server catalog"), (status = 502, description = "Catalog refresh failed")),
+    tag = "mcp"
+)]
+pub(super) async fn refresh_mcp_catalog(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(server_id): Path<Uuid>,
+) -> Response {
+    let user = match ensure_admin(&state, &headers, ControlAction::McpServer).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    let server = match state.config_repository.get_mcp_server(server_id).await {
+        Ok(server) => server.filter(|s| s.owner_user_id.is_none_or(|id| id == user.user_id)),
+        Err(err) => return internal(&state, err),
+    };
+    let Some(server) = server else {
+        return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found");
+    };
+    if server.auth_mode == db::MCP_AUTH_MODE_OAUTH
+        && !db::oauth_owner_matches(&server, user.user_id)
+    {
+        return error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only the server owner may refresh a personal MCP OAuth catalog",
+        );
+    }
+    if !server.enabled {
+        return Json(McpCatalogResponse {
+            tools: Vec::new(),
+            resources: Vec::new(),
+            prompts: Vec::new(),
+            catalog_status: McpCatalogStatus::disabled(),
+        })
+        .into_response();
+    }
+    match state.mcp_catalog_service.refresh_server(&server).await {
+        Ok(_) => {}
+        Err(err) => {
+            let summary = summarize_error(&err);
+            tracing::warn!(
+                category = "mcp_catalog_refresh",
+                server_id = %server_id,
+                server_name = %server.name,
+                error_kind = summary.kind,
+                error_message = %maybe_redact(&state, &summary.message),
+                "manual MCP catalog refresh failed"
+            );
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "catalog_refresh_failed",
+                "failed to refresh MCP catalog",
+            );
+        }
+    }
+    let diagnostic = state.mcp_catalog_service.catalog_status(&server).await;
+    let visible_servers = match state
+        .config_repository
+        .list_visible_mcp_servers(Some(user.user_id))
+        .await
+    {
+        Ok(servers) => servers,
+        Err(err) => return internal(&state, err),
+    };
+    match state
+        .mcp_catalog_service
+        .catalog_for_server(&visible_servers, server.server_id)
+        .await
+    {
+        Ok(mut catalog) => {
+            catalog.catalog_status.fetched_at = diagnostic.fetched_at.clone();
+            catalog.catalog_status.last_failure = diagnostic.last_failure.clone();
+            catalog.catalog_status.backoff_active = diagnostic.backoff_active;
+            catalog.catalog_status.omitted = diagnostic.omitted;
+            if diagnostic.last_failure.is_some() && catalog.catalog_status.fetched_at.is_none() {
+                catalog.catalog_status.status = diagnostic.status.clone();
+            }
+            Json(catalog).into_response()
+        }
+        Err(_) => Json(McpCatalogResponse {
+            tools: Vec::new(),
+            resources: Vec::new(),
+            prompts: Vec::new(),
+            catalog_status: diagnostic,
+        })
+        .into_response(),
     }
 }
 

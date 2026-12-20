@@ -1,0 +1,153 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE mcp_downstream_grants SET policy=$4::jsonb, scope=$5\nWHERE issuer=$1 AND user_id=$2 AND id=$3 AND expires_at>now()\nAND request_hash IS NULL AND code_hash IS NULL\nAND access_hash IS NOT NULL AND refresh_hash IS NOT NULL\nAND policy IS NOT NULL AND authorized_at IS NOT NULL\nAND policy=$6::jsonb\nRETURNING id,client_id,client_name,redirect_uri,resource,requested_scope,scope,policy,authorized_at,last_used_at,expires_at\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "client_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "client_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "redirect_uri",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "redirect_uri"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "requested_scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "requested_scope"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "policy",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "policy"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "authorized_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "authorized_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_downstream_grants",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Uuid",
+        "Jsonb",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "da186124bfa2e74b8157a8788cc8271baf3b298a6e2dcc06d95f7e2e5270105b"
+}

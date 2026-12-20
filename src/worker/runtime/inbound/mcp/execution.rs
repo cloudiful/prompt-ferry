@@ -54,6 +54,8 @@ async fn invoke_mcp_transport(
             headers: &request.headers,
             body: effective_body,
             selected_credential: selected_credential.cloned(),
+            grant: request.downstream_grant.clone(),
+            client_key_hash: request.client_key_hash.clone(),
         },
         state.session_store.clone(),
         &state.allowed_origins,

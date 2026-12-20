@@ -7,9 +7,9 @@ use rmcp::{
         GetPromptRequestParams, GetPromptResponse, InitializeRequestParams, InitializeResult,
         ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
         PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
-        ServerConfig,
+        ServerConfig, SubscriptionFilter,
     },
-    service::{NotificationContext, RequestContext, RoleServer},
+    service::{NotificationContext, RequestContext, RoleServer, SubscriptionContext},
 };
 
 use crate::db::McpServer;
@@ -21,7 +21,7 @@ use super::{
 mod ops;
 mod value;
 
-use value::{dispatch_error, internal_error, server_info};
+use value::{dispatch_error, internal_error, server_info_with_tools_list_changed};
 
 #[derive(Clone)]
 pub(super) struct RequestScope {
@@ -31,17 +31,153 @@ pub(super) struct RequestScope {
     pub(super) storage: McpRuntimeStorage,
     pub(super) cache: McpCatalogCache,
     pub(super) selected_credential: Option<crate::db::McpCredential>,
+    pub(super) grant: Option<crate::db::downstream::DownstreamGrantScope>,
+    pub(super) client_key_hash: Option<String>,
 }
 
 pub(super) struct ProxyService {
     session_scope: Mutex<Option<RequestScope>>,
+    negotiated_version: Mutex<Option<ProtocolVersion>>,
+    last_listed_tools: Mutex<Option<Vec<String>>>,
 }
 
 impl ProxyService {
     pub(super) fn new() -> Self {
         Self {
             session_scope: Mutex::new(None),
+            negotiated_version: Mutex::new(None),
+            last_listed_tools: Mutex::new(None),
         }
+    }
+
+    fn advertises_tools_list_changed(&self) -> bool {
+        match self.negotiated_version.lock() {
+            Ok(guard) => match &*guard {
+                None => true,
+                Some(version) => *version == ProtocolVersion::V_2026_07_28,
+            },
+            Err(_) => true,
+        }
+    }
+
+    fn visible_tool_digests(
+        server: &McpServer,
+        snapshot: &super::ServerCatalogSnapshot,
+        grant: Option<&crate::db::downstream::GrantPolicy>,
+        named: bool,
+    ) -> Vec<(String, String)> {
+        use sha2::{Digest, Sha256};
+
+        fn canonical(value: &serde_json::Value, out: &mut String) {
+            match value {
+                serde_json::Value::Null => out.push_str("null"),
+                serde_json::Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+                serde_json::Value::Number(n) => out.push_str(&n.to_string()),
+                serde_json::Value::String(s) => {
+                    out.push_str(&serde_json::to_string(s).unwrap_or_default())
+                }
+                serde_json::Value::Array(items) => {
+                    out.push('[');
+                    for (i, item) in items.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        canonical(item, out);
+                    }
+                    out.push(']');
+                }
+                serde_json::Value::Object(map) => {
+                    let mut keys: Vec<&String> = map.keys().collect();
+                    keys.sort();
+                    out.push('{');
+                    for (i, key) in keys.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                        out.push(':');
+                        canonical(&map[*key], out);
+                    }
+                    out.push('}');
+                }
+            }
+        }
+
+        let mut digests = Vec::new();
+        for tool in &snapshot.tools {
+            let Some(name) = tool.get("name").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if !filtering::is_tool_allowed(server, name)
+                || !grant.is_none_or(|grant| grant.allows_tool(server.server_id, name))
+            {
+                continue;
+            }
+            let visible = if named {
+                name.to_string()
+            } else {
+                format!("{}__{}", server.name, name)
+            };
+            let mut canonical_tool = String::new();
+            canonical(tool, &mut canonical_tool);
+            let mut hasher = Sha256::new();
+            hasher.update((visible.len() as u64).to_be_bytes());
+            hasher.update(visible.as_bytes());
+            hasher.update(canonical_tool.as_bytes());
+            digests.push((
+                visible,
+                hasher
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            ));
+        }
+        digests
+    }
+
+    async fn tool_list_fingerprint(scope: &RequestScope) -> anyhow::Result<Option<Vec<String>>> {
+        let grant = scope.grant.as_ref().map(|grant| &grant.policy);
+        let servers = if let Some(name) = scope.server_name.as_deref() {
+            match load_visible_server(&scope.storage, scope.user_id, name).await? {
+                Some(server) => vec![server],
+                None => return Ok(None),
+            }
+        } else {
+            scope
+                .storage
+                .repository()
+                .list_visible_mcp_servers(scope.user_id)
+                .await?
+        };
+        let mut digests: Vec<(String, String)> = Vec::new();
+        for server in &servers {
+            if !server.enabled {
+                continue;
+            }
+            if let Some(grant) = grant {
+                if !grant.allows_server(server.server_id) {
+                    if scope.server_name.is_some() {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+            }
+            let lookup = scope.cache.lookup(server).await;
+            let Some(snapshot) = &lookup.snapshot else {
+                continue;
+            };
+            digests.extend(Self::visible_tool_digests(
+                server,
+                snapshot,
+                grant,
+                scope.server_name.is_some(),
+            ));
+        }
+        digests.sort();
+        Ok(Some(
+            digests.into_iter().map(|(_, digest)| digest).collect(),
+        ))
     }
 
     fn bind_scope(&self, extensions: &rmcp::model::Extensions) -> Result<RequestScope, ErrorData> {
@@ -68,6 +204,15 @@ impl ProxyService {
             Some(bound) if bound.conversation_id != scope.conversation_id => Err(
                 ErrorData::invalid_params("MCP session conversation mismatch", None),
             ),
+            Some(bound)
+                if bound.grant.as_ref().map(|grant| grant.grant_id)
+                    != scope.grant.as_ref().map(|grant| grant.grant_id) =>
+            {
+                Err(ErrorData::invalid_params(
+                    "MCP session grant mismatch",
+                    None,
+                ))
+            }
             Some(_) => Ok(scope),
             None => {
                 *guard = Some(scope.clone());
@@ -91,6 +236,7 @@ impl ProxyService {
                 &scope.storage,
                 &scope.cache,
                 scope.user_id,
+                scope.grant.as_ref().map(|grant| &grant.policy),
                 scope.conversation_id.as_deref(),
                 request,
             )
@@ -104,6 +250,7 @@ impl ProxyService {
                     request,
                     scope.conversation_id.as_deref(),
                     scope.selected_credential.as_ref(),
+                    scope.grant.as_ref().map(|grant| &grant.policy),
                 )
                 .await
                 .map_err(dispatch_error),
@@ -161,12 +308,17 @@ impl ServerHandler for ProxyService {
             context.peer.set_peer_info(request.clone());
         }
         self.bind_scope(&context.extensions)?;
-        let mut info = server_info();
+        let mut info = server_info_with_tools_list_changed(
+            request.protocol_version == ProtocolVersion::V_2026_07_28,
+        );
         if self
             .supported_protocol_versions()
             .contains(&request.protocol_version)
         {
-            info.protocol_version = request.protocol_version;
+            info.protocol_version = request.protocol_version.clone();
+        }
+        if let Ok(mut guard) = self.negotiated_version.lock() {
+            *guard = Some(info.protocol_version.clone());
         }
         Ok(info)
     }
@@ -187,13 +339,21 @@ impl ServerHandler for ProxyService {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let scope = self.bind_scope(&context.extensions)?;
-        self.list_tools_for_scope(
-            &scope,
-            &context.id,
-            request,
-            context.protocol_version().as_ref(),
-        )
-        .await
+        let result = self
+            .list_tools_for_scope(
+                &scope,
+                &context.id,
+                request,
+                context.protocol_version().as_ref(),
+            )
+            .await;
+        if result.is_ok()
+            && let Ok(Some(fingerprint)) = Self::tool_list_fingerprint(&scope).await
+            && let Ok(mut guard) = self.last_listed_tools.lock()
+        {
+            *guard = Some(fingerprint);
+        }
+        result
     }
 
     async fn call_tool(
@@ -289,6 +449,143 @@ impl ServerHandler for ProxyService {
     }
 
     fn get_info(&self) -> ServerConfig {
-        server_info()
+        server_info_with_tools_list_changed(self.advertises_tools_list_changed())
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(requested.intersection(&SubscriptionFilter::builder().tools_list_changed().build()))
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+        let scope = self.bind_scope(&context.request_context().extensions)?;
+        let sink = context.sink().clone();
+        let listed = self
+            .last_listed_tools
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let mut failures: u32 = 0;
+        let mut last = match Self::tool_list_fingerprint(&scope).await {
+            Ok(Some(lines)) => {
+                if let Some(listed) = &listed
+                    && lines != *listed
+                    && sink.notify_tool_list_changed().await.is_err()
+                {
+                    return Ok(());
+                }
+                lines
+            }
+            Ok(None) => return Ok(()),
+            Err(err) => {
+                tracing::warn!(error = %err, "mcp tools list subscription initial fingerprint failed");
+                failures += 1;
+                listed.unwrap_or_default()
+            }
+        };
+        let mut interval = std::time::Duration::from_secs(1);
+        loop {
+            tokio::select! {
+                _ = context.cancelled() => return Ok(()),
+                _ = tokio::time::sleep(interval) => {}
+            }
+            let mut effective = scope.clone();
+            let pool = scope.storage.repository().pool();
+            if let Some(grant) = &scope.grant {
+                let Some(user_id) = scope.user_id else {
+                    return Ok(());
+                };
+                match crate::db::downstream::get_active_access(
+                    pool,
+                    &grant.issuer,
+                    user_id,
+                    grant.grant_id,
+                    &grant.access_hash,
+                )
+                .await
+                {
+                    Ok(Some(active)) => {
+                        let Some(policy) = active.policy else {
+                            return Ok(());
+                        };
+                        effective.grant = Some(crate::db::downstream::DownstreamGrantScope {
+                            grant_id: active.id,
+                            policy,
+                            scope: active.scope,
+                            issuer: grant.issuer.clone(),
+                            access_hash: grant.access_hash.clone(),
+                        });
+                    }
+                    Ok(None) => return Ok(()),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mcp tools list subscription grant re-verification failed");
+                        failures += 1;
+                        if failures >= MAX_CONSECUTIVE_FAILURES {
+                            return Ok(());
+                        }
+                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                        continue;
+                    }
+                }
+            } else if let (Some(user_id), Some(key_hash)) =
+                (scope.user_id, scope.client_key_hash.as_deref())
+            {
+                match crate::db::client_key_active_by_hash(pool, user_id, key_hash).await {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(()),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mcp tools list subscription client key re-verification failed");
+                        failures += 1;
+                        if failures >= MAX_CONSECUTIVE_FAILURES {
+                            return Ok(());
+                        }
+                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                        continue;
+                    }
+                }
+            } else if let Some(user_id) = scope.user_id {
+                match crate::db::get_active_user(pool, user_id).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => return Ok(()),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mcp tools list subscription user re-verification failed");
+                        failures += 1;
+                        if failures >= MAX_CONSECUTIVE_FAILURES {
+                            return Ok(());
+                        }
+                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                        continue;
+                    }
+                }
+            }
+            let fingerprint = match Self::tool_list_fingerprint(&effective).await {
+                Ok(Some(lines)) => {
+                    failures = 0;
+                    lines
+                }
+                Ok(None) => return Ok(()),
+                Err(err) => {
+                    tracing::warn!(error = %err, "mcp tools list subscription fingerprint failed");
+                    failures += 1;
+                    if failures >= MAX_CONSECUTIVE_FAILURES {
+                        return Ok(());
+                    }
+                    interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                    continue;
+                }
+            };
+            if fingerprint != last {
+                last = fingerprint;
+                interval = std::time::Duration::from_secs(1);
+                if sink.notify_tool_list_changed().await.is_err() {
+                    return Ok(());
+                }
+            } else {
+                interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+            }
+        }
     }
 }

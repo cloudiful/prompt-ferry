@@ -40,6 +40,15 @@ impl CatalogFreshness {
     pub fn is_servable(self) -> bool {
         matches!(self, Self::Fresh | Self::Stale)
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Fresh => "fresh",
+            Self::Stale => "stale",
+            Self::Expired => "expired",
+        }
+    }
 }
 
 /// The serving-age policy every catalog backend enforces.

@@ -228,6 +228,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/admin/mcp-servers/{server_id}/catalog",
             get(get_mcp_catalog),
         )
+        .route(
+            "/admin/mcp-servers/{server_id}/catalog/refresh",
+            post(refresh_mcp_catalog),
+        )
         .route("/admin/mcp-servers/{server_id}/test", post(test_mcp_server))
         .route(
             "/admin/mcp-servers/{server_id}/oauth",

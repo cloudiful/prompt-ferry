@@ -1,15 +1,15 @@
 use anyhow::anyhow;
 use serde_json::Value;
 
-use crate::db::McpServer;
+use crate::db::{McpServer, downstream::GrantPolicy};
 
 use super::{
-    McpRuntimeStorage,
+    McpCatalogCache, McpRuntimeStorage,
     filtering::{call_server, is_disabled_item, is_tool_allowed},
     protocol::json_error_value,
     targeting::{
-        load_visible_server, parse_prefixed_name, parse_resource_target,
-        parse_resource_template_target,
+        AggregateNameKind, load_visible_server, parse_prefixed_name, parse_resource_target,
+        parse_resource_template_target, resolve_aggregate_target_boxed,
     },
 };
 
@@ -30,7 +30,9 @@ fn tools_call_gate_error(server: &McpServer, upstream_name: &str, id: Value) -> 
 
 pub(super) async fn route_prefixed(
     storage: &McpRuntimeStorage,
+    cache: &McpCatalogCache,
     user_id: Option<i64>,
+    grant: Option<&GrantPolicy>,
     conversation_id: Option<&str>,
     id: Value,
     mut request: Value,
@@ -43,14 +45,47 @@ pub(super) async fn route_prefixed(
     else {
         return Ok(json_error_value(id, -32602, "missing prefixed name"));
     };
-    let Some(target) = parse_prefixed_name(name) else {
-        return Ok(json_error_value(id, -32602, "name must be server__name"));
+    let target = if grant.is_some() {
+        let kind = if method == "tools/call" {
+            AggregateNameKind::Tools
+        } else {
+            AggregateNameKind::Prompts
+        };
+        let Some(target) =
+            resolve_aggregate_target_boxed(storage, cache, user_id, grant, name, kind).await?
+        else {
+            return Ok(json_error_value(id, -32602, "name must be server__name"));
+        };
+        target
+    } else {
+        let Some(target) = parse_prefixed_name(name) else {
+            return Ok(json_error_value(id, -32602, "name must be server__name"));
+        };
+        target
     };
     request["params"][field] = Value::String(target.upstream_name.clone());
     request["method"] = Value::String(method.to_string());
     let server = load_visible_server(storage, user_id, &target.server_name)
         .await?
         .ok_or_else(|| anyhow!("mcp server not found or disabled"))?;
+    if let Some(grant) = grant {
+        if !grant.allows_server(server.server_id) {
+            return Ok(json_error_value(id, -32602, "server is not allowed"));
+        }
+        match method {
+            "tools/call" => {
+                if !grant.allows_tool(server.server_id, &target.upstream_name) {
+                    return Ok(json_error_value(id, -32602, "tool is not allowed"));
+                }
+            }
+            "prompts/get" => {
+                if !grant.allows_service_items(server.server_id) {
+                    return Ok(json_error_value(id, -32602, "prompt is not allowed"));
+                }
+            }
+            _ => return Ok(json_error_value(id, -32602, "method is not allowed")),
+        }
+    }
     if method == "tools/call"
         && let Some(denied) = tools_call_gate_error(&server, &target.upstream_name, id)
     {
@@ -62,6 +97,7 @@ pub(super) async fn route_prefixed(
 pub(super) async fn route_resource(
     storage: &McpRuntimeStorage,
     user_id: Option<i64>,
+    grant: Option<&GrantPolicy>,
     conversation_id: Option<&str>,
     id: Value,
     mut request: Value,
@@ -80,6 +116,14 @@ pub(super) async fn route_resource(
     let server = load_visible_server(storage, user_id, &target.server_name)
         .await?
         .ok_or_else(|| anyhow!("mcp server not found or disabled"))?;
+    if let Some(grant) = grant {
+        if !grant.allows_server(server.server_id) {
+            return Ok(json_error_value(id, -32602, "server is not allowed"));
+        }
+        if !grant.allows_service_items(server.server_id) {
+            return Ok(json_error_value(id, -32602, "resource is not allowed"));
+        }
+    }
     if is_disabled_item(&server, "resources", &target.upstream_name) {
         return Ok(json_error_value(id, -32602, "resource is disabled"));
     }
@@ -88,7 +132,9 @@ pub(super) async fn route_resource(
 
 pub(super) async fn route_completion(
     storage: &McpRuntimeStorage,
+    cache: &McpCatalogCache,
     user_id: Option<i64>,
+    grant: Option<&GrantPolicy>,
     conversation_id: Option<&str>,
     id: Value,
     mut request: Value,
@@ -101,12 +147,33 @@ pub(super) async fn route_completion(
             let Some(name) = request.pointer("/params/ref/name").and_then(Value::as_str) else {
                 return Ok(json_error_value(id, -32602, "missing completion ref name"));
             };
-            let Some(target) = parse_prefixed_name(name) else {
-                return Ok(json_error_value(
-                    id,
-                    -32602,
-                    "ref/prompt name must be server__name",
-                ));
+            let target = if grant.is_some() {
+                let Some(target) = resolve_aggregate_target_boxed(
+                    storage,
+                    cache,
+                    user_id,
+                    grant,
+                    name,
+                    AggregateNameKind::Prompts,
+                )
+                .await?
+                else {
+                    return Ok(json_error_value(
+                        id,
+                        -32602,
+                        "ref/prompt name must be server__name",
+                    ));
+                };
+                target
+            } else {
+                let Some(target) = parse_prefixed_name(name) else {
+                    return Ok(json_error_value(
+                        id,
+                        -32602,
+                        "ref/prompt name must be server__name",
+                    ));
+                };
+                target
             };
             request["params"]["ref"]["name"] = Value::String(target.upstream_name.clone());
             target
@@ -137,6 +204,14 @@ pub(super) async fn route_completion(
     let server = load_visible_server(storage, user_id, &target.server_name)
         .await?
         .ok_or_else(|| anyhow!("mcp server not found or disabled"))?;
+    if let Some(grant) = grant {
+        if !grant.allows_server(server.server_id) {
+            return Ok(json_error_value(id, -32602, "server is not allowed"));
+        }
+        if !grant.allows_service_items(server.server_id) {
+            return Ok(json_error_value(id, -32602, "completion is not allowed"));
+        }
+    }
     call_server(storage, &server, request, conversation_id, None).await
 }
 

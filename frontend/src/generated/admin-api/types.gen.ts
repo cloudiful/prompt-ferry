@@ -397,14 +397,18 @@ export type ConfigImportRequest = {
 
 export type ConsentDecision = {
     approve: boolean;
+    policy?: GrantPolicy | null;
     request: string;
 };
 
 export type ConsentDetails = {
+    existing_grants: Array<DownstreamGrant>;
     grant: DownstreamGrant;
     grant_duration_seconds: number;
     login_name: string;
+    requested_scope: string;
     scope: string;
+    selection: ConsentSelection;
 };
 
 export type ConsentRedirect = {
@@ -413,6 +417,15 @@ export type ConsentRedirect = {
 
 export type ConsentRequest = {
     request: string;
+};
+
+export type ConsentSelection = {
+    services: Array<ConsentService>;
+};
+
+export type ConsentService = {
+    name: string;
+    server_id: string;
 };
 
 export type ConversationEndpointOverride = {
@@ -510,12 +523,18 @@ export type DeepSeekCurrencyBalance = {
 };
 
 export type DownstreamGrant = {
+    authorized_at?: string | null;
     client_id: string;
     client_name: string;
     expires_at: string;
     id: string;
+    last_used_at?: string | null;
+    policy?: GrantPolicy | null;
     redirect_uri: string;
+    requested_scope: string;
     resource: string;
+    scope: string;
+    services?: Array<GrantService>;
 };
 
 export type DownstreamGrants = {
@@ -744,6 +763,36 @@ export type GlmWindowUsage = {
     remaining: number;
 };
 
+export type GrantCatalogRequest = {
+    grant_id?: string | null;
+    request?: string | null;
+    server_id: string;
+};
+
+export type GrantCatalogResponse = {
+    server_id: string;
+    server_name: string;
+    tools: Array<string>;
+};
+
+export type GrantPolicy = {
+    servers: Array<GrantServerSelection>;
+};
+
+export type GrantServerSelection = {
+    mode: 'service';
+    server_id: string;
+} | {
+    mode: 'tools';
+    server_id: string;
+    tools: Array<string>;
+};
+
+export type GrantService = {
+    name: string;
+    server_id: string;
+};
+
 export type InferenceResponse = {
     account: Estimate;
     account_history_assumed_stable: boolean;
@@ -785,9 +834,22 @@ export type McpCatalogItem = {
 };
 
 export type McpCatalogResponse = {
+    catalog_status: McpCatalogStatus;
     prompts: Array<McpCatalogItem>;
     resources: Array<McpCatalogItem>;
     tools: Array<McpCatalogItem>;
+};
+
+export type McpCatalogStatus = {
+    backoff_active: boolean;
+    fetched_at?: string | null;
+    freshness: string;
+    last_failure?: string | null;
+    omitted: boolean;
+    prompt_count: number;
+    resource_count: number;
+    status: string;
+    tool_count: number;
 };
 
 export type McpOAuthRefreshResponse = {
@@ -857,6 +919,7 @@ export type McpServer = {
     auth_mode: string;
     basic_username?: string | null;
     bearer_tokens: Array<McpBearerToken>;
+    catalog_status: McpCatalogStatus;
     command?: string | null;
     created_at: string;
     disabled_resources: unknown;
@@ -1302,6 +1365,11 @@ export type ModelRow = {
     observed_near_97: Estimate;
     output_share?: number | null;
     output_tokens: number;
+};
+
+export type NarrowGrantRequest = {
+    id: string;
+    policy: GrantPolicy;
 };
 
 export type NativeApi = 'auto' | 'anthropic_messages' | 'chat' | 'embeddings' | 'responses' | 'realtime';
@@ -3707,6 +3775,34 @@ export type GetMcpCatalogResponses = {
 
 export type GetMcpCatalogResponse = GetMcpCatalogResponses[keyof GetMcpCatalogResponses];
 
+export type RefreshMcpCatalogData = {
+    body?: never;
+    path: {
+        /**
+         * MCP server ID
+         */
+        server_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/mcp-servers/{server_id}/catalog/refresh';
+};
+
+export type RefreshMcpCatalogErrors = {
+    /**
+     * Catalog refresh failed
+     */
+    502: unknown;
+};
+
+export type RefreshMcpCatalogResponses = {
+    /**
+     * Refreshed server catalog
+     */
+    200: McpCatalogResponse;
+};
+
+export type RefreshMcpCatalogResponse = RefreshMcpCatalogResponses[keyof RefreshMcpCatalogResponses];
+
 export type DisconnectMcpOauthData = {
     body?: never;
     path: {
@@ -5043,6 +5139,22 @@ export type DownstreamListResponses = {
 
 export type DownstreamListResponse = DownstreamListResponses[keyof DownstreamListResponses];
 
+export type DownstreamCatalogData = {
+    body: GrantCatalogRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants/catalog';
+};
+
+export type DownstreamCatalogResponses = {
+    /**
+     * Visible tools for one selectable MCP service
+     */
+    200: GrantCatalogResponse;
+};
+
+export type DownstreamCatalogResponse = DownstreamCatalogResponses[keyof DownstreamCatalogResponses];
+
 export type DownstreamDecideData = {
     body: ConsentDecision;
     path?: never;
@@ -5074,6 +5186,22 @@ export type DownstreamDetailsResponses = {
 };
 
 export type DownstreamDetailsResponse = DownstreamDetailsResponses[keyof DownstreamDetailsResponses];
+
+export type DownstreamNarrowData = {
+    body: NarrowGrantRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/mcp-grants/narrow';
+};
+
+export type DownstreamNarrowResponses = {
+    /**
+     * Updated narrowed MCP grant
+     */
+    200: DownstreamGrant;
+};
+
+export type DownstreamNarrowResponse = DownstreamNarrowResponses[keyof DownstreamNarrowResponses];
 
 export type DownstreamRemoveData = {
     body: RemoveGrants;

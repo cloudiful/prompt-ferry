@@ -1090,6 +1090,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/McpCatalogResponse'
+  /api/v1/admin/mcp-servers/{server_id}/catalog/refresh:
+    post:
+      tags:
+      - mcp
+      operationId: refresh_mcp_catalog
+      parameters:
+      - name: server_id
+        in: path
+        description: MCP server ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Refreshed server catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpCatalogResponse'
+        '502':
+          description: Catalog refresh failed
   /api/v1/admin/mcp-servers/{server_id}/oauth:
     get:
       tags:
@@ -2560,6 +2582,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DownstreamGrants'
+  /api/v1/me/mcp-grants/catalog:
+    post:
+      tags:
+      - mcp
+      operationId: downstream_catalog
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantCatalogRequest'
+        required: true
+      responses:
+        '200':
+          description: Visible tools for one selectable MCP service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantCatalogResponse'
   /api/v1/me/mcp-grants/decide:
     post:
       tags:
@@ -2596,6 +2636,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConsentDetails'
+  /api/v1/me/mcp-grants/narrow:
+    post:
+      tags:
+      - mcp
+      operationId: downstream_narrow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NarrowGrantRequest'
+        required: true
+      responses:
+        '200':
+          description: Updated narrowed MCP grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownstreamGrant'
   /api/v1/me/mcp-grants/revoke:
     post:
       tags:
@@ -4054,6 +4112,10 @@ components:
       properties:
         approve:
           type: boolean
+        policy:
+          oneOf:
+          - $ref: '#/components/schemas/GrantPolicy'
+          - type: 'null'
         request:
           type: string
     ConsentDetails:
@@ -4062,8 +4124,15 @@ components:
       - grant
       - login_name
       - scope
+      - requested_scope
+      - existing_grants
+      - selection
       - grant_duration_seconds
       properties:
+        existing_grants:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownstreamGrant'
         grant:
           $ref: '#/components/schemas/DownstreamGrant'
         grant_duration_seconds:
@@ -4072,8 +4141,12 @@ components:
           minimum: 0
         login_name:
           type: string
+        requested_scope:
+          type: string
         scope:
           type: string
+        selection:
+          $ref: '#/components/schemas/ConsentSelection'
     ConsentRedirect:
       type: object
       required:
@@ -4088,6 +4161,26 @@ components:
       properties:
         request:
           type: string
+    ConsentSelection:
+      type: object
+      required:
+      - services
+      properties:
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsentService'
+    ConsentService:
+      type: object
+      required:
+      - server_id
+      - name
+      properties:
+        name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
     ConversationEndpointOverride:
       type: object
       required:
@@ -4340,8 +4433,15 @@ components:
       - client_name
       - redirect_uri
       - resource
+      - requested_scope
+      - scope
       - expires_at
       properties:
+        authorized_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
         client_id:
           type: string
         client_name:
@@ -4352,10 +4452,27 @@ components:
         id:
           type: string
           format: uuid
+        last_used_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        policy:
+          oneOf:
+          - $ref: '#/components/schemas/GrantPolicy'
+          - type: 'null'
         redirect_uri:
+          type: string
+        requested_scope:
           type: string
         resource:
           type: string
+        scope:
+          type: string
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/GrantService'
     DownstreamGrants:
       type: object
       required:
@@ -4849,6 +4966,90 @@ components:
         remaining:
           type: number
           format: double
+    GrantCatalogRequest:
+      type: object
+      required:
+      - server_id
+      properties:
+        grant_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        request:
+          type:
+          - string
+          - 'null'
+        server_id:
+          type: string
+          format: uuid
+    GrantCatalogResponse:
+      type: object
+      required:
+      - server_id
+      - server_name
+      - tools
+      properties:
+        server_id:
+          type: string
+          format: uuid
+        server_name:
+          type: string
+        tools:
+          type: array
+          items:
+            type: string
+    GrantPolicy:
+      type: object
+      required:
+      - servers
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/GrantServerSelection'
+    GrantServerSelection:
+      oneOf:
+      - type: object
+        required:
+        - server_id
+        - mode
+        properties:
+          mode:
+            type: string
+            enum:
+            - service
+          server_id:
+            type: string
+            format: uuid
+      - type: object
+        required:
+        - server_id
+        - tools
+        - mode
+        properties:
+          mode:
+            type: string
+            enum:
+            - tools
+          server_id:
+            type: string
+            format: uuid
+          tools:
+            type: array
+            items:
+              type: string
+    GrantService:
+      type: object
+      required:
+      - server_id
+      - name
+      properties:
+        name:
+          type: string
+        server_id:
+          type: string
+          format: uuid
     InferenceResponse:
       type: object
       required:
@@ -4974,7 +5175,10 @@ components:
       - tools
       - resources
       - prompts
+      - catalog_status
       properties:
+        catalog_status:
+          $ref: '#/components/schemas/McpCatalogStatus'
         prompts:
           type: array
           items:
@@ -4987,6 +5191,43 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/McpCatalogItem'
+    McpCatalogStatus:
+      type: object
+      required:
+      - status
+      - freshness
+      - tool_count
+      - resource_count
+      - prompt_count
+      - backoff_active
+      - omitted
+      properties:
+        backoff_active:
+          type: boolean
+        fetched_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        freshness:
+          type: string
+        last_failure:
+          type:
+          - string
+          - 'null'
+        omitted:
+          type: boolean
+        prompt_count:
+          type: integer
+          minimum: 0
+        resource_count:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+        tool_count:
+          type: integer
+          minimum: 0
     McpOAuthRefreshResponse:
       type: object
       required:
@@ -5098,6 +5339,7 @@ components:
       - lifecycle_policy
       - created_at
       - updated_at
+      - catalog_status
       properties:
         aggregate_naming_mode:
           type: string
@@ -5114,6 +5356,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/McpBearerToken'
+        catalog_status:
+          $ref: '#/components/schemas/McpCatalogStatus'
         command:
           type:
           - string
@@ -6112,6 +6356,17 @@ components:
         output_tokens:
           type: integer
           format: int64
+    NarrowGrantRequest:
+      type: object
+      required:
+      - id
+      - policy
+      properties:
+        id:
+          type: string
+          format: uuid
+        policy:
+          $ref: '#/components/schemas/GrantPolicy'
     NativeApi:
       type: string
       enum:

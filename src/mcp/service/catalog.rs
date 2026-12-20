@@ -317,6 +317,10 @@ impl McpCatalogService {
         self.inner.cache.invalidate(server_id).await;
     }
 
+    pub async fn clear_refresh_failure(&self, server: &db::McpServer) {
+        self.inner.cache.clear_refresh_failure(server).await;
+    }
+
     /// Refresh one server in the background through the shared coordinator.
     ///
     /// A personal OAuth server is never refreshed by a background task: its
@@ -544,32 +548,37 @@ impl McpCatalogService {
         deadline: Instant,
         activity: &CatalogActivity,
     ) -> anyhow::Result<AcquiredCatalog> {
-        let coordinator = self.coordinator();
-        let Some(permit) = self.bounded(deadline, coordinator.acquire_permit()).await? else {
-            return Err(anyhow::anyhow!("the MCP catalog refresh was cancelled"));
-        };
-        let lease_ttl = self.lease_ttl();
-        let lease = self
-            .bounded(
-                deadline,
-                self.inner.cache.try_acquire_tracked_refresh_lease(
-                    server.server_id,
-                    lease_ttl,
-                    self.release_budget(),
-                    activity.clone(),
-                ),
-            )
-            .await?;
-        let Some(lease) = lease else {
+        loop {
+            let coordinator = self.coordinator();
+            let Some(permit) = self.bounded(deadline, coordinator.acquire_permit()).await? else {
+                return Err(anyhow::anyhow!("the MCP catalog refresh was cancelled"));
+            };
+            let lease_ttl = self.lease_ttl();
+            let lease = self
+                .bounded(
+                    deadline,
+                    self.inner.cache.try_acquire_tracked_refresh_lease(
+                        server.server_id,
+                        lease_ttl,
+                        self.release_budget(),
+                        activity.clone(),
+                    ),
+                )
+                .await?;
+            let Some(lease) = lease else {
+                drop(permit);
+                if let Some(acquired) = self.await_owner_snapshot(server, deadline).await? {
+                    return Ok(acquired);
+                }
+                continue;
+            };
+            let outcome = self.foreground_owner_work(server, deadline, false).await;
+            // Explicit release inside the reserved safety margin: a shutdown never
+            // depends on the lease expiry and never waits past the margin.
+            self.release_bounded(lease).await;
             drop(permit);
-            return self.await_owner_refresh(server, deadline).await;
-        };
-        let outcome = self.foreground_owner_work(server, deadline, false).await;
-        // Explicit release inside the reserved safety margin: a shutdown never
-        // depends on the lease expiry and never waits past the margin.
-        self.release_bounded(lease).await;
-        drop(permit);
-        outcome
+            return outcome;
+        }
     }
 
     /// Reserve, run and release one background refresh inline.
@@ -731,6 +740,7 @@ impl McpCatalogService {
         force: bool,
     ) -> anyhow::Result<AcquiredCatalog> {
         let mut attempt = OwnerAttempt::default();
+        let start = Instant::now();
         let outcome = if force {
             self.fetch_and_publish(server, deadline, &mut attempt).await
         } else {
@@ -743,42 +753,46 @@ impl McpCatalogService {
                 attempt.stage
             };
             self.cache().revoke_fallback(server, reason).await;
+            if force {
+                self.cache()
+                    .record_refresh_failure(
+                        server,
+                        self.inner.policy.failure_backoff,
+                        reason,
+                        attempt.fetched_at,
+                        start.elapsed(),
+                    )
+                    .await;
+            }
         }
         outcome
     }
 
-    /// Wait for the refresh another worker owns.
-    async fn await_owner_refresh(
+    async fn await_owner_snapshot(
         &self,
         server: &db::McpServer,
         deadline: Instant,
-    ) -> anyhow::Result<AcquiredCatalog> {
-        loop {
-            let lookup = self
-                .bounded(deadline, self.inner.cache.lookup(server))
-                .await?;
-            match (lookup.freshness, lookup.snapshot) {
-                (CatalogFreshness::Fresh, Some(snapshot)) => {
-                    return Ok(AcquiredCatalog {
-                        snapshot,
-                        freshness: CatalogFreshness::Fresh,
-                        refreshed: false,
-                    });
-                }
-                (CatalogFreshness::Stale, Some(snapshot)) => {
-                    return Ok(AcquiredCatalog {
-                        snapshot,
-                        freshness: CatalogFreshness::Stale,
-                        refreshed: false,
-                    });
-                }
-                _ => {}
-            }
-            self.bounded(
-                deadline,
-                tokio::time::sleep(self.inner.policy.follower_poll_interval),
-            )
+    ) -> anyhow::Result<Option<AcquiredCatalog>> {
+        self.bounded(
+            deadline,
+            tokio::time::sleep(self.inner.policy.follower_poll_interval),
+        )
+        .await?;
+        let lookup = self
+            .bounded(deadline, self.inner.cache.lookup(server))
             .await?;
+        match (lookup.freshness, lookup.snapshot) {
+            (CatalogFreshness::Fresh, Some(snapshot)) => Ok(Some(AcquiredCatalog {
+                snapshot,
+                freshness: CatalogFreshness::Fresh,
+                refreshed: false,
+            })),
+            (CatalogFreshness::Stale, Some(snapshot)) => Ok(Some(AcquiredCatalog {
+                snapshot,
+                freshness: CatalogFreshness::Stale,
+                refreshed: false,
+            })),
+            _ => Ok(None),
         }
     }
 
@@ -792,27 +806,26 @@ impl McpCatalogService {
         server: &db::McpServer,
         baseline: Option<String>,
         deadline: Instant,
-    ) -> anyhow::Result<ServerCatalogSnapshot> {
-        loop {
-            let lookup = self
-                .bounded(deadline, self.inner.cache.lookup(server))
-                .await?;
-            let published_since_baseline = lookup
-                .publication_id
-                .as_deref()
-                .is_some_and(|publication_id| Some(publication_id) != baseline.as_deref());
-            if published_since_baseline
-                && lookup.freshness.is_servable()
-                && let Some(snapshot) = lookup.snapshot
-            {
-                return Ok(snapshot);
-            }
-            self.bounded(
-                deadline,
-                tokio::time::sleep(self.inner.policy.follower_poll_interval),
-            )
+    ) -> anyhow::Result<Option<ServerCatalogSnapshot>> {
+        self.bounded(
+            deadline,
+            tokio::time::sleep(self.inner.policy.follower_poll_interval),
+        )
+        .await?;
+        let lookup = self
+            .bounded(deadline, self.inner.cache.lookup(server))
             .await?;
+        let published_since_baseline = lookup
+            .publication_id
+            .as_deref()
+            .is_some_and(|publication_id| Some(publication_id) != baseline.as_deref());
+        if published_since_baseline
+            && lookup.freshness.is_servable()
+            && let Some(snapshot) = lookup.snapshot
+        {
+            return Ok(Some(snapshot));
         }
+        Ok(None)
     }
 
     async fn force_refresh(
@@ -827,31 +840,37 @@ impl McpCatalogService {
             .bounded(deadline, self.inner.cache.baseline(server))
             .await??;
         let baseline_publication = baseline.lookup.publication_id.clone();
-        let coordinator = self.coordinator();
-        let Some(permit) = self.bounded(deadline, coordinator.acquire_permit()).await? else {
-            return Err(anyhow::anyhow!("the MCP catalog refresh was cancelled"));
-        };
-        let lease = self
-            .bounded(
-                deadline,
-                self.inner.cache.try_acquire_tracked_refresh_lease(
-                    server.server_id,
-                    self.lease_ttl(),
-                    self.release_budget(),
-                    activity.clone(),
-                ),
-            )
-            .await?;
-        let Some(lease) = lease else {
+        loop {
+            let coordinator = self.coordinator();
+            let Some(permit) = self.bounded(deadline, coordinator.acquire_permit()).await? else {
+                return Err(anyhow::anyhow!("the MCP catalog refresh was cancelled"));
+            };
+            let lease = self
+                .bounded(
+                    deadline,
+                    self.inner.cache.try_acquire_tracked_refresh_lease(
+                        server.server_id,
+                        self.lease_ttl(),
+                        self.release_budget(),
+                        activity.clone(),
+                    ),
+                )
+                .await?;
+            let Some(lease) = lease else {
+                drop(permit);
+                match self
+                    .await_publication(server, baseline_publication.clone(), deadline)
+                    .await?
+                {
+                    Some(snapshot) => return Ok(snapshot),
+                    None => continue,
+                }
+            };
+            let outcome = self.foreground_owner_work(server, deadline, true).await;
+            self.release_bounded(lease).await;
             drop(permit);
-            return self
-                .await_publication(server, baseline_publication, deadline)
-                .await;
-        };
-        let outcome = self.foreground_owner_work(server, deadline, true).await;
-        self.release_bounded(lease).await;
-        drop(permit);
-        outcome.map(|acquired| acquired.snapshot)
+            return outcome.map(|acquired| acquired.snapshot);
+        }
     }
 
     async fn fetch(

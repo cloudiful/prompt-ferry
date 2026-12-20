@@ -11,6 +11,13 @@ export type McpServerListItemView = {
   owner_user_id: number | null
   test_message: string
   test_ok: boolean | null
+  catalog_status: string
+  catalog_tool_count: number
+  catalog_resource_count: number
+  catalog_prompt_count: number
+  catalog_fetched_at: string | null
+  catalog_last_failure: string | null
+  catalog_backoff_active: boolean
 }
 
 export type McpServerWorkspaceView = {
@@ -45,6 +52,13 @@ export function createMcpServerListItemView(
     owner_user_id: server.owner_user_id ?? null,
     test_message: options.testResult?.message || '-',
     test_ok: options.testResult?.ok ?? null,
+    catalog_status: server.catalog_status.status,
+    catalog_tool_count: server.catalog_status.tool_count,
+    catalog_resource_count: server.catalog_status.resource_count,
+    catalog_prompt_count: server.catalog_status.prompt_count,
+    catalog_fetched_at: server.catalog_status.fetched_at ?? null,
+    catalog_last_failure: server.catalog_status.last_failure ?? null,
+    catalog_backoff_active: server.catalog_status.backoff_active,
   }
 }
 

@@ -1,9 +1,9 @@
 use rmcp::{
     ErrorData,
     model::{
-        CallToolResponse, CompleteResult, GetPromptResponse, Implementation, InitializeResult,
-        ReadResourceResponse, RequestId, RequestMetaObject, ResultType, ServerCapabilities,
-        ServerConfig, ServerResult,
+        CallToolResponse, CompleteResult, ErrorCode, GetPromptResponse, Implementation,
+        InitializeResult, ReadResourceResponse, RequestId, RequestMetaObject, ResultType,
+        ServerCapabilities, ServerConfig, ServerResult,
     },
 };
 use serde::de::DeserializeOwned;
@@ -13,13 +13,16 @@ use crate::naming::MCP_SERVER_NAME;
 
 use super::super::protocol::{DEFAULT_PROTOCOL_VERSION, DEFAULT_PROTOCOL_VERSION_STR};
 
-pub(super) fn server_info() -> ServerConfig {
-    let capabilities = ServerCapabilities::builder()
+pub(super) fn server_info_with_tools_list_changed(tools_list_changed: bool) -> ServerConfig {
+    let mut builder = ServerCapabilities::builder()
         .enable_tools()
         .enable_resources()
         .enable_prompts()
-        .enable_completions()
-        .build();
+        .enable_completions();
+    if tools_list_changed {
+        builder = builder.enable_tool_list_changed();
+    }
+    let capabilities = builder.build();
     InitializeResult::new(capabilities)
         .with_protocol_version(DEFAULT_PROTOCOL_VERSION)
         .with_server_info(Implementation::new(
@@ -49,7 +52,28 @@ pub(super) fn required_params<T: serde::Serialize>(params: T) -> Result<Value, E
     serde_json::to_value(params).map_err(internal_error)
 }
 
+fn response_error(response: &Value) -> Result<(), ErrorData> {
+    let Some(error) = response.get("error") else {
+        return Ok(());
+    };
+    let code = error
+        .get("code")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(ErrorCode::INTERNAL_ERROR.0);
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("MCP request failed");
+    Err(ErrorData::new(
+        ErrorCode(code),
+        message.to_string(),
+        error.get("data").cloned(),
+    ))
+}
+
 pub(super) fn parse_result<T: DeserializeOwned>(response: Value) -> Result<T, ErrorData> {
+    response_error(&response)?;
     let value = response
         .get("result")
         .cloned()
@@ -60,6 +84,7 @@ pub(super) fn parse_result_field<T: DeserializeOwned>(
     response: &Value,
     field: &str,
 ) -> Result<T, ErrorData> {
+    response_error(response)?;
     let value = response
         .pointer(&format!("/result/{field}"))
         .cloned()
@@ -103,6 +128,7 @@ pub(super) fn with_meta<P: rmcp::model::RequestParamsMeta>(
 }
 
 fn parse_server_result(response: Value) -> Result<ServerResult, ErrorData> {
+    response_error(&response)?;
     let value = response
         .get("result")
         .cloned()
