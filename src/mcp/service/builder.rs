@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::db::McpServer;
 
@@ -148,13 +149,13 @@ fn aggregate_names(entry: &AggregateCatalogEntry, counts: &HashMap<String, usize
 
 pub(super) fn catalog_items_for_server(
     entries: &[AggregateCatalogEntry],
-    server_name: &str,
+    server_id: Uuid,
     kind: AggregateKind,
 ) -> Vec<crate::worker_admin_types::McpCatalogItem> {
     let counts = raw_name_counts(entries);
     entries
         .iter()
-        .filter(|entry| entry.server.name == server_name)
+        .filter(|entry| entry.server.server_id == server_id)
         .map(|entry| crate::worker_admin_types::McpCatalogItem {
             name: entry.upstream_name.clone(),
             aggregate_names: aggregate_names(entry, &counts),

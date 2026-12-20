@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type {
   McpCatalogResponse,
+  McpServer,
   McpServerPageResponse,
   McpTestResponse,
 } from '@/generated/admin-api'
@@ -26,6 +27,56 @@ export const EMPTY_MCP_CATALOG: McpCatalogResponse = {
   tools: [],
   resources: [],
   prompts: [],
+}
+
+export type McpAccessAddress = {
+  kind: 'named' | 'aggregate'
+  path: string
+  url: string
+}
+
+const MCP_NAMED_PATH_SEGMENT = /^[A-Za-z0-9._~-]{1,255}$/
+
+export function mcpAccessAddress(
+  origin: string,
+  name: string,
+): McpAccessAddress {
+  const base = origin.endsWith('/') ? origin.slice(0, -1) : origin
+  if (
+    name === '' ||
+    name === '.' ||
+    name === '..' ||
+    !MCP_NAMED_PATH_SEGMENT.test(name)
+  ) {
+    return {
+      kind: 'aggregate',
+      path: '/mcp',
+      url: `${base}/mcp`,
+    }
+  }
+  return {
+    kind: 'named',
+    path: `/mcp/${name}`,
+    url: `${base}/mcp/${name}`,
+  }
+}
+
+export function isMcpToolAllowed(
+  server: Pick<
+    McpServer,
+    'tool_filter_mode' | 'allowed_tools' | 'disabled_tools'
+  >,
+  name: string,
+): boolean {
+  const values = (input: unknown): Set<string> =>
+    new Set(
+      Array.isArray(input)
+        ? input.filter((item): item is string => typeof item === 'string')
+        : [],
+    )
+  return server.tool_filter_mode === 'whitelist'
+    ? values(server.allowed_tools).has(name)
+    : !values(server.disabled_tools).has(name)
 }
 
 export function mcpActionKey(serverId: string | null): string {

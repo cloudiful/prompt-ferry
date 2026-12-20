@@ -13,10 +13,17 @@ pub(super) async fn list_mcp_providers(
     State(state): State<AdminState>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(response) = ensure_user(&state, &headers, UserAction::McpServerManage).await {
-        return response.into_response();
+    let user = match ensure_user(&state, &headers, UserAction::McpServerManage).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    let mut descriptors = mcp_provider_descriptors();
+    if !user.is_admin {
+        for descriptor in &mut descriptors {
+            descriptor.default_url = None;
+        }
     }
-    Json(mcp_provider_descriptors()).into_response()
+    Json(descriptors).into_response()
 }
 
 #[utoipa::path(
@@ -48,13 +55,7 @@ pub(super) async fn list_mcp_servers(
                 .map(|server| {
                     let mut row = McpServer::from(server);
                     if !user.is_admin || row.owner_user_id.is_some_and(|id| id != user.user_id) {
-                        row.url = None;
-                        row.command = None;
-                        row.args = serde_json::json!([]);
-                        row.env_json = serde_json::json!({});
-                        row.bearer_tokens.clear();
-                        row.http_headers_json = serde_json::json!({});
-                        row.basic_username = None;
+                        row.redact_sensitive_config();
                     }
                     row
                 })
@@ -283,7 +284,7 @@ pub(super) async fn test_mcp_server(
     };
     let catalog = match state
         .mcp_catalog_service
-        .catalog_for_server(std::slice::from_ref(&server), &server.name)
+        .catalog_for_server(std::slice::from_ref(&server), server.server_id)
         .await
     {
         Ok(catalog) => catalog,
@@ -341,7 +342,7 @@ pub(super) async fn get_mcp_catalog(
     } else {
         match state
             .config_repository
-            .get_user_mcp_server(user.user_id, server_id)
+            .get_visible_mcp_server_by_id(Some(user.user_id), server_id)
             .await
         {
             Ok(server) => server,
@@ -376,12 +377,22 @@ pub(super) async fn get_mcp_catalog(
         Ok(servers) => servers,
         Err(err) => return internal(&state, err),
     };
-    match state
-        .mcp_catalog_service
-        .catalog_for_server(&visible_servers, &server.name)
-        .await
-    {
+    let catalog = if user.is_admin {
+        state
+            .mcp_catalog_service
+            .catalog_for_server(&visible_servers, server.server_id)
+            .await
+    } else {
+        state
+            .mcp_catalog_service
+            .public_catalog_for_server(&visible_servers, server.server_id)
+            .await
+    };
+    match catalog {
         Ok(catalog) => Json(catalog).into_response(),
+        Err(err) if err.to_string().contains("not found or disabled") => {
+            error(StatusCode::NOT_FOUND, "not_found", "mcp server not found")
+        }
         Err(err) if err.to_string().contains("catalog is not ready") => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "mcp_catalog_unavailable",

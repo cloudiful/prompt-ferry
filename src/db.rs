@@ -45,9 +45,9 @@ pub use endpoints::{
 pub use mcp::{
     create_mcp_server, delete_mcp_server, get_mcp_server, get_mcp_server_by_name,
     get_mcp_server_by_source_endpoint, get_user_mcp_server, get_visible_mcp_server,
-    list_mcp_servers, list_mcp_servers_page, list_user_mcp_servers, list_user_mcp_servers_page,
-    list_visible_mcp_servers, mark_mcp_lifecycle_learned, sync_minimax_mcp_server,
-    update_mcp_server,
+    get_visible_mcp_server_by_id, list_mcp_servers, list_mcp_servers_page, list_user_mcp_servers,
+    list_user_mcp_servers_page, list_visible_mcp_servers, list_visible_mcp_servers_page,
+    mark_mcp_lifecycle_learned, sync_minimax_mcp_server, update_mcp_server,
 };
 pub use mcp_credentials::{
     backfill_credential_provider_kinds, delete_credential, insert_credential,

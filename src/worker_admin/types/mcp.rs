@@ -110,6 +110,30 @@ impl From<&db::McpServer> for McpServer {
     }
 }
 
+impl McpServer {
+    pub fn redact_sensitive_config(&mut self) {
+        self.source_endpoint_id = None;
+        self.url = None;
+        self.command = None;
+        self.args = serde_json::json!([]);
+        self.env_json = serde_json::json!({});
+        self.bearer_tokens.clear();
+        self.http_headers_json = serde_json::json!({});
+        self.basic_username = None;
+        self.has_basic_password = false;
+        self.has_proxy_url = false;
+        self.tool_filter_mode = "blacklist".to_string();
+        self.allowed_tools = serde_json::json!([]);
+        self.disabled_tools = serde_json::json!([]);
+        self.disabled_resources = serde_json::json!([]);
+        self.lifecycle_manual_protocol_version = None;
+        self.lifecycle_learned_mode = None;
+        self.lifecycle_learned_protocol_version = None;
+        self.lifecycle_learned_for_updated_at = None;
+        self.lifecycle_learned_at = None;
+    }
+}
+
 fn public_env_json(value: &Value) -> Value {
     let Some(object) = value.as_object() else {
         return Value::Object(Default::default());
