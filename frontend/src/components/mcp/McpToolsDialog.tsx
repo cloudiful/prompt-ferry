@@ -13,30 +13,47 @@ import { isMcpToolAllowed } from '@/lib/mcp'
 import { useLocale } from '@/lib/i18n'
 
 type McpToolsDialogProps = {
+  canRefresh?: boolean
   catalog: McpCatalogResponse
   error: boolean
   isAdmin: boolean
   loading: boolean
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
+  onRefreshCatalog?: () => void
   onRetry: () => void
   open: boolean
+  refreshing?: boolean
   server: McpServer | null
 }
 
 export function McpToolsDialog({
+  canRefresh = false,
   catalog,
   error,
   isAdmin,
   loading,
   onCloseAutoFocus,
   onOpenChange,
+  onRefreshCatalog,
   onRetry,
   open,
+  refreshing = false,
   server,
 }: McpToolsDialogProps) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const tools = catalog.tools
+  const status = catalog.catalog_status
+  const statusKey =
+    status.status === 'ready'
+      ? 'mcpCatalogReady'
+      : status.status === 'recovering'
+        ? 'mcpCatalogRecovering'
+        : status.status === 'failed'
+          ? 'mcpCatalogFailed'
+          : status.status === 'disabled'
+            ? 'mcpCatalogDisabled'
+            : 'mcpCatalogUnknown'
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open && server !== null}>
@@ -50,9 +67,89 @@ export function McpToolsDialog({
           </DialogTitle>
         </DialogHeader>
         <div
-          aria-busy={loading}
+          aria-busy={loading || refreshing}
           className="grid min-h-0 min-w-0 gap-3 overflow-y-auto pr-1"
         >
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+              <Badge
+                className={
+                  status.status === 'failed' ? 'text-destructive' : undefined
+                }
+                tone={status.status === 'ready' ? 'success' : 'neutral'}
+              >
+                {t(statusKey)}
+              </Badge>
+              {status.fetched_at && (
+                <span className="text-muted-foreground">
+                  {status.tool_count === 1
+                    ? t('mcpCatalogToolCountOne')
+                    : t('mcpCatalogToolCount', { count: status.tool_count })}
+                </span>
+              )}
+            </span>
+            {canRefresh && onRefreshCatalog ? (
+              <Button
+                className="text-sm"
+                disabled={loading || refreshing}
+                onClick={onRefreshCatalog}
+                type="button"
+                variant="outline"
+              >
+                {refreshing ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {t('refreshCatalog')}
+              </Button>
+            ) : null}
+          </div>
+          {status.status === 'failed' && !error ? (
+            <Alert role="alert" tone="danger">
+              {t('mcpCatalogFailed')}
+              {status.last_failure ? `：${status.last_failure}` : ''}
+            </Alert>
+          ) : null}
+          <details className="grid gap-1 text-sm">
+            <summary className="cursor-pointer font-medium">
+              {t('mcpCatalogDiagnostics')}
+            </summary>
+            <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
+              <dt className="font-medium">{t('mcpCatalogStatus')}</dt>
+              <dd>
+                {t('mcpCatalogCounts', {
+                  tools: status.tool_count,
+                  resources: status.resource_count,
+                  prompts: status.prompt_count,
+                })}
+              </dd>
+              <dt className="mt-1 font-medium">{t('mcpCatalogFreshness')}</dt>
+              <dd dir="ltr">{status.freshness}</dd>
+              <dt className="mt-1 font-medium">{t('mcpCatalogFetchedAt')}</dt>
+              <dd>
+                {status.fetched_at
+                  ? new Date(status.fetched_at).toLocaleString(locale)
+                  : '—'}
+              </dd>
+              {status.backoff_active && (
+                <>
+                  <dt className="mt-1 font-medium">
+                    {t('mcpCatalogBackoffLabel')}
+                  </dt>
+                  <dd>{t('mcpCatalogBackoff')}</dd>
+                </>
+              )}
+              {status.last_failure && (
+                <>
+                  <dt className="mt-1 font-medium">
+                    {t('mcpCatalogLastFailure')}
+                  </dt>
+                  <dd className="break-words">{status.last_failure}</dd>
+                </>
+              )}
+            </dl>
+          </details>
           {error ? (
             <Alert
               className="flex flex-wrap items-center justify-between gap-2"

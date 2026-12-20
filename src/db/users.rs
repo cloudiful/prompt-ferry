@@ -433,6 +433,26 @@ pub async fn get_client_key_label_by_hash(pool: &PgPool, key_hash: &str) -> Resu
         .map_err(native_error)
 }
 
+pub async fn client_key_active_by_hash(
+    pool: &PgPool,
+    user_id: i64,
+    key_hash: &str,
+) -> Result<bool> {
+    let db = postgres_connection(pool);
+    let key = client_keys::Entity::find()
+        .select_only()
+        .column(client_keys::Column::KeyId)
+        .filter(client_keys::Column::UserId.eq(user_id))
+        .filter(client_keys::Column::KeyHash.eq(key_hash))
+        .filter(client_keys::Column::Enabled.eq(true))
+        .limit(1)
+        .into_tuple::<i64>()
+        .one(&db)
+        .await
+        .map_err(native_error)?;
+    Ok(key.is_some())
+}
+
 pub async fn get_client_key_identity_by_hash(
     pool: &PgPool,
     key_hash: &str,

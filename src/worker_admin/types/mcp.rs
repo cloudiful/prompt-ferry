@@ -62,6 +62,7 @@ pub struct McpServer {
     pub lifecycle_learned_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub catalog_status: McpCatalogStatus,
 }
 
 impl From<&db::McpServer> for McpServer {
@@ -106,6 +107,7 @@ impl From<&db::McpServer> for McpServer {
             lifecycle_learned_at: server.lifecycle_learned_at,
             created_at: server.created_at,
             updated_at: server.updated_at,
+            catalog_status: McpCatalogStatus::unknown(),
         }
     }
 }
@@ -1505,11 +1507,55 @@ pub struct McpTestResponse {
     pub prompts: Vec<McpCatalogItem>,
 }
 
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct McpCatalogStatus {
+    pub status: String,
+    pub freshness: String,
+    pub fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub tool_count: usize,
+    pub resource_count: usize,
+    pub prompt_count: usize,
+    pub last_failure: Option<String>,
+    pub backoff_active: bool,
+    pub omitted: bool,
+}
+
+impl McpCatalogStatus {
+    pub fn unknown() -> Self {
+        Self {
+            status: "unknown".to_string(),
+            freshness: "missing".to_string(),
+            fetched_at: None,
+            tool_count: 0,
+            resource_count: 0,
+            prompt_count: 0,
+            last_failure: None,
+            backoff_active: false,
+            omitted: false,
+        }
+    }
+
+    pub fn disabled() -> Self {
+        Self {
+            status: "disabled".to_string(),
+            freshness: "missing".to_string(),
+            fetched_at: None,
+            tool_count: 0,
+            resource_count: 0,
+            prompt_count: 0,
+            last_failure: None,
+            backoff_active: false,
+            omitted: false,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct McpCatalogResponse {
     pub tools: Vec<McpCatalogItem>,
     pub resources: Vec<McpCatalogItem>,
     pub prompts: Vec<McpCatalogItem>,
+    pub catalog_status: McpCatalogStatus,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

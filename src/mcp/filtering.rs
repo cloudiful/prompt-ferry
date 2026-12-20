@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::collections::HashSet;
 
-use crate::db::McpServer;
+use crate::db::{McpServer, downstream::GrantPolicy};
 
 use super::{McpRuntimeStorage, protocol::json_error_value, transport};
 
@@ -21,6 +21,7 @@ pub(super) async fn call_server_filtered(
     request: Value,
     conversation_id: Option<&str>,
     forced: Option<&crate::db::McpCredential>,
+    grant: Option<&GrantPolicy>,
 ) -> anyhow::Result<Value> {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request
@@ -28,9 +29,31 @@ pub(super) async fn call_server_filtered(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    if let Some(grant) = grant {
+        if !grant.allows_server(server.server_id) {
+            return Ok(json_error_value(id, -32602, "server is not allowed"));
+        }
+        let whole = grant.allows_service_items(server.server_id);
+        if !whole {
+            match method.as_str() {
+                "tools/call" => {}
+                "resources/read" | "resources/list" | "resources/templates/list" => {
+                    return Ok(json_error_value(id, -32602, "resource is not allowed"));
+                }
+                "prompts/get" | "prompts/list" => {
+                    return Ok(json_error_value(id, -32602, "prompt is not allowed"));
+                }
+                "completion/complete" => {
+                    return Ok(json_error_value(id, -32602, "completion is not allowed"));
+                }
+                _ => return Ok(json_error_value(id, -32602, "method is not allowed")),
+            }
+        }
+    }
     if method == "tools/call"
         && let Some(name) = request.pointer("/params/name").and_then(Value::as_str)
-        && !is_tool_allowed(server, name)
+        && (!is_tool_allowed(server, name)
+            || grant.is_some_and(|grant| !grant.allows_tool(server.server_id, name)))
     {
         return Ok(json_error_value(id, -32602, "tool is not allowed"));
     }

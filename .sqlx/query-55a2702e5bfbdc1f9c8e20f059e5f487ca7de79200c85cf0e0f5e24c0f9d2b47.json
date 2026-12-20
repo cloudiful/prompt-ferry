@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO mcp_downstream_grants(id,issuer,client_id,client_name,redirect_uri,resource,state,challenge,request_hash,requested_scope)\nSELECT $1,issuer,client_id,client_name,$4,$5,$6,$7,$8,$9 FROM mcp_public_clients\nWHERE issuer=$2 AND client_id=$3 AND $4=ANY(callbacks) AND expires_at>now()\nAND (SELECT count(*) FROM mcp_downstream_grants WHERE request_hash IS NOT NULL)<20000\nAND (SELECT count(*) FROM mcp_downstream_grants WHERE client_id=$3 AND request_hash IS NOT NULL)<200\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55a2702e5bfbdc1f9c8e20f059e5f487ca7de79200c85cf0e0f5e24c0f9d2b47"
+}

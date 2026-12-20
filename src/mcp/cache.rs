@@ -184,6 +184,17 @@ impl RefreshFailure {
     fn permits_fallback(self) -> bool {
         matches!(self, Self::UpstreamTimeout | Self::UpstreamUnavailable)
     }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::FetchRejected => "fetch_rejected",
+            Self::UpstreamTimeout => "upstream_timeout",
+            Self::UpstreamUnavailable => "upstream_unavailable",
+            Self::Publication => "publication",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 fn recovery_entry(
@@ -512,6 +523,21 @@ impl McpCatalogCache {
     /// The backoff is bounded and never blocks a read that has to recover an
     /// expired catalog; it only keeps the background pass from hammering an
     /// upstream that just failed.
+    pub(crate) async fn recovery_state(
+        &self,
+        server: &McpServer,
+    ) -> (Option<RefreshFailure>, bool, bool) {
+        let entries = self.failure_backoff.read().await;
+        match entries.get(&(server.server_id, server.updated_at)) {
+            Some(state) => (
+                state.last_failure,
+                state.retry.is_some_and(|retry| retry > Instant::now()),
+                state.omitted.is_some(),
+            ),
+            None => (None, false, false),
+        }
+    }
+
     pub(crate) async fn refresh_backoff_active(
         &self,
         server_id: Uuid,

@@ -35,6 +35,215 @@ pub(crate) fn downstream_challenge(base: &str, path: &str, server: Option<&str>)
     ))
 }
 
+pub(crate) fn downstream_insufficient_scope_challenge(
+    base: &str,
+    path: &str,
+    server: Option<&str>,
+    scope: &str,
+) -> Option<String> {
+    downstream_resource(base, path, server)?;
+    let origin = downstream_origin(base)?;
+    Some(format!(
+        "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource{path}\", error=\"insufficient_scope\", scope=\"{scope}\""
+    ))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AggregateNameKind {
+    Tools,
+    Prompts,
+}
+
+pub(crate) async fn resolve_aggregate_target(
+    storage: &super::McpRuntimeStorage,
+    cache: &super::McpCatalogCache,
+    user_id: Option<i64>,
+    grant: Option<&crate::db::downstream::GrantPolicy>,
+    name: &str,
+    kind: AggregateNameKind,
+) -> anyhow::Result<Option<PrefixedTarget>> {
+    let visible = storage
+        .repository()
+        .list_visible_mcp_servers(user_id)
+        .await?;
+    let mut qualified = None;
+    for server in &visible {
+        let Some(upstream) = name
+            .strip_prefix(server.name.as_str())
+            .and_then(|rest| rest.strip_prefix("__"))
+            .filter(|rest| !rest.is_empty())
+        else {
+            continue;
+        };
+        if qualified
+            .as_ref()
+            .is_none_or(|(current, _): &(String, String)| server.name.len() > current.len())
+        {
+            qualified = Some((server.name.clone(), upstream.to_string()));
+        }
+    }
+    if let Some((server_name, upstream_name)) = qualified {
+        return Ok(Some(PrefixedTarget {
+            server_name,
+            upstream_name,
+        }));
+    }
+    let mut matched: Option<&McpServer> = None;
+    let mut ambiguous = false;
+    for server in visible.iter().filter(|server| {
+        server.aggregate_naming_mode == "passthrough_preferred"
+            && grant.is_none_or(|grant| grant.allows_server(server.server_id))
+    }) {
+        if kind == AggregateNameKind::Prompts
+            && grant.is_some_and(|grant| !grant.allows_service_items(server.server_id))
+        {
+            continue;
+        }
+        let snapshot = cache.lookup(server).await.snapshot;
+        let found = match (kind, snapshot) {
+            (AggregateNameKind::Tools, Some(snapshot)) => snapshot.tools.iter().any(|item| {
+                item.get("name").and_then(Value::as_str) == Some(name)
+                    && super::filtering::is_tool_allowed(server, name)
+                    && grant.is_none_or(|grant| grant.allows_tool(server.server_id, name))
+            }),
+            (AggregateNameKind::Tools, None) => {
+                super::filtering::is_tool_allowed(server, name)
+                    && grant.is_some_and(|grant| {
+                        grant.servers.iter().any(|selection| {
+                            matches!(
+                                selection,
+                                crate::db::downstream::GrantServerSelection::Tools {
+                                    server_id,
+                                    tools,
+                                } if *server_id == server.server_id
+                                    && tools.iter().any(|tool| tool == name)
+                            )
+                        })
+                    })
+            }
+            (AggregateNameKind::Prompts, Some(snapshot)) => snapshot
+                .prompts
+                .iter()
+                .any(|item| item.get("name").and_then(Value::as_str) == Some(name)),
+            (AggregateNameKind::Prompts, None) => false,
+        };
+        if found {
+            if matched.replace(server).is_some() {
+                ambiguous = true;
+                break;
+            }
+        }
+    }
+    if ambiguous {
+        return Ok(None);
+    }
+    if let Some(server) = matched {
+        return Ok(Some(PrefixedTarget {
+            server_name: server.name.clone(),
+            upstream_name: name.to_string(),
+        }));
+    }
+    Ok(parse_prefixed_name(name))
+}
+
+pub(crate) fn resolve_aggregate_target_boxed<'a>(
+    storage: &'a super::McpRuntimeStorage,
+    cache: &'a super::McpCatalogCache,
+    user_id: Option<i64>,
+    grant: Option<&'a crate::db::downstream::GrantPolicy>,
+    name: &'a str,
+    kind: AggregateNameKind,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<Option<PrefixedTarget>>> + Send + 'a>,
+> {
+    Box::pin(resolve_aggregate_target(
+        storage, cache, user_id, grant, name, kind,
+    ))
+}
+
+pub(crate) fn resolve_mcp_target_server_name_boxed<'a>(
+    body: &'a [u8],
+    storage: &'a super::McpRuntimeStorage,
+    cache: &'a super::McpCatalogCache,
+    user_id: Option<i64>,
+    grant: Option<&'a crate::db::downstream::GrantPolicy>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>> {
+    Box::pin(resolve_mcp_target_server_name(
+        body, storage, cache, user_id, grant,
+    ))
+}
+
+pub(crate) async fn resolve_mcp_target_server_name(
+    body: &[u8],
+    storage: &super::McpRuntimeStorage,
+    cache: &super::McpCatalogCache,
+    user_id: Option<i64>,
+    grant: Option<&crate::db::downstream::GrantPolicy>,
+) -> Option<String> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let method = value.get("method")?.as_str()?;
+    let params = value.get("params")?;
+    let target = match method {
+        "tools/call" => {
+            let name = params.get("name")?.as_str()?;
+            resolve_aggregate_target_boxed(
+                storage,
+                cache,
+                user_id,
+                grant,
+                name,
+                AggregateNameKind::Tools,
+            )
+            .await
+            .ok()
+            .flatten()
+        }
+        "prompts/get" => {
+            let name = params.get("name")?.as_str()?;
+            resolve_aggregate_target_boxed(
+                storage,
+                cache,
+                user_id,
+                grant,
+                name,
+                AggregateNameKind::Prompts,
+            )
+            .await
+            .ok()
+            .flatten()
+        }
+        "resources/read" => {
+            let uri = params.get("uri")?.as_str()?;
+            parse_resource_target(uri).ok().flatten()
+        }
+        "completion/complete" => {
+            let reference = params.get("ref")?;
+            match reference.get("type")?.as_str()? {
+                "ref/prompt" => {
+                    let name = reference.get("name")?.as_str()?;
+                    resolve_aggregate_target_boxed(
+                        storage,
+                        cache,
+                        user_id,
+                        grant,
+                        name,
+                        AggregateNameKind::Prompts,
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                }
+                "ref/resource" => parse_resource_template_target(reference.get("uri")?.as_str()?)
+                    .ok()
+                    .flatten(),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    target.map(|target| target.server_name)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpRequestMetadata {
     pub server_name: Option<String>,

@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH candidate AS (\n    SELECT id, scope, spent @> ARRAY[$3]::text[] AS replayed\n    FROM mcp_downstream_grants g\n    WHERE issuer=$1 AND client_id=$2 AND expires_at>now()\n    AND g.policy IS NOT NULL AND g.authorized_at IS NOT NULL AND g.scope <> ''\n    AND EXISTS (SELECT 1 FROM users u WHERE u.user_id=g.user_id AND u.is_active)\n    AND (spent @> ARRAY[$3]::text[] OR (\n        ($9::text IS NULL OR resource=$9) AND cardinality(spent)<10000 AND\n        (($4 AND code_hash=$3 AND redirect_uri=$5 AND challenge=$6)\n         OR (NOT $4 AND refresh_hash=$3))))\n    FOR UPDATE\n),\nupdated AS (\n    UPDATE mcp_downstream_grants g SET\n        spent=array_append(g.spent,$3), code_hash=NULL, state=NULL,\n        access_hash=$7, refresh_hash=$8, access_until=now()+interval '10 minutes',\n        expires_at=CASE WHEN g.spent @> ARRAY[$3]::text[] THEN now()\n                        WHEN $4::boolean THEN now()+interval '30 days' ELSE g.expires_at END\n    FROM candidate c\n    WHERE g.id=c.id AND (c.replayed OR $10::text IS NULL OR c.scope=$10)\n    RETURNING (g.expires_at>now()) AS valid, g.scope AS scope, false AS mismatch\n)\nSELECT valid, scope, mismatch FROM updated\nUNION ALL\nSELECT false AS valid, NULL::text AS scope, true AS mismatch\nFROM candidate c\nWHERE $10::text IS NOT NULL AND c.scope IS DISTINCT FROM $10 AND NOT c.replayed\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "valid",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "scope",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "mismatch",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b57a27a38c11bcceee35517b83e6910f13cb9f9851835a001e905aadc623127f"
+}

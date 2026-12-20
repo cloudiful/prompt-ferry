@@ -12,6 +12,7 @@ import { UsersPage } from '@/pages/UsersPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
 import { McpPage } from '@/pages/McpPage'
+import { McpGrantsPage } from '@/pages/McpGrants'
 import { SecurityPage } from '@/pages/SecurityPage'
 import { RedactionPage } from '@/pages/RedactionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -53,6 +54,8 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       return <ModelRoutesPage />
     case 'R-MCP':
       return <McpPage />
+    case 'R-MCP-GRANTS':
+      return <McpGrantsPage />
     case 'R-SECURITY':
       return <SecurityPage />
     case 'R-REDACTION-RULES':

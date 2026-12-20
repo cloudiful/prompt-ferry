@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::db::McpServer;
+use crate::db::{McpServer, downstream::GrantPolicy};
 
 use crate::mcp::cache::ServerCatalogSnapshot;
 use crate::mcp::filtering::{is_disabled_item, is_tool_allowed};
@@ -77,6 +77,7 @@ pub(super) fn entries_for_kind(
     loaded: &[(McpServer, ServerCatalogSnapshot)],
     kind: AggregateKind,
     visibility: CatalogVisibility,
+    grant: Option<&GrantPolicy>,
 ) -> Vec<AggregateCatalogEntry> {
     let mut entries = Vec::new();
     for (server, snapshot) in loaded {
@@ -84,7 +85,7 @@ pub(super) fn entries_for_kind(
             let Some(upstream_name) = item.get(kind.name_key()).and_then(Value::as_str) else {
                 continue;
             };
-            if !is_visible(server, kind, upstream_name, visibility) {
+            if !is_visible(server, kind, upstream_name, visibility, grant) {
                 continue;
             }
             entries.push(AggregateCatalogEntry {
@@ -103,12 +104,24 @@ fn is_visible(
     kind: AggregateKind,
     upstream_name: &str,
     visibility: CatalogVisibility,
+    grant: Option<&GrantPolicy>,
 ) -> bool {
     if visibility == CatalogVisibility::Admin {
         return true;
     }
+    if let Some(grant) = grant {
+        if !grant.allows_server(server.server_id) {
+            return false;
+        }
+        if kind != AggregateKind::Tools && !grant.allows_service_items(server.server_id) {
+            return false;
+        }
+    }
     match kind {
-        AggregateKind::Tools => is_tool_allowed(server, upstream_name),
+        AggregateKind::Tools => {
+            is_tool_allowed(server, upstream_name)
+                && grant.is_none_or(|grant| grant.allows_tool(server.server_id, upstream_name))
+        }
         AggregateKind::Resources | AggregateKind::Templates => {
             !is_disabled_item(server, "resources", upstream_name)
         }

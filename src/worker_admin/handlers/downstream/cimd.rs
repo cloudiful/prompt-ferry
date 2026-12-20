@@ -174,10 +174,11 @@ fn parse_document(raw_id: &str, value: Value) -> Option<Client> {
     {
         return None;
     }
-    if let Some(scope) = object.get("scope")
-        && scope.as_str()? != "mcp"
-    {
-        return None;
+    if let Some(scope) = object.get("scope") {
+        let raw = scope.as_str()?;
+        if crate::db::downstream::ScopeSpec::parse(raw).is_none() {
+            return None;
+        }
     }
     if let Some(value) = object.get("grant_types") {
         let grants = string_array(value)?;

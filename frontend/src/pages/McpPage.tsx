@@ -22,7 +22,9 @@ import {
   getMcpCatalogQueryKey,
   listMcpProvidersOptions,
   listMcpServersOptions,
+  listMcpServersQueryKey,
   listUserOptionsOptions,
+  refreshMcpCatalogMutation,
   startMcpOauthMutation,
   testMcpServerMutation,
   updateMcpServerMutation,
@@ -171,6 +173,7 @@ export function McpPage() {
   const updateServer = useMutation(updateMcpServerMutation())
   const removeServer = useMutation(deleteMcpServerMutation())
   const probeServer = useMutation(testMcpServerMutation())
+  const refreshCatalog = useMutation(refreshMcpCatalogMutation())
   const startOauth = useMutation(startMcpOauthMutation())
   const disconnectOauth = useMutation(disconnectMcpOauthMutation())
 
@@ -609,6 +612,43 @@ export function McpPage() {
     }
   }
 
+  async function refreshToolsCatalog(server: McpServer): Promise<void> {
+    const serverId = server.server_id
+    const canRefresh =
+      isAdmin &&
+      server.enabled &&
+      (server.owner_user_id == null || server.owner_user_id === me?.user_id)
+    if (!canRefresh) return
+    try {
+      const outcome = await asyncAction.run(
+        mcpTestKey(serverId),
+        async () => {
+          const refreshed = await refreshCatalog.mutateAsync({
+            path: { server_id: serverId },
+          })
+          queryClient.setQueryData(
+            getMcpCatalogQueryKey({ path: { server_id: serverId } }),
+            refreshed,
+          )
+          await queryClient.invalidateQueries({
+            queryKey: listMcpServersQueryKey(),
+          })
+          return refreshed
+        },
+        'refresh-catalog',
+      )
+      if (outcome.executed) {
+        if (outcome.value.catalog_status.status === 'failed') {
+          notifyError(t('mcpCatalogFailed'))
+        } else {
+          notifySuccess(t('refreshCatalog'))
+        }
+      }
+    } catch (cause) {
+      reportApiError(cause)
+    }
+  }
+
   async function refreshPage(): Promise<void> {
     const reads: Promise<unknown>[] = [serverPageQuery.refetch()]
     if (isAdmin) {
@@ -696,6 +736,7 @@ export function McpPage() {
         onEdit={openEditDialog}
         onOAuth={openEditDialog}
         onPageChange={changePage}
+        onRefreshCatalog={(server) => void refreshToolsCatalog(server)}
         onResultOpenChange={changeTestResultOpen}
         onTest={(server, surface) => void testServer(server, surface)}
         onToggle={(server) => void toggleServer(server)}
@@ -746,6 +787,13 @@ export function McpPage() {
         />
       ) : null}
       <McpToolsDialog
+        canRefresh={
+          isAdmin &&
+          toolsDialogServer !== null &&
+          toolsDialogServer.enabled &&
+          (toolsDialogServer.owner_user_id == null ||
+            toolsDialogServer.owner_user_id === me?.user_id)
+        }
         catalog={toolsCatalogQuery.data ?? EMPTY_MCP_CATALOG}
         error={toolsCatalogQuery.isError}
         isAdmin={isAdmin}
@@ -759,8 +807,15 @@ export function McpPage() {
           }
         }}
         onOpenChange={changeToolsDialogOpen}
+        onRefreshCatalog={() => {
+          if (toolsDialogServer) void refreshToolsCatalog(toolsDialogServer)
+        }}
         onRetry={() => void toolsCatalogQuery.refetch()}
         open={toolsDialogOpen}
+        refreshing={
+          toolsDialogServer !== null &&
+          asyncAction.isPending(mcpTestKey(toolsDialogServer.server_id))
+        }
         server={toolsDialogServer}
       />
     </section>

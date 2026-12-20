@@ -86,6 +86,8 @@ pub struct McpRequestContext<'a> {
     /// the transport uses it first and only falls back to the legacy token
     /// balancer on auth/throttle failures.
     pub selected_credential: Option<crate::db::McpCredential>,
+    pub grant: Option<crate::db::downstream::DownstreamGrantScope>,
+    pub client_key_hash: Option<String>,
 }
 
 /// Buffered handler used by tests and admin tooling. Bypasses Origin
@@ -159,6 +161,8 @@ pub(crate) async fn handle_stream_with_storage(
         headers,
         body,
         selected_credential,
+        grant,
+        client_key_hash,
     } = request;
     // Issue #1179 P2: the storage of this request carries its tracker, so
     // the selection and the tool outcome that happen inside the rmcp session
@@ -198,6 +202,8 @@ pub(crate) async fn handle_stream_with_storage(
             storage: storage.clone(),
             cache: cache.clone(),
             selected_credential,
+            grant,
+            client_key_hash,
         },
     )?;
 

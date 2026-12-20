@@ -27,6 +27,17 @@ export const EMPTY_MCP_CATALOG: McpCatalogResponse = {
   tools: [],
   resources: [],
   prompts: [],
+  catalog_status: {
+    status: 'unknown',
+    freshness: 'missing',
+    fetched_at: null,
+    tool_count: 0,
+    resource_count: 0,
+    prompt_count: 0,
+    last_failure: null,
+    backoff_active: false,
+    omitted: false,
+  },
 }
 
 export type McpAccessAddress = {
@@ -102,6 +113,17 @@ export function mcpCatalogFromTest(
     tools: result.tools,
     resources: result.resources,
     prompts: result.prompts,
+    catalog_status: {
+      status: result.ok ? 'ready' : 'failed',
+      freshness: 'missing',
+      fetched_at: null,
+      tool_count: result.tool_count,
+      resource_count: result.resource_count,
+      prompt_count: result.prompt_count,
+      last_failure: null,
+      backoff_active: false,
+      omitted: false,
+    },
   }
 }
 

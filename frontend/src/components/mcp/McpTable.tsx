@@ -7,6 +7,7 @@ import {
   useRef,
 } from 'react'
 import {
+  Activity,
   Copy,
   KeyRound,
   LoaderCircle,
@@ -65,6 +66,7 @@ type McpTableProps = {
   onEdit: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onOAuth?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onPageChange: (change: TablePageChange) => void
+  onRefreshCatalog?: (server: McpServer) => void
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (server: McpServer, surface: TestResultSurface) => void
   onToggle: (server: McpServer) => void
@@ -81,6 +83,7 @@ type McpMenuValue = {
   onDelete: (server: McpServer) => void
   onEdit: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onOAuth?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
+  onRefreshCatalog?: (server: McpServer) => void
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (server: McpServer, surface: TestResultSurface) => void
   onToggle: (server: McpServer) => void
@@ -142,7 +145,10 @@ function McpMenuItems({
   const menu = useMcpMenu()
   const { notifyError, notifySuccess } = useNotifier()
   const action = menu.pendingActions[mcpActionKey(item.server_id)]
-  const testing = Object.hasOwn(menu.pendingActions, mcpTestKey(item.server_id))
+  const catalogAction = menu.pendingActions[mcpTestKey(item.server_id)]
+  const testing = catalogAction === 'test'
+  const refreshingCatalog = catalogAction === 'refresh-catalog'
+  const catalogBusy = catalogAction !== undefined
   const Separator =
     Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
   const { callable, configure, oauth } = useServerAccess(item.server)
@@ -190,7 +196,7 @@ function McpMenuItems({
             {menu.t('edit')}
           </Item>
           <Item
-            disabled={testing}
+            disabled={catalogBusy}
             onSelect={() => menu.onTest(item.server, surface)}
           >
             {testing ? (
@@ -199,10 +205,26 @@ function McpMenuItems({
                 className="size-4 animate-spin"
               />
             ) : (
-              <RefreshCw aria-hidden="true" className="size-4" />
+              <Activity aria-hidden="true" className="size-4" />
             )}
-            {menu.t('refreshCatalog')}
+            {menu.t('test')}
           </Item>
+          {item.enabled && menu.onRefreshCatalog && (
+            <Item
+              disabled={catalogBusy}
+              onSelect={() => menu.onRefreshCatalog?.(item.server)}
+            >
+              {refreshingCatalog ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="size-4 animate-spin"
+                />
+              ) : (
+                <RefreshCw aria-hidden="true" className="size-4" />
+              )}
+              {menu.t('refreshCatalog')}
+            </Item>
+          )}
         </>
       )}
       {oauth ? (
@@ -361,6 +383,45 @@ function McpNameContent({ item }: { item: McpServerListItemView }) {
   )
 }
 
+function McpCatalogField({ item }: { item: McpServerListItemView }) {
+  const menu = useMcpMenu()
+  const statusKey =
+    item.catalog_status === 'ready'
+      ? 'mcpCatalogReady'
+      : item.catalog_status === 'recovering'
+        ? 'mcpCatalogRecovering'
+        : item.catalog_status === 'failed'
+          ? 'mcpCatalogFailed'
+          : item.catalog_status === 'disabled'
+            ? 'mcpCatalogDisabled'
+            : 'mcpCatalogUnknown'
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5 whitespace-nowrap">
+      <Badge
+        className={
+          item.catalog_status === 'failed' ? 'text-destructive' : undefined
+        }
+        tone={item.catalog_status === 'ready' ? 'success' : 'neutral'}
+      >
+        {menu.t(statusKey)}
+      </Badge>
+      {item.catalog_fetched_at !== null && (
+        <span className="text-xs text-muted-foreground">
+          {item.catalog_tool_count === 1
+            ? menu.t('mcpCatalogToolCountOne')
+            : menu.t('mcpCatalogToolCount', {
+                count: item.catalog_tool_count,
+              })}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function McpCatalogCell({ cell }: { cell: McpCell }) {
+  return <McpCatalogField item={cell.row.original} />
+}
+
 function McpNameCell({ cell }: { cell: McpCell }) {
   return <McpNameContent item={cell.row.original} />
 }
@@ -403,6 +464,14 @@ function McpCard({ item }: { item: McpServerListItemView }) {
             <McpStatusField item={item} surface="mobile" />
           </div>
         ) : null}
+        {menu.isAdmin ? (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">
+              {menu.t('mcpCatalogStatus')}
+            </span>
+            <McpCatalogField item={item} />
+          </div>
+        ) : null}
       </article>
     </McpRowMenu>
   )
@@ -426,6 +495,11 @@ function mcpColumns(
       header: t('status'),
       cell: (cell) => <McpStatusCell cell={cell} />,
     })
+    columns.push({
+      id: 'catalog',
+      header: t('mcpCatalogStatus'),
+      cell: (cell) => <McpCatalogCell cell={cell} />,
+    })
   }
   if (showActions) {
     columns.push({
@@ -445,6 +519,7 @@ export function McpTable({
   onEdit,
   onOAuth,
   onPageChange,
+  onRefreshCatalog,
   onResultOpenChange,
   onTest,
   onToggle,
@@ -492,6 +567,7 @@ export function McpTable({
     onDelete,
     onEdit,
     onOAuth,
+    onRefreshCatalog,
     onResultOpenChange,
     onTest,
     onToggle,
