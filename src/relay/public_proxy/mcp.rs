@@ -158,7 +158,7 @@ async fn proxy_mcp_request(
             return deny();
         };
         if !matches_origin(base, &uri, &headers)
-            || uri.query().is_some()
+            || !matches!(uri.query(), None | Some("codemode=false"))
             || token.len() != 49
             || !token
                 .bytes()
