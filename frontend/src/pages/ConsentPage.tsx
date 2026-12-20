@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useMutation } from '@tanstack/react-query'
 import { Badge, Button, Checkbox } from '@cloudiful/ui/controls'
-import { LoaderCircle } from 'lucide-react'
+import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react'
 import type {
   ConsentDetails,
   GrantPolicy,
@@ -26,7 +26,7 @@ export function ConsentPage() {
       : ''
   const { t } = useLocale()
   return (
-    <main className="mx-auto grid max-w-xl gap-4 px-5 pt-5 pb-24 sm:py-16">
+    <main className="mx-auto grid max-w-xl scroll-pb-28 gap-3 px-5 pt-5 pb-28 sm:py-8">
       {request ? (
         <Consent key={request} request={request} />
       ) : (
@@ -39,14 +39,14 @@ export function ConsentPage() {
   )
 }
 
-type ServiceChoice = {
-  mode: 'service' | 'tools'
+type ServiceChoice = { mode: 'service' } | { mode: 'tools'; tools: string[] }
+
+type CatalogState = {
+  status: 'idle' | 'loading' | 'loaded' | 'error'
   tools: string[]
-  catalog: string[] | null
-  catalogLoading: boolean
-  catalogError: boolean
-  catalogLoaded: boolean
 }
+
+const idleCatalog: CatalogState = { status: 'idle', tools: [] }
 
 function clientSourceHost(clientId: string): string | null {
   try {
@@ -74,100 +74,123 @@ function resourceName(resource: string): string | null {
 function ConsentServiceRow({
   service,
   choice,
+  catalog,
+  expanded,
+  showHistory,
   existingSummary,
   disabled,
   onChange,
+  onToggleExpanded,
   onLoadTools,
 }: {
   service: { server_id: string; name: string }
   choice: ServiceChoice | null
+  catalog: CatalogState
+  expanded: boolean
+  showHistory: boolean
   existingSummary: string | null
   disabled: boolean
   onChange: (choice: ServiceChoice | null) => void
-  onLoadTools: (serverId: string) => void
+  onToggleExpanded: () => void
+  onLoadTools: () => void
 }) {
   const { t } = useLocale()
-  const selectedTools = choice?.tools ?? []
+  const panelId = useId()
+  const checkboxRef = useRef<HTMLInputElement>(null)
+  const whole = choice?.mode === 'service'
+  const selectedTools = choice?.mode === 'tools' ? choice.tools : []
+  const mixed = choice?.mode === 'tools' && choice.tools.length > 0
+  const summary = whole
+    ? t('grantWholeService')
+    : mixed
+      ? selectedTools.length === 1
+        ? t('grantToolCountOne')
+        : t('grantToolCount', { count: selectedTools.length })
+      : null
+
+  useEffect(() => {
+    if (checkboxRef.current) checkboxRef.current.indeterminate = mixed
+  }, [mixed])
+
+  function toggleTool(tool: string, checked: boolean) {
+    if (choice?.mode === 'service') {
+      const remaining = catalog.tools.filter((name) => name !== tool)
+      onChange(
+        remaining.length > 0 ? { mode: 'tools', tools: remaining } : null,
+      )
+      return
+    }
+    const current = choice?.mode === 'tools' ? choice.tools : []
+    const next = checked
+      ? current.includes(tool)
+        ? current
+        : [...current, tool]
+      : current.filter((name) => name !== tool)
+    onChange(next.length > 0 ? { mode: 'tools', tools: next } : null)
+  }
+
   return (
-    <fieldset className="grid min-w-0 gap-2 rounded-md border p-3">
-      <legend className="sr-only">{service.name}</legend>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="min-w-0 break-words font-medium">{service.name}</span>
-        {existingSummary ? (
-          <>
-            <Badge tone="neutral">{t('grantAlreadyAuthorized')}</Badge>
-            <span className="text-xs text-muted-foreground">
-              {existingSummary}
-            </span>
-          </>
-        ) : (
-          <Badge tone="success">{t('grantNewService')}</Badge>
-        )}
-      </div>
-      <div
-        className="flex flex-wrap gap-2"
-        role="group"
-        aria-label={service.name}
-      >
-        <Button
-          aria-pressed={choice?.mode === 'service'}
-          disabled={disabled}
-          onClick={() =>
-            onChange({
-              mode: 'service',
-              tools: [],
-              catalog: choice?.catalog ?? null,
-              catalogLoading: false,
-              catalogError: false,
-              catalogLoaded: choice?.catalogLoaded ?? false,
-            })
-          }
-          type="button"
-          variant={choice?.mode === 'service' ? 'primary' : 'outline'}
-        >
-          {t('grantWholeService')}
-        </Button>
-        <Button
-          aria-pressed={choice?.mode === 'tools'}
-          disabled={disabled}
-          onClick={() => {
-            const next: ServiceChoice = {
-              mode: 'tools',
-              tools: choice?.mode === 'tools' ? choice.tools : [],
-              catalog: choice?.catalog ?? null,
-              catalogLoading: choice?.catalogLoading ?? false,
-              catalogError: false,
-              catalogLoaded: choice?.catalogLoaded ?? false,
-            }
-            onChange(next)
-            if (!next.catalogLoaded && !next.catalogLoading) {
-              onLoadTools(service.server_id)
-            }
-          }}
-          type="button"
-          variant={choice?.mode === 'tools' ? 'primary' : 'outline'}
-        >
-          {t('grantSpecificTools')}
-        </Button>
-        {choice && (
-          <Button
+    <li className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2 px-3">
+        <label className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5">
+          <Checkbox
+            checked={whole}
             disabled={disabled}
-            onClick={() => onChange(null)}
+            onChange={() =>
+              onChange(whole || mixed ? null : { mode: 'service' })
+            }
+            ref={checkboxRef}
+          />
+          <span className="grid min-w-0 gap-0.5">
+            <span className="min-w-0 break-words font-medium">
+              {service.name}
+            </span>
+            {showHistory && (
+              <span className="flex min-w-0 flex-wrap items-center gap-1">
+                {existingSummary ? (
+                  <>
+                    <Badge tone="neutral">{t('grantAlreadyAuthorized')}</Badge>
+                    <span className="min-w-0 break-words text-xs text-muted-foreground">
+                      {existingSummary}
+                    </span>
+                  </>
+                ) : (
+                  <Badge tone="success">{t('grantNewService')}</Badge>
+                )}
+              </span>
+            )}
+          </span>
+        </label>
+        <div className="flex shrink-0 items-center gap-1">
+          {summary && (
+            <span className="text-right text-xs text-muted-foreground sm:text-sm">
+              {summary}
+            </span>
+          )}
+          <Button
+            aria-controls={panelId}
+            aria-expanded={expanded}
+            aria-label={t(
+              expanded ? 'grantCollapseTools' : 'grantExpandTools',
+              { name: service.name },
+            )}
+            className="size-10 min-h-10 min-w-10 shrink-0 p-0"
+            disabled={disabled}
+            onClick={onToggleExpanded}
             type="button"
             variant="ghost"
           >
-            {t('grantClearChoice')}
+            {expanded ? (
+              <ChevronDown aria-hidden="true" className="size-4" />
+            ) : (
+              <ChevronRight aria-hidden="true" className="size-4" />
+            )}
           </Button>
-        )}
+        </div>
       </div>
-      {choice?.mode === 'service' && (
-        <p className="text-sm text-muted-foreground">
-          {t('grantWholeServiceHint')}
-        </p>
-      )}
-      {choice?.mode === 'tools' && (
-        <div className="grid gap-1">
-          {choice.catalogLoading && (
+      {expanded && (
+        <div className="border-t px-3 py-2" id={panelId}>
+          {catalog.status === 'loading' && (
             <p className="flex items-center gap-2 text-sm" role="status">
               <LoaderCircle
                 aria-hidden="true"
@@ -176,14 +199,14 @@ function ConsentServiceRow({
               {t('loadingTools')}
             </p>
           )}
-          {choice.catalogError && !choice.catalogLoading && (
+          {catalog.status === 'error' && (
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm text-destructive" role="alert">
                 {t('grantToolsLoadFailed')}
               </p>
               <Button
                 disabled={disabled}
-                onClick={() => onLoadTools(service.server_id)}
+                onClick={onLoadTools}
                 type="button"
                 variant="outline"
               >
@@ -191,56 +214,36 @@ function ConsentServiceRow({
               </Button>
             </div>
           )}
-          {choice.catalogLoaded &&
-            !choice.catalogLoading &&
-            !choice.catalogError && (
-              <>
-                {(choice.catalog ?? []).length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t('mcpNoTools')}
-                  </p>
-                ) : (
-                  (choice.catalog ?? []).map((tool) => (
+          {catalog.status === 'loaded' &&
+            (catalog.tools.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t('mcpNoTools')}</p>
+            ) : (
+              <fieldset className="min-w-0 border-0 p-0">
+                <legend className="sr-only">{t('grantSpecificTools')}</legend>
+                <div className="grid min-w-0 gap-0.5">
+                  {catalog.tools.map((tool) => (
                     <label
-                      className="flex min-w-0 items-start gap-2"
+                      className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 py-1"
                       key={tool}
                     >
                       <Checkbox
-                        aria-label={tool}
-                        checked={selectedTools.includes(tool)}
+                        checked={whole || selectedTools.includes(tool)}
                         disabled={disabled}
                         onChange={(event) =>
-                          onChange({
-                            ...choice,
-                            tools: event.target.checked
-                              ? [...selectedTools, tool]
-                              : selectedTools.filter((name) => name !== tool),
-                          })
+                          toggleTool(tool, event.target.checked)
                         }
                       />
                       <span className="min-w-0 break-all font-mono text-sm">
                         {tool}
                       </span>
                     </label>
-                  ))
-                )}
-              </>
-            )}
-          {!choice.catalogLoaded &&
-            !choice.catalogLoading &&
-            !choice.catalogError && (
-              <Button
-                disabled={disabled}
-                onClick={() => onLoadTools(service.server_id)}
-                type="button"
-                variant="outline"
-              >
-                {t('grantLoadTools')}
-              </Button>
-            )}
+                  ))}
+                </div>
+              </fieldset>
+            ))}
         </div>
       )}
-    </fieldset>
+    </li>
   )
 }
 
@@ -261,6 +264,9 @@ function Consent({ request }: { request: string }) {
   const [choices, setChoices] = useState<Record<string, ServiceChoice | null>>(
     {},
   )
+  const [catalogs, setCatalogs] = useState<Record<string, CatalogState>>({})
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const catalogTokens = useRef(new Map<string, number>())
   useEffect(() => {
     mutate({ body: { request } })
   }, [mutate, request])
@@ -276,6 +282,14 @@ function Consent({ request }: { request: string }) {
       window.clearInterval(ticker)
     }
   }, [data])
+  useEffect(
+    () => () => {
+      for (const [serverId, token] of catalogTokens.current) {
+        catalogTokens.current.set(serverId, token + 1)
+      }
+    },
+    [],
+  )
 
   function buildPolicy(details: ConsentDetails): GrantPolicy {
     const servers: GrantServerSelection[] = []
@@ -296,50 +310,56 @@ function Consent({ request }: { request: string }) {
   }
 
   async function loadTools(serverId: string) {
-    setChoices((current) => {
-      const existing = current[serverId]
-      if (!existing) return current
-      return {
-        ...current,
-        [serverId]: {
-          ...existing,
-          catalogLoading: true,
-          catalogError: false,
-        },
-      }
-    })
+    const current = catalogs[serverId]
+    if (current?.status === 'loading' || current?.status === 'loaded') return
+    const token = (catalogTokens.current.get(serverId) ?? 0) + 1
+    catalogTokens.current.set(serverId, token)
+    setCatalogs((state) => ({
+      ...state,
+      [serverId]: {
+        status: 'loading',
+        tools: state[serverId]?.tools ?? [],
+      },
+    }))
     try {
       const result = await catalog.mutateAsync({
         body: { request, server_id: serverId },
       })
-      setChoices((current) => {
-        const existing = current[serverId]
-        if (!existing || existing.mode !== 'tools') return current
-        return {
-          ...current,
-          [serverId]: {
-            ...existing,
-            catalog: result.tools,
-            catalogLoading: false,
-            catalogError: false,
-            catalogLoaded: true,
-            tools: existing.tools.filter((tool) => result.tools.includes(tool)),
-          },
-        }
+      if (catalogTokens.current.get(serverId) !== token) return
+      setCatalogs((state) => ({
+        ...state,
+        [serverId]: { status: 'loaded', tools: result.tools },
+      }))
+      setChoices((state) => {
+        const existing = state[serverId]
+        if (!existing || existing.mode !== 'tools') return state
+        const tools = existing.tools.filter((tool) =>
+          result.tools.includes(tool),
+        )
+        if (tools.length === 0) return { ...state, [serverId]: null }
+        if (tools.length === existing.tools.length) return state
+        return { ...state, [serverId]: { mode: 'tools', tools } }
       })
     } catch {
-      setChoices((current) => {
-        const existing = current[serverId]
-        if (!existing) return current
-        return {
-          ...current,
-          [serverId]: {
-            ...existing,
-            catalogLoading: false,
-            catalogError: true,
-          },
-        }
-      })
+      if (catalogTokens.current.get(serverId) !== token) return
+      setCatalogs((state) => ({
+        ...state,
+        [serverId]: {
+          status: 'error',
+          tools: state[serverId]?.tools ?? [],
+        },
+      }))
+    }
+  }
+
+  function toggleExpanded(serverId: string) {
+    const opening = !expanded[serverId]
+    setExpanded((state) => ({ ...state, [serverId]: !state[serverId] }))
+    if (
+      opening &&
+      (!catalogs[serverId] || catalogs[serverId].status === 'idle')
+    ) {
+      void loadTools(serverId)
     }
   }
 
@@ -466,25 +486,26 @@ function Consent({ request }: { request: string }) {
       <h1 className="min-w-0 text-xl font-semibold break-words">
         {t('grantTitleForClient', { name: data.grant.client_name })}
       </h1>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {sourceHost && (
-          <span className="break-all font-medium" dir="ltr">
-            {sourceHost}
-          </span>
-        )}
-        <Badge tone="neutral">{t('grantUnverified')}</Badge>
+      <div className="grid min-w-0 gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {sourceHost && (
+            <span className="min-w-0 break-all font-medium" dir="ltr">
+              {sourceHost}
+            </span>
+          )}
+          <Badge tone="neutral">{t('grantUnverified')}</Badge>
+        </div>
+        <p className="text-sm">
+          {t('grantAccount')}: <bdi>{data.login_name}</bdi> ·{' '}
+          {t('grantValidity', { days })}
+        </p>
+        <p className="text-sm break-all">
+          {t('grantCallback')}: <span dir="ltr">{data.grant.redirect_uri}</span>
+        </p>
+        <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
+          {t('grantResource')}: <bdi>{conciseResource}</bdi>
+        </p>
       </div>
-      <p className="text-sm">
-        {t('grantAccount')}: <bdi>{data.login_name}</bdi> ·{' '}
-        {t('grantValidity', { days })}
-      </p>
-      <p className="text-sm break-all">
-        {t('grantCallback')}: <span dir="ltr">{data.grant.redirect_uri}</span>
-      </p>
-      <p className="text-sm">
-        {t('grantResource')}: <bdi>{conciseResource}</bdi>
-      </p>
-      <p className="font-medium text-destructive">{t('grantRiskShort')}</p>
       {expiringSoon && (
         <p className="font-medium text-destructive" role="alert">
           {t('grantExpiringSoon', { seconds: remainingSeconds })}
@@ -493,9 +514,9 @@ function Consent({ request }: { request: string }) {
 
       <section className="grid min-w-0 gap-2">
         <h2 className="font-medium">{t('grantSelectServices')}</h2>
-        {data.existing_grants.length > 0 && (
+        {data.selection.services.length > 0 && (
           <p className="text-sm text-muted-foreground">
-            {t('grantExistingNote')}
+            {t('grantWholeServiceHint')}
           </p>
         )}
         {candidatesOverLimit && (
@@ -507,48 +528,52 @@ function Consent({ request }: { request: string }) {
             }
             role={overLimit ? 'alert' : undefined}
           >
-            {t('grantMaxServices', { count: selectedCount })}
+            {t('grantMaxServices')}
           </p>
         )}
         {data.selection.services.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {t('grantNoServiceSelected')}
+            {t('grantNoServices')}
           </p>
         ) : (
-          data.selection.services.map((service) => {
-            const existing = existingByServer.get(service.server_id)
-            return (
-              <ConsentServiceRow
-                choice={choices[service.server_id] ?? null}
-                disabled={pending !== null}
-                existingSummary={
-                  existing
-                    ? existing.whole
-                      ? t('grantWholeService')
-                      : existing.tools.size === 1
-                        ? t('grantToolCountOne')
-                        : t('grantToolCount', { count: existing.tools.size })
-                    : null
-                }
-                key={service.server_id}
-                onChange={(choice) =>
-                  setChoices((current) => ({
-                    ...current,
-                    [service.server_id]: choice,
-                  }))
-                }
-                onLoadTools={(serverId) => void loadTools(serverId)}
-                service={service}
-              />
-            )
-          })
-        )}
-        {policyEmpty && data.selection.services.length > 0 && (
-          <p className="text-sm text-muted-foreground">
-            {t('grantNoServiceSelected')}
-          </p>
+          <ul className="min-w-0 divide-y overflow-hidden rounded-md border">
+            {data.selection.services.map((service) => {
+              const existing = existingByServer.get(service.server_id)
+              return (
+                <ConsentServiceRow
+                  catalog={catalogs[service.server_id] ?? idleCatalog}
+                  choice={choices[service.server_id] ?? null}
+                  disabled={pending !== null}
+                  existingSummary={
+                    existing
+                      ? existing.whole
+                        ? t('grantWholeService')
+                        : existing.tools.size === 1
+                          ? t('grantToolCountOne')
+                          : t('grantToolCount', { count: existing.tools.size })
+                      : null
+                  }
+                  expanded={expanded[service.server_id] ?? false}
+                  key={service.server_id}
+                  onChange={(choice) =>
+                    setChoices((state) => ({
+                      ...state,
+                      [service.server_id]: choice,
+                    }))
+                  }
+                  onLoadTools={() => void loadTools(service.server_id)}
+                  onToggleExpanded={() => toggleExpanded(service.server_id)}
+                  service={service}
+                  showHistory={data.existing_grants.length > 0}
+                />
+              )
+            })}
+          </ul>
         )}
       </section>
+
+      {decision.isError && <p role="alert">{t('grantError')}</p>}
+      {actionBar}
 
       <details className="grid gap-1 text-sm">
         <summary className="cursor-pointer font-medium">
@@ -563,9 +588,6 @@ function Consent({ request }: { request: string }) {
           <dd>{new Date(data.grant.expires_at).toLocaleString(locale)}</dd>
         </dl>
       </details>
-
-      {decision.isError && <p role="alert">{t('grantError')}</p>}
-      {actionBar}
     </>
   )
 }
