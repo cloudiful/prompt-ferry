@@ -124,6 +124,7 @@ async fn downstream_decide(
     if let Some(state) = result.state {
         url.query_pairs_mut().append_pair("state", &state);
     }
+    url.query_pairs_mut().append_pair("iss", &i);
     Ok(Json(ConsentRedirect {
         redirect_uri: url.into(),
     }))

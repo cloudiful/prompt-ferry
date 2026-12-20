@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 
+mod cimd;
 mod consent;
 pub(crate) use consent::*;
 
@@ -119,6 +120,20 @@ fn issuer(state: &AdminState) -> Result<String> {
     }
     Ok(origin)
 }
+pub(super) fn has_dot_segments(raw: &str) -> bool {
+    let Some((_, rest)) = raw.split_once("://") else {
+        return true;
+    };
+    let path = rest.find('/').map(|index| &rest[index..]).unwrap_or("");
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    path.split('/').any(|segment| {
+        let Ok(decoded) = urlencoding::decode(segment) else {
+            return true;
+        };
+        let decoded = decoded.as_ref();
+        decoded == "." || decoded == ".." || decoded.contains(['/', '\\'])
+    })
+}
 fn callback(raw: &str) -> bool {
     safe_url(raw).is_some_and(|url| {
         !url.query_pairs().any(|(k, _)| {
@@ -134,6 +149,46 @@ fn callback(raw: &str) -> bool {
             )
         })
     })
+}
+fn loopback_parts(raw: &str) -> Option<(&str, &str)> {
+    let rest = raw.strip_prefix("http://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let tail = &rest[end..];
+    if authority.contains('@') {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        let after = &authority[close + 1..];
+        if !after.is_empty()
+            && !after
+                .strip_prefix(':')
+                .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return None;
+        }
+        &authority[..=close]
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        host
+    } else {
+        authority
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]").then_some((host, tail))
+}
+fn callbacks_match(registered: &str, requested: &str) -> bool {
+    if registered == requested {
+        return true;
+    }
+    match (loopback_parts(registered), loopback_parts(requested)) {
+        (Some((registered_host, registered_tail)), Some((requested_host, requested_tail))) => {
+            registered_host == requested_host && registered_tail == requested_tail
+        }
+        _ => false,
+    }
 }
 fn path_ok(path: &str) -> bool {
     path == "/mcp"
@@ -162,7 +217,7 @@ async fn metadata(
         ));
     }
     Ok(Json(
-        json!({"issuer":i,"authorization_endpoint":format!("{i}/oauth/authorize"),"token_endpoint":format!("{i}/oauth/token"),"registration_endpoint":format!("{i}/oauth/register"),"revocation_endpoint":format!("{i}/oauth/revoke"),"token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"],"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"]}),
+        json!({"issuer":i,"authorization_endpoint":format!("{i}/oauth/authorize"),"token_endpoint":format!("{i}/oauth/token"),"registration_endpoint":format!("{i}/oauth/register"),"revocation_endpoint":format!("{i}/oauth/revoke"),"token_endpoint_auth_methods_supported":["none"],"revocation_endpoint_auth_methods_supported":["none"],"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"],"client_id_metadata_document_supported":true}),
     ))
 }
 #[derive(Deserialize)]
@@ -190,11 +245,7 @@ async fn register(
     if !(1..=8).contains(&r.redirect_uris.len()) || !r.redirect_uris.iter().all(|u| callback(u)) {
         return Err(Error("invalid_redirect_uri"));
     }
-    if name.trim().is_empty()
-        || name.len() > 128
-        || name
-            .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    if !cimd::valid_name(&name)
         || r.token_endpoint_auth_method
             .as_deref()
             .is_some_and(|v| v != "none")
@@ -289,12 +340,31 @@ async fn authorize(State(s): State<AdminState>, RawQuery(q): RawQuery) -> Result
     }
     let request = secret("req_");
     let redirect = p.get("redirect_uri")?;
-    if !callback(redirect)
-        || !store::start(
+    if !callback(redirect) {
+        return Err(INVALID);
+    }
+    let client_id = p.get("client_id")?;
+    let started = if cimd::url_like(client_id) {
+        let client = match cimd::resolve(&i, client_id).await {
+            Ok(client) => client,
+            Err(cimd::ResolveError::Unavailable) => {
+                return Err(Error("temporarily_unavailable"));
+            }
+            Err(cimd::ResolveError::Invalid) => return Err(Error("invalid_client")),
+        };
+        if !client
+            .callbacks
+            .iter()
+            .any(|registered| callbacks_match(registered, redirect))
+        {
+            return Err(INVALID);
+        }
+        store::start_cimd(
             &s.pool,
-            store::Request {
+            store::CimdRequest {
                 issuer: &i,
-                client: p.get("client_id")?,
+                client: client_id,
+                name: &client.name,
                 redirect,
                 resource,
                 state: p.opt("state"),
@@ -303,7 +373,22 @@ async fn authorize(State(s): State<AdminState>, RawQuery(q): RawQuery) -> Result
             },
         )
         .await?
-    {
+    } else {
+        store::start(
+            &s.pool,
+            store::Request {
+                issuer: &i,
+                client: client_id,
+                redirect,
+                resource,
+                state: p.opt("state"),
+                challenge,
+                hash: &hash(&request),
+            },
+        )
+        .await?
+    };
+    if !started {
         return Err(INVALID);
     }
     Ok(Redirect::to(&format!(

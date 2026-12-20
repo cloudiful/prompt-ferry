@@ -510,6 +510,7 @@ export type DeepSeekCurrencyBalance = {
 };
 
 export type DownstreamGrant = {
+    client_id: string;
     client_name: string;
     expires_at: string;
     id: string;
