@@ -1,5 +1,6 @@
 mod client;
 pub(crate) mod pinning;
+mod profile;
 pub(crate) mod proxy;
 mod token_selection;
 mod tool_headers;
@@ -112,7 +113,7 @@ pub(super) async fn call_with_storage(
     // the rmcp session task.
     let tracker = storage.map(|storage| storage.tracker().clone());
     let is_tool_call = is_tool_call_request(&request);
-    tokio::time::timeout(timeout, async {
+    let call = async {
         // Basic and none transports use a single credential; bearer uses token
         // balancing with retry on 401/403/429.
         if server.effective_auth_mode() != crate::db::MCP_AUTH_MODE_BEARER {
@@ -209,8 +210,8 @@ pub(super) async fn call_with_storage(
                 }
             }
         }
-    })
-    .await?
+    };
+    profile::measure(server, &request, timeout, call).await
 }
 
 pub(super) async fn connect(
