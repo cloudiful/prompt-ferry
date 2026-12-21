@@ -542,6 +542,7 @@ mod tests {
                 route_id: "route".to_string(),
             }],
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         };
         let envelope = PeerEnvelope::route_update(path(vec![id(2), id(3)]), 7, &snapshot);
         let wire = envelope.encode().expect("the envelope encodes");

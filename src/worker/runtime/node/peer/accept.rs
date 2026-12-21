@@ -229,6 +229,7 @@ pub(crate) async fn peer_upgrade(
         key,
         stream,
         generation: watch::channel(Some(0)).0,
+        close_gate: std::sync::Mutex::new(()),
         socket: Mutex::new(()),
         poll: Mutex::new(()),
         push: Mutex::new(()),
@@ -259,6 +260,19 @@ pub(crate) async fn peer_upgrade(
         let started = std::time::Instant::now();
         let result = async {
             tokio::time::timeout(Duration::from_secs(12), inbound.stream.confirmed()).await??;
+            let watchdog_stream = inbound.stream.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    if watchdog_stream.is_closed() {
+                        break;
+                    }
+                    if watchdog_stream.transport.poll_dead() {
+                        watchdog_stream.close();
+                        break;
+                    }
+                }
+            });
             tracing::info!(node_id = %remote.as_uuid(), direction = "inbound", "the peer link is established");
             run_link(&session_context, reader, writer, remote_hello, false, Some(permit)).await
         }.await;
@@ -306,6 +320,7 @@ pub(super) struct Inbound {
     key: Key,
     stream: Arc<Stream>,
     generation: watch::Sender<Option<u64>>,
+    close_gate: std::sync::Mutex<()>,
     socket: Mutex<()>,
     poll: Mutex<()>,
     push: Mutex<()>,
@@ -317,6 +332,27 @@ impl Inbound {
         self.stream.close();
     }
 
+    fn close_if_current(&self, check: &watch::Receiver<Option<u64>>, generation: Option<u64>) {
+        let _guard = self
+            .close_gate
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if *check.borrow() == generation
+            && !self.stream.is_closed()
+            && !self.stream.transport.poll_recent(Duration::from_secs(2))
+        {
+            self.stream.close();
+        }
+    }
+
+    fn polled_gated(&self) {
+        let _guard = self
+            .close_gate
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        self.stream.transport.polled();
+    }
+
     fn upgrade(
         self: &Arc<Self>,
         upgrade: WebSocketUpgrade,
@@ -324,10 +360,16 @@ impl Inbound {
         probe: bool,
     ) -> Response {
         let mut current = None;
-        self.generation.send_modify(|generation| {
-            current = generation.map(|n| n.wrapping_add(1));
-            *generation = current;
-        });
+        {
+            let _guard = self
+                .close_gate
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            self.generation.send_modify(|generation| {
+                current = generation.map(|n| n.wrapping_add(1));
+                *generation = current;
+            });
+        }
         let mut changes = self.generation.subscribe();
         let socket_key = self.key.socket(challenge);
         let inbound = self.clone();
@@ -335,6 +377,7 @@ impl Inbound {
             .max_message_size(WIRE_LIMIT)
             .on_upgrade(move |socket| async move {
                 if current.is_none() || *changes.borrow_and_update() != current { return; }
+                let still_current = changes.clone();
                 tokio::select! {
                     biased;
                     _ = changes.changed() => (),
@@ -343,6 +386,17 @@ impl Inbound {
                         let (reader, writer) = axum_peer_transport(socket);
                         if let Err(error) = super::socket::drive(reader,writer,&inbound.stream,&socket_key,false,probe,None).await {
                             warn!(probe, category = super::dial::peer_error_category(&error), "inbound peer websocket interrupted");
+                        }
+                        drop(_guard);
+                        if !probe && current.is_some() {
+                            let delayed_inbound = inbound.clone();
+                            let delayed_check = still_current.clone();
+                            let delayed_generation = current;
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                delayed_inbound
+                                    .close_if_current(&delayed_check, delayed_generation);
+                            });
                         }
                     } => (),
                 }
@@ -385,6 +439,7 @@ impl Inbound {
             _ => return Err(StatusCode::BAD_REQUEST),
         };
         let _guard = gate.try_lock().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        self.polled_gated();
         tokio::time::timeout(Duration::from_secs(15), async {
             let body = axum::body::to_bytes(body, WIRE_LIMIT)
                 .await
@@ -407,7 +462,7 @@ impl Inbound {
             } else {
                 self.key.wrap(4, &self.stream.ack().await)
             };
-            self.stream.transport.polled();
+            self.polled_gated();
             Ok(reply.into_response())
         })
         .await

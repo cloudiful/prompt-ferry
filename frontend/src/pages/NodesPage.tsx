@@ -154,7 +154,8 @@ export function NodesPage() {
       )}
       {registry.isError
         ? error(t('nodeRegistryError'))
-        : page?.total === 0 && (
+        : page?.total === 0 &&
+          !data && (
             <span className="text-sm text-muted-foreground">
               {t('nodeGroupEmpty')}
             </span>

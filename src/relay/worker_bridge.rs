@@ -373,6 +373,7 @@ mod tests {
                     route_id: "route".to_string(),
                 }],
                 relay_ip_policy: Default::default(),
+                node_routing_policies: Vec::new(),
             }
         }
 

@@ -112,6 +112,18 @@ impl Transport {
         }
     }
 
+    pub(super) fn poll_dead(&self) -> bool {
+        let state = self.0.lock().unwrap();
+        state
+            .poll
+            .is_some_and(|at| at.elapsed() >= Duration::from_secs(30))
+    }
+
+    pub(super) fn poll_recent(&self, within: Duration) -> bool {
+        let state = self.0.lock().unwrap();
+        state.poll.is_some_and(|at| at.elapsed() < within)
+    }
+
     pub(super) fn snapshot(&self) -> Option<&'static str> {
         let state = self.0.lock().unwrap();
         if state.websocket {
@@ -158,6 +170,10 @@ impl Stream {
     pub(super) fn close(&self) {
         self.state.lock().unwrap().closed = true;
         self.changed.notify_waiters();
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
     }
 
     pub(super) async fn confirmed(&self) -> Result<()> {

@@ -359,12 +359,14 @@ mod tests {
             version: 0,
             keys: Vec::new(),
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         })
         .expect("fingerprint");
         let same = snapshot_fingerprint(&UnifiedSnapshot {
             version: 1,
             keys: Vec::new(),
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         })
         .expect("fingerprint");
         assert_eq!(first, same);

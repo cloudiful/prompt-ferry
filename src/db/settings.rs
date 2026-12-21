@@ -3,8 +3,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::sea_query::{Expr, OnConflict, Query};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -284,6 +286,180 @@ pub async fn get_bool_setting(pool: &PgPool, key: &str, default: bool) -> Result
 
 pub async fn set_bool_setting(pool: &PgPool, key: &str, enabled: bool) -> Result<()> {
     set_setting_value(pool, key, Value::Bool(enabled)).await
+}
+
+pub const NODE_ROUTING_POLICY_PREFIX: &str = "node_routing_policy:";
+pub const MAX_NODE_ROUTING_PRIORITY: usize = 256;
+pub const MAX_NODE_ROUTING_WEIGHTS: usize = 256;
+pub const MAX_NODE_ROUTING_WEIGHT: u32 = 10_000;
+pub const MAX_NODE_ROUTING_POLICY_BYTES: usize = 32 * 1024;
+pub const MAX_NODE_ROUTING_POLICIES_BYTES: usize = 256 * 1024;
+const NODE_ROUTING_POLICY_LOCK: i64 = 8_675_309_244;
+pub const NODE_ROUTING_POLICY_TOTAL_TOO_LARGE: &str = "node_routing_policy_total_too_large";
+
+fn canonical_node_id(value: &str) -> bool {
+    value.len() == 36
+        && uuid::Uuid::parse_str(value).is_ok_and(|parsed| parsed.to_string() == value)
+}
+
+pub fn validate_node_routing_policy(
+    policy: &crate::protocol::NodeRoutingPolicy,
+) -> std::result::Result<(), String> {
+    if !canonical_node_id(&policy.source_node_id) {
+        return Err("source_node_id must be a canonical node id".to_string());
+    }
+    if policy.priority.len() > MAX_NODE_ROUTING_PRIORITY {
+        return Err("priority exceeds the maximum length".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in &policy.priority {
+        if entry == &policy.source_node_id {
+            return Err("priority must not name the source node itself".to_string());
+        }
+        if !canonical_node_id(entry) {
+            return Err("priority entries must be canonical node ids".to_string());
+        }
+        if !seen.insert(entry.as_str()) {
+            return Err("priority entries must not repeat".to_string());
+        }
+    }
+    if policy.weights.len() > MAX_NODE_ROUTING_WEIGHTS {
+        return Err("weights exceed the maximum length".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for entry in &policy.weights {
+        if entry.node_id == policy.source_node_id {
+            return Err("weights must not name the source node itself".to_string());
+        }
+        if !canonical_node_id(&entry.node_id) {
+            return Err("weight entries must be canonical node ids".to_string());
+        }
+        if entry.weight == 0 || entry.weight > MAX_NODE_ROUTING_WEIGHT {
+            return Err("weight must be between 1 and 10000".to_string());
+        }
+        if !seen.insert(entry.node_id.as_str()) {
+            return Err("weight entries must not repeat".to_string());
+        }
+    }
+    let encoded =
+        serde_json::to_vec(policy).map_err(|_| "policy is not serializable".to_string())?;
+    if encoded.len() > MAX_NODE_ROUTING_POLICY_BYTES {
+        return Err("policy exceeds the maximum size".to_string());
+    }
+    Ok(())
+}
+
+pub async fn get_node_routing_policy(
+    pool: &PgPool,
+    source_node_id: &str,
+) -> Result<Option<crate::protocol::NodeRoutingPolicy>> {
+    get_json_setting(
+        pool,
+        &format!("{NODE_ROUTING_POLICY_PREFIX}{source_node_id}"),
+    )
+    .await
+}
+
+fn decode_node_routing_policies(
+    rows: Vec<worker_settings::Model>,
+) -> Vec<crate::protocol::NodeRoutingPolicy> {
+    let mut policies = Vec::new();
+    for row in rows {
+        let Some(source) = row.setting_key.strip_prefix(NODE_ROUTING_POLICY_PREFIX) else {
+            continue;
+        };
+        if !canonical_node_id(source) {
+            continue;
+        }
+        let Ok(policy) =
+            serde_json::from_value::<crate::protocol::NodeRoutingPolicy>(row.setting_value)
+        else {
+            continue;
+        };
+        if policy.source_node_id == source && validate_node_routing_policy(&policy).is_ok() {
+            policies.push(policy);
+        }
+    }
+    policies
+}
+
+async fn list_node_routing_policies_from<C: ConnectionTrait>(
+    db: &C,
+) -> Result<Vec<crate::protocol::NodeRoutingPolicy>> {
+    let rows = worker_settings::Entity::find()
+        .filter(worker_settings::Column::SettingKey.like(format!("{NODE_ROUTING_POLICY_PREFIX}%")))
+        .order_by_asc(worker_settings::Column::SettingKey)
+        .all(db)
+        .await
+        .map_err(native_error)?;
+    Ok(decode_node_routing_policies(rows))
+}
+
+pub async fn set_node_routing_policy(
+    pool: &PgPool,
+    policy: &crate::protocol::NodeRoutingPolicy,
+) -> Result<()> {
+    validate_node_routing_policy(policy).map_err(anyhow::Error::msg)?;
+    let json_value = serde_json::to_value(policy)?;
+    let db = postgres_connection(pool);
+    let tx = db.begin().await.map_err(native_error)?;
+    let lock = Query::select()
+        .expr(Expr::cust_with_values(
+            "pg_advisory_xact_lock($1)",
+            [NODE_ROUTING_POLICY_LOCK],
+        ))
+        .to_owned();
+    tx.execute(&lock).await.map_err(native_error)?;
+    let mut policies = list_node_routing_policies_from(&tx).await?;
+    policies.retain(|stored| stored.source_node_id != policy.source_node_id);
+    policies.push(policy.clone());
+    let mut total = 0usize;
+    for stored in &policies {
+        total = total
+            .saturating_add(serde_json::to_vec(stored).map_or(usize::MAX, |bytes| bytes.len()));
+        if total > MAX_NODE_ROUTING_POLICIES_BYTES {
+            return Err(anyhow::anyhow!(
+                "{NODE_ROUTING_POLICY_TOTAL_TOO_LARGE}: total routing policy size exceeds {} bytes",
+                MAX_NODE_ROUTING_POLICIES_BYTES
+            ));
+        }
+    }
+    worker_settings::Entity::insert(worker_settings::ActiveModel {
+        setting_key: Set(format!(
+            "{NODE_ROUTING_POLICY_PREFIX}{}",
+            policy.source_node_id
+        )),
+        setting_value: Set(json_value),
+        updated_at: sea_orm::ActiveValue::NotSet,
+    })
+    .on_conflict(
+        OnConflict::column(worker_settings::Column::SettingKey)
+            .update_column(worker_settings::Column::SettingValue)
+            .value(
+                worker_settings::Column::UpdatedAt,
+                Expr::current_timestamp(),
+            )
+            .to_owned(),
+    )
+    .exec(&tx)
+    .await
+    .map_err(native_error)?;
+    tx.commit().await.map_err(native_error)?;
+    Ok(())
+}
+
+pub async fn delete_node_routing_policy(pool: &PgPool, source_node_id: &str) -> Result<()> {
+    delete_setting(
+        pool,
+        &format!("{NODE_ROUTING_POLICY_PREFIX}{source_node_id}"),
+    )
+    .await
+}
+
+pub async fn list_node_routing_policies(
+    pool: &PgPool,
+) -> Result<Vec<crate::protocol::NodeRoutingPolicy>> {
+    list_node_routing_policies_from(&postgres_connection(pool)).await
 }
 
 pub async fn get_request_content_logging(pool: &PgPool) -> Result<RequestContentLoggingResponse> {

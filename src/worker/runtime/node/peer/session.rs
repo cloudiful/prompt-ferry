@@ -137,6 +137,8 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
                 .set(Box::new(move || transport.snapshot()));
         }
         let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
+        metrics.set_live(true);
+        metrics.reset_starts();
     }
     let writer = OwnedPeerWriter {
         writer: MeasuredWriter(writer, metrics.clone()),
@@ -218,6 +220,9 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
     if !writer_finished {
         writer_task.abort();
         let _ = writer_task.await;
+    }
+    if let Some(metrics) = &metrics {
+        metrics.set_live(false);
     }
     let (request_ids, mcp_request_ids, realtime_ids) = ownership.lock().await.active();
     cancel_link_requests(
@@ -396,6 +401,9 @@ async fn run_db_frame_loop<R: PeerReader>(
                 if let (Some(metrics), [origin, _, _]) = (metrics, path.nodes()) {
                     metrics.observe(origin.as_uuid());
                 }
+                if let Some(metrics) = metrics {
+                    metrics.note_request_start();
+                }
                 message
             }
             PeerEnvelopeKind::Bridge => envelope
@@ -479,6 +487,21 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
     let mut ping = PingSample::default();
     if let Some(metrics) = &metrics {
         let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
+        let _ = metrics.dispatched.set(Box::new(out_tx.dispatched_gauge()));
+        let view_hub = hub.clone();
+        let serving_peer = token.peer();
+        let serving_generation = token.generation();
+        let _ = metrics.routing_eligible.set(Box::new(move || {
+            view_hub
+                .routing_view()
+                .map(|view| view.eligible.contains(&(serving_peer, serving_generation)))
+        }));
+        let chosen_hub = hub.clone();
+        let _ = metrics.last_selected_by_source.set(Box::new(move || {
+            chosen_hub
+                .routing_view()
+                .map(|view| view.last_chosen == Some((serving_peer, serving_generation)))
+        }));
     }
     let writer = MeasuredWriter(writer, metrics.clone());
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -531,6 +554,15 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
         let PeerFrame::Binary(bytes) = frame else {
             break;
         };
+        if bytes.starts_with(super::advisory::PREFIX) {
+            if let Some(metrics) = &metrics {
+                metrics.received(bytes.len());
+            }
+            if let Some(sender) = &mut advisory {
+                sender.receive_relayed(&bytes, token.peer(), token.generation());
+            }
+            continue;
+        }
         let envelope = PeerEnvelope::decode(&bytes)?;
         if let Some(metrics) = &metrics {
             metrics.received(bytes.len());
@@ -575,8 +607,11 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                             let _ = out_tx.send(PeerEnvelope::bridge(BridgeMessage::Pong)).await;
                         }
                         BridgeMessage::Pong => {
-                            if let (Some(metrics), Some(duration)) = (&metrics, ping.pong()) {
-                                metrics.sample(duration);
+                            if let Some(duration) = ping.pong() {
+                                if let Some(metrics) = &metrics {
+                                    metrics.sample(duration);
+                                }
+                                out_tx.report_rtt(duration);
                             }
                         }
                         message => {
@@ -784,6 +819,7 @@ mod tests {
             version,
             keys: Vec::new(),
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         }
     }
 

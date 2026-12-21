@@ -159,6 +159,15 @@ mod tests {
                 allowed_cidrs: vec!["10.0.0.0/8".to_string()],
                 trusted_proxy_cidrs: vec!["192.168.0.0/16".to_string()],
             },
+            node_routing_policies: vec![crate::protocol::NodeRoutingPolicy {
+                source_node_id: "node-a".to_string(),
+                mode: crate::protocol::NodeRoutingMode::Weighted,
+                priority: vec![],
+                weights: vec![crate::protocol::NodeRoutingWeight {
+                    node_id: "node-b".to_string(),
+                    weight: 3,
+                }],
+            }],
         }));
     }
 

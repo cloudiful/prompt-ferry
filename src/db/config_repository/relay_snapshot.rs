@@ -7,7 +7,7 @@
 use anyhow::Result;
 
 use super::ConfigRepository;
-use crate::bridge::protocol::{ClientRoute, RelayIpPolicy};
+use crate::bridge::protocol::{ClientRoute, NodeRoutingPolicy, RelayIpPolicy};
 
 impl super::ConfigRepository {
     /// Look up the relay IP whitelist setting.
@@ -26,6 +26,7 @@ pub struct UnifiedSnapshot {
     pub version: i64,
     pub keys: Vec<ClientRoute>,
     pub relay_ip_policy: RelayIpPolicy,
+    pub node_routing_policies: Vec<NodeRoutingPolicy>,
 }
 
 pub async fn build_unified_snapshot(
@@ -34,10 +35,12 @@ pub async fn build_unified_snapshot(
 ) -> Result<UnifiedSnapshot> {
     let keys = build_snapshot_keys(repo).await?;
     let relay_ip_policy = repo.get_relay_ip_policy().await?;
+    let node_routing_policies = crate::db::list_node_routing_policies(repo.pool()).await?;
     Ok(UnifiedSnapshot {
         version,
         keys,
         relay_ip_policy,
+        node_routing_policies,
     })
 }
 
@@ -47,7 +50,11 @@ pub async fn build_unified_snapshot(
 /// so a refresh can tell whether the content it just read was already
 /// published.
 pub fn snapshot_fingerprint(snapshot: &UnifiedSnapshot) -> Result<u64> {
-    content_fingerprint(&(&snapshot.keys, &snapshot.relay_ip_policy))
+    content_fingerprint(&(
+        &snapshot.keys,
+        &snapshot.relay_ip_policy,
+        &snapshot.node_routing_policies,
+    ))
 }
 
 /// Whether the built content differs from the content that was published
@@ -103,10 +110,16 @@ mod tests {
             version: 3,
             keys: Vec::new(),
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         };
         assert_eq!(
             snapshot_fingerprint(&snapshot).expect("fingerprint"),
-            content_fingerprint(&(&snapshot.keys, &snapshot.relay_ip_policy)).expect("fingerprint")
+            content_fingerprint(&(
+                &snapshot.keys,
+                &snapshot.relay_ip_policy,
+                &snapshot.node_routing_policies
+            ))
+            .expect("fingerprint")
         );
     }
 }
