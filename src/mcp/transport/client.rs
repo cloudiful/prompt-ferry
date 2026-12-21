@@ -34,6 +34,7 @@ use crate::db::McpServer;
 
 use super::{
     super::protocol::{PREFERRED_PROTOCOL_VERSIONS, client_info},
+    profile::{self, TimedTransport},
     token_selection::SelectedToken,
     tool_headers,
 };
@@ -46,12 +47,16 @@ pub(super) async fn call_once(
     request: Value,
     conversation_id: Option<&str>,
 ) -> anyhow::Result<Value> {
+    profile::attempt();
     if server.transport == "builtin_minimax" {
+        profile::dispatch();
         let storage = storage.ok_or_else(|| anyhow!("MiniMax MCP requires unified storage"))?;
         return super::super::builtin::call(storage, server, &request, conversation_id).await;
     }
     let client = connect_with_selected(storage, server, selected).await?;
+    profile::dispatch();
     let result = dispatch(client.peer(), server, request).await;
+    profile::closing(result.is_err());
     let cancel_result = client.cancel().await;
     match (result, cancel_result) {
         (Ok(value), Ok(_)) => Ok(value),
@@ -124,7 +129,7 @@ pub(super) async fn connect_with_selected(
                                 StreamableHttpClientTransport::with_client(guarded, config);
                             Ok(client_info()
                                 .with_protocol_version(protocol_version)
-                                .serve_with_lifecycle(transport, mode)
+                                .serve_with_lifecycle(TimedTransport(transport), mode)
                                 .await?)
                         }
                     },
@@ -152,7 +157,7 @@ pub(super) async fn connect_with_selected(
                     };
                     Ok(client_info()
                         .with_protocol_version(protocol_version)
-                        .serve_with_lifecycle(transport, mode)
+                        .serve_with_lifecycle(TimedTransport(transport), mode)
                         .await?)
                 }
             })
@@ -176,7 +181,7 @@ pub(super) async fn connect_with_selected(
                     })?;
                     Ok(client_info()
                         .with_protocol_version(protocol_version)
-                        .serve_with_lifecycle(transport, mode)
+                        .serve_with_lifecycle(TimedTransport(transport), mode)
                         .await?)
                 }
             })
