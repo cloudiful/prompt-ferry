@@ -24,7 +24,7 @@ import {
   type RowContextMenuTriggerProps,
 } from '@cloudiful/ui/menu'
 import { ConfirmDialog } from '@cloudiful/ui/overlay'
-import { Ban, Eye, LoaderCircle, SlidersHorizontal } from 'lucide-react'
+import { Ban, Eye, LoaderCircle } from 'lucide-react'
 import {
   DataTable,
   type DataTableColumnDef,
@@ -55,6 +55,12 @@ import { useLocale, type Translate } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { mcpLastPageFirst } from '@/lib/mcp'
 import { STANDARD_PAGE_SIZE_OPTIONS } from '@/models/pagination'
+import {
+  GrantServiceRow,
+  idleCatalog,
+  type CatalogState,
+  type ServiceChoice,
+} from '@/components/grants/GrantServiceRow'
 
 function grantTime(value: string | null | undefined, locale: string): string {
   return value ? new Date(value).toLocaleString(locale) : '—'
@@ -179,7 +185,6 @@ type GrantMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 
 type GrantHandlers = {
   onDetails: (grant: DownstreamGrant) => void
-  onNarrow: (grant: DownstreamGrant) => void
   onRevoke: (grant: DownstreamGrant) => void
   pending: (grant: DownstreamGrant) => boolean
   registerTrigger: (
@@ -206,12 +211,6 @@ function GrantMenuItems({
         <Eye aria-hidden="true" className="size-4" />
         {t('grantDetails')}
       </Item>
-      {grant.policy && (
-        <Item disabled={pending} onSelect={() => handlers.onNarrow(grant)}>
-          <SlidersHorizontal aria-hidden="true" className="size-4" />
-          {t('grantNarrowTitle')}
-        </Item>
-      )}
       <Item
         data-variant="destructive"
         disabled={pending}
@@ -291,184 +290,6 @@ function GrantMenuTrigger({
   )
 }
 
-type NarrowRow = {
-  server_id: string
-  name: string
-  mode: 'service' | 'tools'
-  originalMode: 'service' | 'tools'
-  kept: boolean
-  allTools: string[]
-  selectedTools: string[]
-}
-
-function NarrowServiceRow({
-  grantId,
-  row,
-  pending,
-  onKept,
-  onMode,
-  onTool,
-}: {
-  grantId: string
-  row: NarrowRow
-  pending: boolean
-  onKept: (kept: boolean) => void
-  onMode: (mode: 'service' | 'tools') => void
-  onTool: (tool: string, selected: boolean) => void
-}) {
-  const { t } = useLocale()
-  const catalog = useMutation(downstreamCatalogMutation())
-  const loadingRef = useRef(false)
-  const [catalogTools, setCatalogTools] = useState<string[]>([])
-  const [catalogLoading, setCatalogLoading] = useState(false)
-  const [catalogError, setCatalogError] = useState(false)
-  const [catalogLoaded, setCatalogLoaded] = useState(false)
-
-  async function loadCatalogTools() {
-    if (loadingRef.current) return
-    loadingRef.current = true
-    setCatalogLoading(true)
-    setCatalogError(false)
-    try {
-      const result = await catalog.mutateAsync({
-        body: { grant_id: grantId, server_id: row.server_id },
-      })
-      setCatalogTools(result.tools)
-      setCatalogLoaded(true)
-    } catch {
-      setCatalogError(true)
-    } finally {
-      loadingRef.current = false
-      setCatalogLoading(false)
-    }
-  }
-
-  function maybeLoadCatalog() {
-    if (row.originalMode === 'service' && !catalogLoaded && !catalogLoading) {
-      void loadCatalogTools()
-    }
-  }
-
-  const tools = row.originalMode === 'tools' ? row.allTools : catalogTools
-  return (
-    <fieldset className="grid min-w-0 gap-2 rounded-md border p-3">
-      <legend className="sr-only">{row.name}</legend>
-      <label className="flex min-w-0 items-start gap-2">
-        <Checkbox
-          aria-label={row.name}
-          checked={row.kept}
-          disabled={pending}
-          onChange={(event) => {
-            onKept(event.target.checked)
-            if (event.target.checked && row.mode === 'tools') maybeLoadCatalog()
-          }}
-        />
-        <span className="min-w-0">
-          <span className="block break-words font-medium">{row.name}</span>
-          <span className="block text-xs text-muted-foreground">
-            {row.mode === 'service'
-              ? t('grantWholeService')
-              : t('grantSpecificTools')}
-          </span>
-        </span>
-      </label>
-      {row.kept && row.originalMode === 'service' && (
-        <div
-          aria-label={row.name}
-          className="flex flex-wrap gap-2 pl-7"
-          role="group"
-        >
-          <Button
-            aria-pressed={row.mode === 'service'}
-            disabled={pending}
-            onClick={() => onMode('service')}
-            type="button"
-            variant={row.mode === 'service' ? 'primary' : 'outline'}
-          >
-            {t('grantWholeService')}
-          </Button>
-          <Button
-            aria-pressed={row.mode === 'tools'}
-            disabled={pending}
-            onClick={() => {
-              onMode('tools')
-              maybeLoadCatalog()
-            }}
-            type="button"
-            variant={row.mode === 'tools' ? 'primary' : 'outline'}
-          >
-            {t('grantSpecificTools')}
-          </Button>
-        </div>
-      )}
-      {row.kept && row.mode === 'tools' && (
-        <div className="grid gap-1 pl-7">
-          {catalogLoading && (
-            <p className="flex items-center gap-2 text-sm" role="status">
-              <LoaderCircle
-                aria-hidden="true"
-                className="size-4 animate-spin"
-              />
-              {t('loadingTools')}
-            </p>
-          )}
-          {catalogError && !catalogLoading && (
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm text-destructive" role="alert">
-                {t('grantToolsLoadFailed')}
-              </p>
-              <Button
-                disabled={pending}
-                onClick={() => void loadCatalogTools()}
-                type="button"
-                variant="outline"
-              >
-                {t('retry')}
-              </Button>
-            </div>
-          )}
-          {!(catalogLoading || catalogError) &&
-            (tools.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t('mcpNoTools')}</p>
-            ) : (
-              tools.map((tool) => (
-                <label className="flex min-w-0 items-start gap-2" key={tool}>
-                  <Checkbox
-                    aria-label={tool}
-                    checked={row.selectedTools.includes(tool)}
-                    disabled={pending}
-                    onChange={(event) => onTool(tool, event.target.checked)}
-                  />
-                  <span className="min-w-0 break-all font-mono text-sm">
-                    {tool}
-                  </span>
-                </label>
-              ))
-            ))}
-        </div>
-      )}
-    </fieldset>
-  )
-}
-
-function narrowPolicy(rows: NarrowRow[]): GrantPolicy {
-  const servers: GrantServerSelection[] = rows
-    .filter((row) => row.kept)
-    .map((row) =>
-      row.mode === 'service'
-        ? { mode: 'service' as const, server_id: row.server_id }
-        : {
-            mode: 'tools' as const,
-            server_id: row.server_id,
-            tools: [...row.selectedTools].sort(),
-          },
-    )
-    .filter(
-      (selection) => selection.mode === 'service' || selection.tools.length > 0,
-    )
-  return { servers }
-}
-
 function samePolicy(left: GrantPolicy, right: GrantPolicy): boolean {
   const normalize = (policy: GrantPolicy) =>
     policy.servers
@@ -482,43 +303,141 @@ function samePolicy(left: GrantPolicy, right: GrantPolicy): boolean {
   return normalize(left) === normalize(right)
 }
 
-function NarrowGrantDialog({
+function GrantDetailsDialog({
   action,
   bulkPending,
   grant,
   onClose,
   onCloseAutoFocus,
-  onDone,
+  onRefresh,
 }: {
   action: ReturnType<typeof useAsyncAction>
   bulkPending: boolean
   grant: DownstreamGrant
   onClose: () => void
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
-  onDone: () => void
+  onRefresh: () => Promise<unknown>
 }) {
-  const { t } = useLocale()
+  const { t, locale } = useLocale()
   const { notifyApiError, notifySuccess } = useNotifier()
   const narrow = useMutation(downstreamNarrowMutation())
+  const catalog = useMutation(downstreamCatalogMutation())
   const key = `mcp-grant:${grant.id}`
   const pending = action.isPending(key) || bulkPending
-  const [rows, setRows] = useState<NarrowRow[]>(() =>
-    (grant.policy?.servers ?? []).map((selection) => ({
-      server_id: selection.server_id,
-      name: grantServiceName(grant, selection.server_id),
-      mode: selection.mode,
-      originalMode: selection.mode,
-      kept: true,
-      allTools: selection.mode === 'tools' ? [...selection.tools] : [],
-      selectedTools: selection.mode === 'tools' ? [...selection.tools] : [],
-    })),
+  const saving = action.pendingOrigin(key) === 'save'
+  const editable = !!grant.policy
+  const servers = grant.policy?.servers ?? []
+  const hasWholeService = servers.some(
+    (selection) => selection.mode === 'service',
   )
-  const policy = narrowPolicy(rows)
-  const unchanged = grant.policy ? samePolicy(policy, grant.policy) : true
+  const [choices, setChoices] = useState<Record<string, ServiceChoice | null>>(
+    () =>
+      Object.fromEntries(
+        servers.map((selection) => [
+          selection.server_id,
+          selection.mode === 'service'
+            ? { mode: 'service' as const }
+            : { mode: 'tools' as const, tools: [...selection.tools] },
+        ]),
+      ),
+  )
+  const [catalogs, setCatalogs] = useState<Record<string, CatalogState>>(() =>
+    Object.fromEntries(
+      servers.map((selection) => [
+        selection.server_id,
+        selection.mode === 'tools'
+          ? { status: 'loaded' as const, tools: [...selection.tools] }
+          : idleCatalog,
+      ]),
+    ),
+  )
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const catalogTokens = useRef(new Map<string, number>())
+  useEffect(
+    () => () => {
+      for (const [serverId, token] of catalogTokens.current) {
+        catalogTokens.current.set(serverId, token + 1)
+      }
+    },
+    [],
+  )
+
+  async function loadTools(serverId: string) {
+    const current = catalogs[serverId]
+    if (current?.status === 'loading' || current?.status === 'loaded') return
+    const grantId = grant.id
+    const token = (catalogTokens.current.get(serverId) ?? 0) + 1
+    catalogTokens.current.set(serverId, token)
+    setCatalogs((state) => ({
+      ...state,
+      [serverId]: { status: 'loading', tools: state[serverId]?.tools ?? [] },
+    }))
+    try {
+      const result = await catalog.mutateAsync({
+        body: { grant_id: grantId, server_id: serverId },
+      })
+      if (catalogTokens.current.get(serverId) !== token) return
+      setCatalogs((state) => ({
+        ...state,
+        [serverId]: { status: 'loaded', tools: result.tools },
+      }))
+      setChoices((state) => {
+        const existing = state[serverId]
+        if (!existing || existing.mode !== 'tools') return state
+        const tools = existing.tools.filter((tool) =>
+          result.tools.includes(tool),
+        )
+        if (tools.length === 0) return { ...state, [serverId]: null }
+        if (tools.length === existing.tools.length) return state
+        return { ...state, [serverId]: { mode: 'tools', tools } }
+      })
+    } catch {
+      if (catalogTokens.current.get(serverId) !== token) return
+      setCatalogs((state) => ({
+        ...state,
+        [serverId]: {
+          status: 'error',
+          tools: state[serverId]?.tools ?? [],
+        },
+      }))
+    }
+  }
+
+  function toggleExpanded(serverId: string) {
+    const opening = !expanded[serverId]
+    setExpanded((state) => ({ ...state, [serverId]: !state[serverId] }))
+    if (
+      opening &&
+      (!catalogs[serverId] || catalogs[serverId].status === 'idle')
+    ) {
+      void loadTools(serverId)
+    }
+  }
+
+  const policy: GrantPolicy = {
+    servers: servers.flatMap<GrantServerSelection>((selection) => {
+      const choice = choices[selection.server_id]
+      if (!choice) return []
+      if (choice.mode === 'service') {
+        return [{ mode: 'service' as const, server_id: selection.server_id }]
+      }
+      if (choice.tools.length === 0) return []
+      return [
+        {
+          mode: 'tools' as const,
+          server_id: selection.server_id,
+          tools: [...choice.tools].sort(),
+        },
+      ]
+    }),
+  }
+  const unchanged = !grant.policy || samePolicy(policy, grant.policy)
   const empty = policy.servers.length === 0
-  const hasEmptyToolsRow = rows.some(
-    (row) => row.kept && row.mode === 'tools' && row.selectedTools.length === 0,
-  )
+  const hasEmptyToolsRow = servers.some((selection) => {
+    const choice = choices[selection.server_id]
+    return choice?.mode === 'tools' && choice.tools.length === 0
+  })
+  const source = grantSourceHost(grant)
 
   async function submit() {
     const body = { id: grant.id, policy }
@@ -527,12 +446,13 @@ function NarrowGrantDialog({
         key,
         async () => {
           await narrow.mutateAsync({ body })
+          await onRefresh()
         },
-        'narrow',
+        'save',
       )
       if (result.executed) {
         notifySuccess(t('saved'))
-        onDone()
+        onClose()
       }
     } catch (cause) {
       notifyApiError(cause)
@@ -558,84 +478,103 @@ function NarrowGrantDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {t('grantNarrowTitle')} · {grant.client_name}
+            {t('grantDetails')} · {grant.client_name}
           </DialogTitle>
         </DialogHeader>
         <div className="grid min-h-0 gap-3 overflow-y-auto pr-1">
-          <p className="text-sm text-muted-foreground">
-            {t('grantNarrowHint')}
-          </p>
-          {rows.map((row, index) => (
-            <NarrowServiceRow
-              grantId={grant.id}
-              key={row.server_id}
-              onKept={(kept) =>
-                setRows((current) =>
-                  current.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, kept } : item,
-                  ),
-                )
-              }
-              onMode={(mode) =>
-                setRows((current) =>
-                  current.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, mode } : item,
-                  ),
-                )
-              }
-              onTool={(tool, selected) =>
-                setRows((current) =>
-                  current.map((item, itemIndex) =>
-                    itemIndex === index
-                      ? {
-                          ...item,
-                          selectedTools: selected
-                            ? [...item.selectedTools, tool]
-                            : item.selectedTools.filter(
-                                (name) => name !== tool,
-                              ),
-                        }
-                      : item,
-                  ),
-                )
-              }
-              pending={pending}
-              row={row}
-            />
-          ))}
-          {(empty || hasEmptyToolsRow) && (
-            <p className="text-sm text-destructive" role="alert">
-              {t('grantNarrowEmpty')}
-            </p>
+          {!editable ? (
+            <GrantDetails grant={grant} />
+          ) : (
+            <>
+              {source && (
+                <p className="text-sm break-all" dir="ltr">
+                  {source}
+                </p>
+              )}
+              {hasWholeService && (
+                <p className="text-sm text-muted-foreground">
+                  {t('grantWholeServiceFuture')}
+                </p>
+              )}
+              <p className="text-sm text-muted-foreground">
+                {t('grantEditHint')}
+              </p>
+              <ul className="min-w-0 divide-y overflow-hidden rounded-md border">
+                {servers.map((selection) => (
+                  <GrantServiceRow
+                    catalog={catalogs[selection.server_id] ?? idleCatalog}
+                    choice={choices[selection.server_id] ?? null}
+                    disabled={pending}
+                    expanded={expanded[selection.server_id] ?? false}
+                    key={selection.server_id}
+                    onChange={(choice) =>
+                      setChoices((state) => ({
+                        ...state,
+                        [selection.server_id]: choice,
+                      }))
+                    }
+                    onLoadTools={() => void loadTools(selection.server_id)}
+                    onToggleExpanded={() => toggleExpanded(selection.server_id)}
+                    service={{
+                      server_id: selection.server_id,
+                      name: grantServiceName(grant, selection.server_id),
+                    }}
+                    showModeActions
+                    wholeAllowed={selection.mode === 'service'}
+                  />
+                ))}
+              </ul>
+              {(empty || hasEmptyToolsRow) && (
+                <p className="text-sm text-destructive" role="alert">
+                  {t('grantEditEmpty')}
+                </p>
+              )}
+              {narrow.isError && (
+                <p className="text-sm text-destructive" role="alert">
+                  {t('grantError')}
+                </p>
+              )}
+              <div className="flex justify-end gap-3">
+                <Button
+                  disabled={pending}
+                  onClick={onClose}
+                  type="button"
+                  variant="outline"
+                >
+                  {t('cancel')}
+                </Button>
+                <Button
+                  disabled={pending || empty || unchanged || hasEmptyToolsRow}
+                  loading={saving}
+                  onClick={() => void submit()}
+                  type="button"
+                >
+                  {t('save')}
+                </Button>
+              </div>
+            </>
           )}
-          {!empty && unchanged && (
-            <p className="text-sm text-muted-foreground">
-              {t('grantNarrowUnchanged')}
-            </p>
-          )}
-          {narrow.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {t('grantError')}
-            </p>
-          )}
-          <div className="flex justify-end gap-3">
-            <Button
-              disabled={pending}
-              onClick={onClose}
-              type="button"
-              variant="outline"
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              disabled={pending || empty || unchanged || hasEmptyToolsRow}
-              loading={pending}
-              onClick={() => void submit()}
-              type="button"
-            >
-              {t('grantNarrowTitle')}
-            </Button>
-          </div>
+          <details className="grid gap-1 text-sm">
+            <summary className="cursor-pointer font-medium">
+              {t('grantDetailsTechnical')}
+            </summary>
+            <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
+              {editable && (
+                <>
+                  <dt className="font-medium">{t('grantCallback')}</dt>
+                  <dd dir="ltr">{grant.redirect_uri}</dd>
+                  <dt className="mt-1 font-medium">{t('grantResource')}</dt>
+                  <dd dir="ltr">{grant.resource}</dd>
+                  <dt className="mt-1 font-medium">{t('grantExpires')}</dt>
+                  <dd>{grantTime(grant.expires_at, locale)}</dd>
+                </>
+              )}
+              <dt className="mt-1 font-medium">{t('grantRequestedScope')}</dt>
+              <dd dir="ltr">{grant.requested_scope}</dd>
+              <dt className="mt-1 font-medium">{t('grantActualScope')}</dt>
+              <dd dir="ltr">{grant.scope}</dd>
+            </dl>
+          </details>
         </div>
       </DialogContent>
     </Dialog>
@@ -660,7 +599,6 @@ export function McpGrantsPage() {
   )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [details, setDetails] = useState<DownstreamGrant | null>(null)
-  const [narrowing, setNarrowing] = useState<DownstreamGrant | null>(null)
   const [revokeTargets, setRevokeTargets] = useState<DownstreamGrant[] | null>(
     null,
   )
@@ -754,10 +692,6 @@ export function McpGrantsPage() {
     onDetails: (grant) => {
       returnFocusRef.current = () => focusGrantTrigger(grant.id)
       setDetails(grant)
-    },
-    onNarrow: (grant) => {
-      returnFocusRef.current = () => focusGrantTrigger(grant.id)
-      setNarrowing(grant)
     },
     onRevoke: (grant) => {
       returnFocusRef.current = () => focusGrantTrigger(grant.id)
@@ -866,11 +800,6 @@ export function McpGrantsPage() {
       },
     },
     {
-      id: 'services',
-      header: t('grantServices'),
-      cell: ({ row }) => <GrantPolicySummary grant={row.original} />,
-    },
-    {
       id: 'authorized',
       header: t('grantAuthorizedAt'),
       cell: ({ row }) => grantTime(row.original.authorized_at, locale),
@@ -900,10 +829,7 @@ export function McpGrantsPage() {
   ]
 
   return (
-    <section
-      className="grid min-w-0 gap-3"
-      data-foundation-route-id="R-MCP-GRANTS"
-    >
+    <section className="grid min-w-0 gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Input
           aria-label={t('grantSearchPlaceholder')}
@@ -997,7 +923,6 @@ export function McpGrantsPage() {
                           {grantSourceHost(grant)}
                         </span>
                       )}
-                      <GrantPolicySummary grant={grant} />
                       <span className="text-xs text-muted-foreground">
                         {t('grantAuthorizedAt')}:{' '}
                         {grantTime(grant.authorized_at, locale)}
@@ -1037,47 +962,16 @@ export function McpGrantsPage() {
         </>
       )}
 
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) setDetails(null)
-        }}
-        open={details !== null}
-      >
-        <DialogContent
-          className="sm:max-w-[min(calc(100vw_-_2rem),32rem)]"
-          onCloseAutoFocus={restoreFocus}
-        >
-          <DialogHeader>
-            <DialogTitle>{t('grantDetails')}</DialogTitle>
-          </DialogHeader>
-          {details && <GrantDetails grant={details} />}
-          {details && (
-            <details className="grid gap-1 text-sm">
-              <summary className="cursor-pointer font-medium">
-                {t('grantDetailsTechnical')}
-              </summary>
-              <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
-                <dt className="font-medium">{t('grantRequestedScope')}</dt>
-                <dd dir="ltr">{details.requested_scope}</dd>
-                <dt className="mt-1 font-medium">{t('grantActualScope')}</dt>
-                <dd dir="ltr">{details.scope}</dd>
-              </dl>
-            </details>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {narrowing && (
-        <NarrowGrantDialog
+      {details && (
+        <GrantDetailsDialog
           action={action}
           bulkPending={bulkPending}
-          grant={narrowing}
-          key={narrowing.id}
-          onClose={() => setNarrowing(null)}
+          grant={details}
+          key={details.id}
+          onClose={() => setDetails(null)}
           onCloseAutoFocus={restoreFocus}
-          onDone={() => {
-            setNarrowing(null)
-            void list.refetch()
+          onRefresh={async () => {
+            await list.refetch()
           }}
         />
       )}

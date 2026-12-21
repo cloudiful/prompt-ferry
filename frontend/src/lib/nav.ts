@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
 import {
-  BadgeCheck,
   Blocks,
   Cable,
   ChartColumn,
@@ -40,19 +39,6 @@ export const navSections: NavSection[] = [
         id: 'R-API-KEYS',
         path: '/api-keys',
         titleKey: 'apiKeys',
-        adminOnly: false,
-      },
-    ],
-  },
-  {
-    id: 'mcp-grants',
-    labelKey: 'authorizedApps',
-    icon: BadgeCheck,
-    routes: [
-      {
-        id: 'R-MCP-GRANTS',
-        path: '/mcp-grants',
-        titleKey: 'authorizedApps',
         adminOnly: false,
       },
     ],
@@ -203,7 +189,7 @@ export const navSections: NavSection[] = [
       {
         id: 'R-SECURITY',
         path: '/settings/security',
-        titleKey: 'accountSecurity',
+        titleKey: 'account',
         adminOnly: false,
       },
       {
