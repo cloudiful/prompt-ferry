@@ -12,8 +12,7 @@ import { UsersPage } from '@/pages/UsersPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
 import { McpPage } from '@/pages/McpPage'
-import { McpGrantsPage } from '@/pages/McpGrants'
-import { SecurityPage } from '@/pages/SecurityPage'
+import { AccountPage } from '@/pages/AccountPage'
 import { RedactionPage } from '@/pages/RedactionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { UsagePage } from '@/pages/UsagePage'
@@ -54,10 +53,8 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       return <ModelRoutesPage />
     case 'R-MCP':
       return <McpPage />
-    case 'R-MCP-GRANTS':
-      return <McpGrantsPage />
     case 'R-SECURITY':
-      return <SecurityPage />
+      return <AccountPage />
     case 'R-REDACTION-RULES':
     case 'R-REDACTION-PREVIEW':
       return <RedactionPage />
@@ -125,6 +122,15 @@ export default function App() {
                   <Route
                     element={<Navigate replace to="/settings/general" />}
                     path="/settings"
+                  />
+                  <Route
+                    element={
+                      <Navigate
+                        replace
+                        to="/settings/security?tab=authorized-apps"
+                      />
+                    }
+                    path="/mcp-grants"
                   />
                   <Route
                     path="/node"
