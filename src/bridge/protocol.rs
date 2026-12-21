@@ -193,6 +193,43 @@ pub struct ConfigSnapshot {
     pub keys: Vec<ClientRoute>,
     #[serde(default)]
     pub relay_ip_policy: RelayIpPolicy,
+    #[serde(default)]
+    pub node_routing_policies: Vec<NodeRoutingPolicy>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Hash, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeRoutingMode {
+    #[default]
+    Auto,
+    Failover,
+    Weighted,
+}
+
+#[derive(Debug, Clone, Hash, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct NodeRoutingWeight {
+    pub node_id: String,
+    pub weight: u32,
+}
+
+#[derive(Debug, Clone, Hash, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct NodeRoutingPolicy {
+    pub source_node_id: String,
+    #[serde(default)]
+    pub mode: NodeRoutingMode,
+    #[serde(default)]
+    pub priority: Vec<String>,
+    #[serde(default)]
+    pub weights: Vec<NodeRoutingWeight>,
+}
+
+impl NodeRoutingPolicy {
+    pub fn weight_of(&self, node_id: &str) -> u32 {
+        self.weights
+            .iter()
+            .find(|entry| entry.node_id == node_id)
+            .map_or(1, |entry| entry.weight.max(1))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

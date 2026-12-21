@@ -1387,9 +1387,13 @@ export type NodeLinkSample = {
     bytes_out: number;
     configured_transport?: PeerTransport | null;
     connected_duration_ms: number;
+    dispatched_requests?: number | null;
     frames_in: number;
     frames_out: number;
     last_received_age_ms?: number | null;
+    last_selected_by_source?: boolean | null;
+    link_generation?: number | null;
+    routing_eligible?: boolean | null;
     rtt_ms?: number | null;
     runtime_version?: string | null;
     send_queue_used?: number | null;
@@ -1417,13 +1421,17 @@ export type NodePeerHealth = {
     configured_transport?: PeerTransport | null;
     connected_duration_ms: number;
     disconnect_count: number;
+    dispatched_requests?: number | null;
     frames_in: number;
     frames_out: number;
     indirect_origins: Array<NodePeerOrigin>;
     last_disconnected_at?: string | null;
     last_received_age_ms?: number | null;
+    last_selected_by_source?: boolean | null;
+    link_generation?: number | null;
     reconnect_gap_ms?: number | null;
     reported_links: Array<NodeReportedLink>;
+    routing_eligible?: boolean | null;
     rtt_ms?: number | null;
     send_queue_used?: number | null;
     transport?: string | null;
@@ -1451,6 +1459,27 @@ export type NodeReportedLink = {
     node_id: string;
     reported_at: string;
     sample: NodeLinkSample;
+};
+
+export type NodeRoutingMode = 'auto' | 'failover' | 'weighted';
+
+export type NodeRoutingPolicyRequest = {
+    mode?: NodeRoutingMode;
+    priority?: Array<string>;
+    weights?: Array<NodeRoutingWeight>;
+};
+
+export type NodeRoutingPolicyResponse = {
+    configured: boolean;
+    mode?: NodeRoutingMode;
+    priority?: Array<string>;
+    source_node_id: string;
+    weights?: Array<NodeRoutingWeight>;
+};
+
+export type NodeRoutingWeight = {
+    node_id: string;
+    weight: number;
 };
 
 export type NodeStatusResponse = {
@@ -4120,6 +4149,105 @@ export type ListNodesResponses = {
 };
 
 export type ListNodesResponse = ListNodesResponses[keyof ListNodesResponses];
+
+export type DeleteNodeRoutingPolicyData = {
+    body?: never;
+    path: {
+        node_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/nodes/{node_id}/routing-policy';
+};
+
+export type DeleteNodeRoutingPolicyErrors = {
+    /**
+     * Invalid node id
+     */
+    400: unknown;
+    /**
+     * Not authenticated
+     */
+    401: unknown;
+    /**
+     * Administrator access required
+     */
+    403: unknown;
+};
+
+export type DeleteNodeRoutingPolicyResponses = {
+    /**
+     * Routing policy cleared
+     */
+    200: NodeRoutingPolicyResponse;
+};
+
+export type DeleteNodeRoutingPolicyResponse = DeleteNodeRoutingPolicyResponses[keyof DeleteNodeRoutingPolicyResponses];
+
+export type GetNodeRoutingPolicyData = {
+    body?: never;
+    path: {
+        node_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/nodes/{node_id}/routing-policy';
+};
+
+export type GetNodeRoutingPolicyErrors = {
+    /**
+     * Invalid node id
+     */
+    400: unknown;
+    /**
+     * Not authenticated
+     */
+    401: unknown;
+    /**
+     * Administrator access required
+     */
+    403: unknown;
+};
+
+export type GetNodeRoutingPolicyResponses = {
+    /**
+     * Routing policy of the node
+     */
+    200: NodeRoutingPolicyResponse;
+};
+
+export type GetNodeRoutingPolicyResponse = GetNodeRoutingPolicyResponses[keyof GetNodeRoutingPolicyResponses];
+
+export type SetNodeRoutingPolicyData = {
+    body: NodeRoutingPolicyRequest;
+    path: {
+        node_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/nodes/{node_id}/routing-policy';
+};
+
+export type SetNodeRoutingPolicyErrors = {
+    /**
+     * Invalid node id or policy
+     */
+    400: unknown;
+    /**
+     * Not authenticated
+     */
+    401: unknown;
+    /**
+     * Administrator access required
+     */
+    403: unknown;
+};
+
+export type SetNodeRoutingPolicyResponses = {
+    /**
+     * Updated routing policy of the node
+     */
+    200: NodeRoutingPolicyResponse;
+};
+
+export type SetNodeRoutingPolicyResponse = SetNodeRoutingPolicyResponses[keyof SetNodeRoutingPolicyResponses];
 
 export type ListOpenrouterModelsData = {
     body?: never;

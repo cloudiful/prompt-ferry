@@ -954,6 +954,9 @@ struct WriterProgress {
     high_frames: usize,
     high_bytes: usize,
     outcome: &'static str,
+    latency_ewma_ms: Option<u64>,
+    rtt_ewma_ms: Option<u64>,
+    failures: u64,
 }
 
 impl WriterProgress {
@@ -987,6 +990,7 @@ pub(crate) struct EnvelopeSender {
     budget: Arc<Semaphore>,
     capacity: usize,
     progress: SharedWriterProgress,
+    dispatched: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// The receiving side of a peer envelope queue.
@@ -1084,6 +1088,9 @@ pub(crate) fn envelope_channel_with_budget(budget: usize) -> (EnvelopeSender, En
         high_frames: 0,
         high_bytes: 0,
         outcome: "cancelled",
+        latency_ewma_ms: None,
+        rtt_ewma_ms: None,
+        failures: 0,
     }));
     (
         EnvelopeSender {
@@ -1092,6 +1099,7 @@ pub(crate) fn envelope_channel_with_budget(budget: usize) -> (EnvelopeSender, En
             budget: byte_budget.clone(),
             capacity: budget,
             progress: progress.clone(),
+            dispatched: Arc::default(),
         },
         EnvelopeReceiver(rx, progress, byte_budget, budget),
     )
@@ -1121,6 +1129,35 @@ impl LinkHealth {
         self.token.generation() == generation && self.token.is_live()
     }
 
+    pub(super) fn pending_frames(&self) -> usize {
+        self.pending.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn rtt_ms(&self) -> Option<u64> {
+        let progress = self.progress.try_lock().ok()?;
+        (progress.identity == Some((self.token.peer(), self.token.generation())))
+            .then_some(())
+            .and_then(|()| progress.rtt_ewma_ms)
+    }
+
+    pub(super) fn latency_ms(&self) -> Option<u64> {
+        let progress = self.progress.try_lock().ok()?;
+        (progress.identity == Some((self.token.peer(), self.token.generation())))
+            .then_some(())
+            .and_then(|()| progress.latency_ewma_ms)
+    }
+
+    pub(super) fn failures(&self) -> u64 {
+        match self.progress.try_lock() {
+            Ok(progress)
+                if progress.identity == Some((self.token.peer(), self.token.generation())) =>
+            {
+                progress.failures
+            }
+            _ => 0,
+        }
+    }
+
     pub(super) fn stalled(&self) -> Option<bool> {
         if self.pending.load(Ordering::Relaxed) >= 192 {
             return Some(true);
@@ -1136,9 +1173,37 @@ impl LinkHealth {
 }
 
 impl EnvelopeSender {
+    pub(super) fn report_rtt(&self, elapsed: Duration) {
+        let mut progress = self.progress.lock().unwrap_or_else(|err| err.into_inner());
+        if progress.identity.is_none() {
+            return;
+        }
+        let elapsed_ms = elapsed.as_millis().min(u64::MAX as u128) as u64;
+        progress.rtt_ewma_ms = Some(match progress.rtt_ewma_ms {
+            Some(previous) => (previous.saturating_mul(7) + elapsed_ms) / 8,
+            None => elapsed_ms,
+        });
+    }
+
     pub(super) fn advisory_ready(&self) -> bool {
         self.pending.load(Ordering::Relaxed) <= 1
             && self.budget.available_permits() >= self.capacity / 2
+    }
+
+    pub(crate) fn note_dispatched(&self) {
+        self.dispatched
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(super) fn dispatched_gauge(&self) -> impl Fn() -> Option<u64> + Send + Sync + use<> {
+        let dispatched = Arc::downgrade(&self.dispatched);
+        move || {
+            Some(
+                dispatched
+                    .upgrade()?
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            )
+        }
     }
 
     pub(super) fn queue_gauge(&self) -> impl Fn() -> Option<u64> + Send + Sync + use<> {
@@ -1353,11 +1418,12 @@ pub(crate) async fn write_envelopes_to_peer<W: PeerWriter + Send + 'static>(
             }
         };
         if result.is_err() {
-            receiver
-                .1
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .outcome = "send_error";
+            {
+                let mut progress = receiver.1.lock().unwrap_or_else(|err| err.into_inner());
+                progress.outcome = "send_error";
+                progress.failures = progress.failures.saturating_add(1);
+                progress.in_flight = None;
+            }
             return result;
         }
         {
@@ -1366,6 +1432,11 @@ pub(crate) async fn write_envelopes_to_peer<W: PeerWriter + Send + 'static>(
             progress.last_success = Some(Instant::now());
             progress.in_flight = None;
             progress.state = "idle";
+            let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            progress.latency_ewma_ms = Some(match progress.latency_ewma_ms {
+                Some(previous) => (previous.saturating_mul(7) + elapsed_ms) / 8,
+                None => elapsed_ms,
+            });
         }
         if started.elapsed() >= Duration::from_secs(5) {
             receiver.report_write("recovered", started.elapsed());
@@ -1401,6 +1472,7 @@ struct Owner {
     kind: RequestKind,
     /// The epoch of the route the request was admitted on.
     epoch: u64,
+    path: PeerPath,
     /// The peer the request travels to.
     upstream_peer: NodeId,
     /// The generation of the link the request travels on.
@@ -1483,6 +1555,7 @@ struct HubState {
     downstream: HashMap<DownstreamKey, String>,
     /// The virtual worker of the current epoch.
     worker: Option<VirtualWorker>,
+    started_at: Instant,
 }
 
 impl HubState {
@@ -1495,6 +1568,7 @@ impl HubState {
             owners: HashMap::new(),
             downstream: HashMap::new(),
             worker: None,
+            started_at: Instant::now(),
         }
     }
 
@@ -1914,9 +1988,18 @@ async fn reserve_traffic(
 }
 
 /// The forwarding hub of a database-less node.
+#[derive(Clone, Default)]
+pub(crate) struct RoutingView {
+    pub(super) eligible: Vec<(NodeId, u64)>,
+    pub(super) last_chosen: Option<(NodeId, u64)>,
+}
+
+pub(crate) type SharedRoutingView = Arc<std::sync::Mutex<RoutingView>>;
+
 pub(crate) struct RouteHub {
     /// The relay state of this node.
     state: AppState,
+    routing_view: SharedRoutingView,
     /// The identity of this node.
     local: NodeId,
     /// The byte budget of the traffic that waits for the actor.
@@ -1965,11 +2048,16 @@ impl RouteHub {
     ) -> Arc<Self> {
         Arc::new(Self {
             state,
+            routing_view: Arc::new(std::sync::Mutex::new(RoutingView::default())),
             local,
             ingress_budget,
             control_budget,
             actor: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn routing_view(&self) -> Option<RoutingView> {
+        self.routing_view.lock().ok().map(|view| view.clone())
     }
 
     /// Start the actor of the hub.
@@ -1999,6 +2087,7 @@ impl RouteHub {
             data.clone(),
             data_budget.clone(),
             self.ingress_budget,
+            self.routing_view.clone(),
         ));
         let handle = Arc::new(ActorHandle {
             control,
@@ -2575,6 +2664,7 @@ async fn actor_loop(
     data_tx: IngressSender,
     data_budget: Arc<Semaphore>,
     ingress_total: usize,
+    routing_view: SharedRoutingView,
 ) {
     let mut actor = Actor {
         state,
@@ -2583,6 +2673,7 @@ async fn actor_loop(
         data_tx,
         data_budget,
         ingress_total,
+        routing_view,
     };
     loop {
         tokio::select! {
@@ -2623,6 +2714,7 @@ struct Actor {
     /// refusal report the budget the node holds and not only what is left of
     /// it.
     ingress_total: usize,
+    routing_view: SharedRoutingView,
 }
 
 impl Actor {
@@ -2763,6 +2855,8 @@ impl Actor {
                         Owner {
                             kind: RequestKind::Http,
                             epoch,
+                            path: PeerPath::new(vec![self.inner.route.local()])
+                                .expect("a bounded path"),
                             upstream_peer: self.inner.route.local(),
                             upstream_generation: 1,
                             downstream: None,
@@ -2788,7 +2882,6 @@ impl Actor {
             .worker
             .as_ref()
             .is_some_and(|worker| worker.id == worker_id && worker.epoch == epoch)
-            && self.inner.route.epoch() == epoch
     }
 
     /// Handle a command of the traffic path.
@@ -2887,6 +2980,7 @@ impl Actor {
         } else {
             RouteOutcome::Unchanged
         };
+        self.note_path_event();
         self.after_change(outcome).await;
         // A link that arrives after the route is known learns the route right
         // away, so a peer that connects late is never left without a route.
@@ -2913,6 +3007,7 @@ impl Actor {
         // a newer generation is never removed, and the removal is idempotent.
         self.remove_counter(peer, generation);
         let outcome = self.inner.route.release_link(peer, generation);
+        self.note_path_event();
         if let Some(shutdown) = shutdown {
             let _ = shutdown.send(true);
         }
@@ -2933,6 +3028,7 @@ impl Actor {
     async fn stop_link(&mut self, peer: NodeId, generation: u64) {
         self.detach_link(peer, generation);
         let outcome = self.inner.route.release_link(peer, generation);
+        self.note_path_event();
         self.fail_link_owners(peer, generation).await;
         self.after_change(outcome).await;
     }
@@ -3004,6 +3100,11 @@ impl Actor {
         }
     }
 
+    fn note_path_event(&mut self) {
+        let now_ms = self.inner.started_at.elapsed().as_millis() as u64;
+        self.inner.route.note_path_event(now_ms);
+    }
+
     /// Apply a route advertisement of a peer.
     ///
     /// The advertisement is decoded here, so the actor is the only authority
@@ -3062,6 +3163,7 @@ impl Actor {
                 snapshot,
             )?
         };
+        self.note_path_event();
         self.after_change(outcome).await;
         Ok(outcome)
     }
@@ -3094,6 +3196,7 @@ impl Actor {
                 .route
                 .apply_withdraw(peer, link_generation, generation)?
         };
+        self.note_path_event();
         self.after_change(outcome).await;
         Ok(outcome)
     }
@@ -3140,13 +3243,7 @@ impl Actor {
                 warn!(request_id = %downstream_id, "a peer repeated a live request start");
                 return Ok(());
             }
-            self.inner.route.accept_start_path(&path, peer)?;
-            let selected = self
-                .inner
-                .route
-                .selected()
-                .ok_or_else(|| anyhow!("the node has no route"))?
-                .clone();
+            let selected = self.inner.route.start_candidate(&path, peer)?;
             let link = self
                 .inner
                 .links
@@ -3167,6 +3264,7 @@ impl Actor {
                 Owner {
                     kind,
                     epoch: selected.epoch,
+                    path: selected.path.clone(),
                     upstream_peer: selected.next_hop,
                     upstream_generation: selected.next_link_generation,
                     downstream: Some(Downstream {
@@ -3191,6 +3289,7 @@ impl Actor {
                 "the next hop of the route did not accept the start"
             ));
         }
+        link.tx.note_dispatched();
         Ok(())
     }
 
@@ -3285,7 +3384,12 @@ impl Actor {
             // and belong to the epoch of the current route.
             if owner.upstream_peer != peer
                 || owner.upstream_generation != link_generation
-                || owner.epoch != hub.route.epoch()
+                || !(owner.epoch == hub.route.epoch()
+                    || hub.route.owner_path_admitted(
+                        owner.upstream_peer,
+                        owner.upstream_generation,
+                        &owner.path,
+                    ))
             {
                 debug!(request_id = %id, "a response of another route was dropped");
                 return;
@@ -3339,7 +3443,14 @@ impl Actor {
                     && downstream.link_generation == link_generation
                     && downstream.request_id == downstream_id
             });
-            if !correlated || owner.epoch != hub.route.epoch() {
+            if !correlated
+                || !(owner.epoch == hub.route.epoch()
+                    || hub.route.owner_path_admitted(
+                        owner.upstream_peer,
+                        owner.upstream_generation,
+                        &owner.path,
+                    ))
+            {
                 debug!(request_id = %downstream_id, "a frame of another route was dropped");
                 return;
             }
@@ -3409,7 +3520,12 @@ impl Actor {
                 // reaches the pending request of the relay state.
                 let prepared = {
                     let hub = &mut self.inner;
-                    let selected = hub.route.selected().cloned();
+                    let mut inflight: HashMap<NodeId, usize> = HashMap::new();
+                    for owner in hub.owners.values() {
+                        *inflight.entry(owner.upstream_peer).or_insert(0) += 1;
+                    }
+                    let now_ms = hub.started_at.elapsed().as_millis() as u64;
+                    let selected = hub.route.choose_request_route(now_ms, &inflight);
                     let link = selected
                         .as_ref()
                         .and_then(|selected| hub.links.get(&selected.next_hop).cloned());
@@ -3433,6 +3549,7 @@ impl Actor {
                             Owner {
                                 kind,
                                 epoch: selected.epoch,
+                                path: selected.path.clone(),
                                 upstream_peer: selected.next_hop,
                                 upstream_generation: selected.next_link_generation,
                                 downstream: None,
@@ -3458,6 +3575,11 @@ impl Actor {
                 {
                     self.remove_owner(&id).await;
                     self.fail_local(&id, 503, "peer_link_lost").await;
+                } else {
+                    link.tx.note_dispatched();
+                    if let Ok(mut view) = self.routing_view.lock() {
+                        view.last_chosen = Some((link.peer, link.generation));
+                    }
                 }
             }
             MessageRole::Stream(kind) | MessageRole::End(kind) | MessageRole::Cancel(kind) => {
@@ -3700,7 +3822,14 @@ impl Actor {
             .owners
             .get(id)
             .filter(|owner| {
-                owner.downstream.is_none() && owner.kind == kind && owner.epoch == epoch
+                owner.downstream.is_none()
+                    && owner.kind == kind
+                    && (owner.epoch == epoch
+                        || self.inner.route.owner_path_admitted(
+                            owner.upstream_peer,
+                            owner.upstream_generation,
+                            &owner.path,
+                        ))
             })
             .cloned();
         if let Some(owner) = owner {
@@ -3750,13 +3879,21 @@ impl Actor {
             Direction::Upstream => id.to_string(),
             Direction::Downstream(upstream_id) => upstream_id.clone(),
         };
-        let epoch = self.inner.route.epoch();
         let surface = frame.surface();
+        let epoch = self.inner.route.epoch();
         let owner = self
             .inner
             .owners
             .get(&owner_id)
-            .filter(|owner| owner.epoch == epoch && surface.map_or(true, |kind| owner.kind == kind))
+            .filter(|owner| {
+                surface.map_or(true, |kind| owner.kind == kind)
+                    && (owner.epoch == epoch
+                        || self.inner.route.owner_path_admitted(
+                            owner.upstream_peer,
+                            owner.upstream_generation,
+                            &owner.path,
+                        ))
+            })
             .cloned();
         let Some(owner) = owner else {
             return Retirement::NoOwner;
@@ -3877,7 +4014,14 @@ impl Actor {
                 "the route of the node is known"
             );
         }
+        if let Ok(mut view) = self.routing_view.lock() {
+            view.eligible = self.inner.route.eligible_sources();
+        }
         if outcome == RouteOutcome::Unchanged {
+            let frames = self.cancel_ineligible_owners().await;
+            for frame in frames {
+                self.send_frame(frame);
+            }
             return;
         }
         let source = self.selected_source();
@@ -3914,8 +4058,13 @@ impl Actor {
                 }
                 match outcome {
                     RouteOutcome::Changed => {
-                        frames.extend(self.cancel_epoch().await);
-                        self.sync_worker().await;
+                        frames.extend(self.cancel_ineligible_owners().await);
+                        if self.inner.worker.is_some() {
+                            self.update_worker_route();
+                            self.install_snapshot().await;
+                        } else {
+                            self.sync_worker().await;
+                        }
                     }
                     RouteOutcome::SnapshotRefreshed => {
                         self.install_snapshot().await;
@@ -3981,6 +4130,60 @@ impl Actor {
         for (peer, link_generation, generation) in candidates {
             let _ = hub.route.apply_withdraw(peer, link_generation, generation);
         }
+        let now_ms = hub.started_at.elapsed().as_millis() as u64;
+        hub.route.note_path_event(now_ms);
+    }
+
+    fn update_worker_route(&mut self) {
+        if let Some(worker) = &mut self.inner.worker {
+            if let Some(selected) = self.inner.route.selected().cloned() {
+                worker.upstream_peer = selected.next_hop;
+                worker.upstream_generation = selected.next_link_generation;
+            }
+        }
+    }
+
+    async fn cancel_ineligible_owners(&mut self) -> Vec<PeerFrame> {
+        let ids = self
+            .inner
+            .owners
+            .iter()
+            .filter(|(_, owner)| {
+                !self.inner.route.owner_path_admitted(
+                    owner.upstream_peer,
+                    owner.upstream_generation,
+                    &owner.path,
+                )
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let mut frames = Vec::new();
+        for id in ids {
+            let Some(owner) = self.inner.owners.get(&id).cloned() else {
+                continue;
+            };
+            if let Some(frame) = self.cancel_upstream_frame(&owner, &id) {
+                frames.push(frame);
+            }
+            if let Some(downstream) = owner.downstream.clone() {
+                let error = ResponseError {
+                    request_id: downstream.request_id,
+                    status: 503,
+                    code: "peer_route_changed".to_string(),
+                    message: "the route of the request changed".to_string(),
+                };
+                frames.push(PeerFrame {
+                    peer: downstream.peer,
+                    link_generation: downstream.link_generation,
+                    envelope: PeerEnvelope::bridge(BridgeMessage::ResponseError(error)),
+                    source: None,
+                });
+            } else {
+                self.fail_local(&id, 503, "peer_route_changed").await;
+            }
+            remove_owner_entry(&mut self.inner, &id);
+        }
+        frames
     }
 
     /// Cancel the work of the epoch that ended.
@@ -4709,6 +4912,7 @@ mod tests {
                 route_id: "route".to_string(),
             }],
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         }
     }
 
@@ -6951,6 +7155,7 @@ mod tests {
                 route_id: "route".to_string(),
             }],
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         }
     }
 

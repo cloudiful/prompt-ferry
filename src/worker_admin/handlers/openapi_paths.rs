@@ -50,6 +50,10 @@ pub(crate) use super::model_routes::{
 };
 pub(crate) use super::node::__path_node_status;
 pub(crate) use super::nodes::__path_list_nodes;
+pub(crate) use super::nodes::{
+    __path_delete_node_routing_policy, __path_get_node_routing_policy,
+    __path_set_node_routing_policy,
+};
 pub(crate) use super::oauth::{
     __path_oauth_browser_complete, __path_oauth_browser_start, __path_oauth_clear,
     __path_oauth_device_poll, __path_oauth_device_start, __path_oauth_refresh, __path_oauth_status,

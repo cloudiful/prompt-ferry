@@ -19,6 +19,15 @@ pub(super) struct Edge {
     pub(super) metrics: Arc<PeerMetrics>,
     machine: Option<NodeMachine>,
     version: Option<String>,
+    relayed: Option<RelayedSample>,
+    relayed_sequence: u64,
+}
+
+struct RelayedSample {
+    dispatched_requests: Option<u64>,
+    routing_eligible: Option<bool>,
+    last_selected_by_source: Option<bool>,
+    at: Instant,
 }
 
 fn version_ok(v: &str) -> bool {
@@ -35,9 +44,22 @@ impl Edge {
             metrics: Arc::new(PeerMetrics::new(Vec::new())),
             machine: hello.machine.clone(),
             version: version_ok(&hello.runtime_version).then(|| hello.runtime_version.clone()),
+            relayed: None,
+            relayed_sequence: 0,
         }
     }
-    fn sample(&self, transport: Option<&'static str>) -> NodeLinkSample {
+    fn relayed_fresh(&self) -> Option<&RelayedSample> {
+        self.relayed
+            .as_ref()
+            .filter(|sample| sample.at.elapsed() < Duration::from_secs(35))
+    }
+    fn store_relayed(&mut self, sequence: u64, sample: RelayedSample) {
+        if sequence > self.relayed_sequence {
+            self.relayed_sequence = sequence;
+            self.relayed = Some(sample);
+        }
+    }
+    fn sample(&self, transport: Option<&'static str>, generation: u64) -> NodeLinkSample {
         let mut h = NodePeerHealth::default();
         self.metrics.measure(&mut h);
         NodeLinkSample {
@@ -52,6 +74,10 @@ impl Edge {
             rtt_ms: h.rtt_ms,
             send_queue_used: h.send_queue_used,
             connected_duration_ms: h.connected_duration_ms,
+            link_generation: Some(generation),
+            dispatched_requests: h.dispatched_requests,
+            routing_eligible: h.routing_eligible,
+            last_selected_by_source: h.last_selected_by_source,
         }
     }
 }
@@ -83,6 +109,7 @@ enum Report {
 
 pub(crate) struct Sender {
     context: Arc<PeerLinkContext>,
+    peer: crate::worker::runtime::node::identity::NodeId,
     session: String,
     sequence: u64,
     sent: Vec<u64>,
@@ -90,9 +117,78 @@ pub(crate) struct Sender {
 }
 
 impl Sender {
-    pub(super) fn new(context: Arc<PeerLinkContext>, session: String) -> Self {
+    pub(super) fn receive_relayed(
+        &mut self,
+        frame: &[u8],
+        peer: crate::worker::runtime::node::identity::NodeId,
+        generation: u64,
+    ) {
+        if frame.len() > LIMIT {
+            return;
+        }
+        let Some(encoded) = frame
+            .strip_prefix(PREFIX)
+            .and_then(|rest| std::str::from_utf8(rest).ok())
+        else {
+            return;
+        };
+        let Ok((
+            Report::Snapshot {
+                session,
+                sequence,
+                observations,
+                ..
+            },
+            _,
+        )) = auth::open(&self.context.identity.manager, encoded)
+        else {
+            return;
+        };
+        if session != self.session {
+            return;
+        }
+        let Some(observations) = observations else {
+            return;
+        };
+        let local = self.context.identity.node_id.as_uuid();
+        if peer.as_uuid() == local {
+            return;
+        }
+        let Some((_, sample)) = observations
+            .links
+            .into_iter()
+            .find(|(node_id, _)| *node_id == local)
+        else {
+            return;
+        };
+        let relayed = RelayedSample {
+            dispatched_requests: sample.dispatched_requests,
+            routing_eligible: sample.routing_eligible,
+            last_selected_by_source: sample.last_selected_by_source,
+            at: Instant::now(),
+        };
+        let Ok(mut links) = self.context.links.try_lock() else {
+            return;
+        };
+        let Some(slot) = links.get_mut(&peer) else {
+            return;
+        };
+        if slot.generation != generation {
+            return;
+        }
+        if let Some(edge) = slot.neighbor.as_mut() {
+            edge.store_relayed(sequence, relayed);
+        }
+    }
+
+    pub(super) fn new(
+        context: Arc<PeerLinkContext>,
+        session: String,
+        peer: crate::worker::runtime::node::identity::NodeId,
+    ) -> Self {
         Self {
             context,
+            peer,
             session,
             sequence: 0,
             sent: Vec::new(),
@@ -135,11 +231,32 @@ impl Sender {
             links: Vec::new(),
         };
         let mut neighbors = Vec::new();
-        for (_, id, edge, transport) in live {
-            observations.links.push((
-                id,
-                edge.sample(transport.as_ref().and_then(|t| t.snapshot())),
-            ));
+        let routing_view = self.context.hub().and_then(|hub| hub.routing_view());
+        for (generation, id, edge, transport) in live {
+            let mut sample = edge.sample(transport.as_ref().and_then(|t| t.snapshot()), generation);
+            let node = crate::worker::runtime::node::identity::NodeId::from_uuid(id);
+            let own_view = routing_view.as_ref().is_some_and(|view| {
+                view.eligible.contains(&(node, generation))
+                    || view.last_chosen == Some((node, generation))
+            });
+            if id == self.peer.as_uuid() {
+                if own_view {
+                    if let Some(view) = &routing_view {
+                        sample.routing_eligible = Some(view.eligible.contains(&(node, generation)));
+                        sample.last_selected_by_source =
+                            Some(view.last_chosen == Some((node, generation)));
+                    }
+                }
+            } else if let Some(relayed) = edge.relayed_fresh() {
+                sample.dispatched_requests = relayed.dispatched_requests;
+                sample.routing_eligible = relayed.routing_eligible;
+                sample.last_selected_by_source = relayed.last_selected_by_source;
+            } else {
+                sample.dispatched_requests = None;
+                sample.routing_eligible = None;
+                sample.last_selected_by_source = None;
+            }
+            observations.links.push((id, sample));
             if edge.machine.is_some() {
                 neighbors.push(Neighbor {
                     id,

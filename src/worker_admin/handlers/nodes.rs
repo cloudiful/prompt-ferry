@@ -59,3 +59,139 @@ pub(super) async fn list_nodes(
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
+
+fn parse_routing_node_id(node_id: &str) -> Result<String, Response> {
+    if node_id.len() == 36
+        && uuid::Uuid::parse_str(node_id).is_ok_and(|parsed| parsed.to_string() == node_id)
+    {
+        Ok(node_id.to_string())
+    } else {
+        Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_node_id",
+            "node id is invalid",
+        ))
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/nodes/{node_id}/routing-policy",
+    params(("node_id" = String, Path)),
+    responses(
+        (status = 200, body = NodeRoutingPolicyResponse, description = "Routing policy of the node"),
+        (status = 400, description = "Invalid node id"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Administrator access required"),
+    ),
+    tag = "nodes"
+)]
+pub(super) async fn get_node_routing_policy(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(node_id): Path<String>,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Node).await {
+        return response.into_response();
+    }
+    let node_id = match parse_routing_node_id(&node_id) {
+        Ok(node_id) => node_id,
+        Err(response) => return response,
+    };
+    match db::get_node_routing_policy(&state.pool, &node_id).await {
+        Ok(Some(policy)) => Json(NodeRoutingPolicyResponse::from(policy)).into_response(),
+        Ok(None) => Json(NodeRoutingPolicyResponse::unconfigured(node_id)).into_response(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/nodes/{node_id}/routing-policy",
+    params(("node_id" = String, Path)),
+    request_body = NodeRoutingPolicyRequest,
+    responses(
+        (status = 200, body = NodeRoutingPolicyResponse, description = "Updated routing policy of the node"),
+        (status = 400, description = "Invalid node id or policy"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Administrator access required"),
+    ),
+    tag = "nodes"
+)]
+pub(super) async fn set_node_routing_policy(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(node_id): Path<String>,
+    Json(body): Json<NodeRoutingPolicyRequest>,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Node).await {
+        return response.into_response();
+    }
+    let node_id = match parse_routing_node_id(&node_id) {
+        Ok(node_id) => node_id,
+        Err(response) => return response,
+    };
+    let policy = crate::protocol::NodeRoutingPolicy {
+        source_node_id: node_id,
+        mode: body.mode,
+        priority: body.priority,
+        weights: body.weights,
+    };
+    if let Err(message) = db::validate_node_routing_policy(&policy) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_node_routing_policy",
+            &message,
+        );
+    }
+    if let Err(err) = db::set_node_routing_policy(&state.pool, &policy).await {
+        if err
+            .to_string()
+            .contains(db::NODE_ROUTING_POLICY_TOTAL_TOO_LARGE)
+        {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_node_routing_policy",
+                "total routing policy size exceeds the limit",
+            );
+        }
+        return internal(&state, err);
+    }
+    if let Err(err) = publish_snapshot(&state).await {
+        return internal(&state, err);
+    }
+    Json(NodeRoutingPolicyResponse::from(policy)).into_response()
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/nodes/{node_id}/routing-policy",
+    params(("node_id" = String, Path)),
+    responses(
+        (status = 200, body = NodeRoutingPolicyResponse, description = "Routing policy cleared"),
+        (status = 400, description = "Invalid node id"),
+        (status = 401, description = "Not authenticated"),
+        (status = 403, description = "Administrator access required"),
+    ),
+    tag = "nodes"
+)]
+pub(super) async fn delete_node_routing_policy(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(node_id): Path<String>,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Node).await {
+        return response.into_response();
+    }
+    let node_id = match parse_routing_node_id(&node_id) {
+        Ok(node_id) => node_id,
+        Err(response) => return response,
+    };
+    if let Err(err) = db::delete_node_routing_policy(&state.pool, &node_id).await {
+        return internal(&state, err);
+    }
+    if let Err(err) = publish_snapshot(&state).await {
+        return internal(&state, err);
+    }
+    Json(NodeRoutingPolicyResponse::unconfigured(node_id)).into_response()
+}

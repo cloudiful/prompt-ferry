@@ -87,6 +87,7 @@ async fn send_snapshot(
         version,
         keys: snapshot.keys.clone(),
         relay_ip_policy: snapshot.relay_ip_policy,
+        node_routing_policies: snapshot.node_routing_policies,
     };
     // The database-side peer links read this single latest-value watch, so the
     // newest snapshot is retained for the next link even while none is

@@ -1,116 +1,86 @@
 .pipeline {
   container-type: inline-size;
 }
-.pipeline .path,
-.pipeline .branch {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: 0;
+.pipeline .pipeline-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
 }
-.pipeline .fork {
-  flex: 1;
-  min-width: 0;
-}
-.pipeline .branch {
+.pipeline .pipeline-graph {
   position: relative;
-  padding-block: 0.65rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 10rem;
+  width: 100%;
+  min-width: 44rem;
+  padding: 1.25rem 0.25rem;
 }
-.pipeline .branch:before {
-  content: '';
+.pipeline .pipeline-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1rem;
+  flex: none;
+}
+.pipeline .pipeline-svg {
   position: absolute;
-  right: 0;
+  left: 0;
   top: 0;
-  bottom: 0;
-  border-right: 2px solid var(--border);
+  pointer-events: none;
+  overflow: visible;
 }
-.pipeline .branch:first-child:before {
-  top: 50%;
+.pipeline .wire-chip {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 0.375rem;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  background: var(--background);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  white-space: nowrap;
 }
-.pipeline .branch:last-child:before {
-  bottom: 50%;
+.pipeline .wire-chip:hover {
+  background: var(--accent);
+}
+.pipeline .machine-wrap {
+  position: relative;
+  width: clamp(9rem, 19cqw, 14rem);
+  flex: none;
 }
 .pipeline .machine {
-  width: clamp(9rem, 19cqw, 14rem);
-  flex: none;
+  width: 100%;
 }
-.pipeline .wire {
-  width: clamp(9rem, 19cqw, 14rem);
-  flex: none;
-  display: flex;
-  align-items: center;
-}
-.pipeline .wire:before,
-.pipeline .wire:after {
-  content: '';
-  flex: 1;
-  border-top: 2px solid currentColor;
-  opacity: 0.56;
-}
-.pipeline .wire button {
-  border-color: color-mix(in srgb, currentColor 45%, transparent);
+.pipeline .machine-ellipsis {
+  position: absolute;
+  top: 50%;
+  right: 0.375rem;
+  transform: translateY(-50%);
+  z-index: 1;
 }
 .pipeline button:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
-.pipeline .past:before,
-.pipeline .past:after {
-  border-style: dashed;
-  border-width: 2px 0 0;
-}
-.pipeline .stem {
-  width: 1rem;
-  border-top: 2px solid var(--border);
+.pipeline .pipeline-hint {
+  display: none;
 }
 @container (width < 800px) {
-  .pipeline .path,
-  .pipeline .branch {
-    flex-direction: column;
-    align-items: stretch;
+  .pipeline .pipeline-graph {
+    gap: 9.5rem;
   }
-  .pipeline .branch {
-    padding: 0.5rem 1rem 0 0;
-  }
-  .pipeline .branch:first-child:before {
-    top: 100%;
-  }
-  .pipeline .branch:last-child:before {
-    bottom: 0;
-  }
-  .pipeline .branch:after {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: calc(50% + 0.5rem);
-    border-bottom: 2px solid var(--border);
-  }
-  .pipeline .machine {
-    width: 100%;
-  }
-  .pipeline .wire {
-    width: auto;
-    flex-direction: column;
-  }
-  .pipeline .wire:before,
-  .pipeline .wire:after {
-    height: 0.65rem;
-    flex: none;
-    border-width: 0 2px 0 0;
-    border-color: currentColor;
-  }
-  .pipeline .branch:only-child {
-    padding-right: 0;
-  }
-  .pipeline .branch:only-child:after {
-    display: none;
-  }
-  .pipeline .stem {
-    align-self: center;
-    width: 0;
-    height: 0.8rem;
-    border: 0;
-    border-left: 2px solid var(--border);
+}
+@container (width < 1100px) {
+  .pipeline .pipeline-hint {
+    display: block;
+    margin: 0.5rem 0 0;
+    text-align: right;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
   }
 }

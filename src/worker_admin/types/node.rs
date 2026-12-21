@@ -1,6 +1,8 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use crate::protocol::{NodeRoutingMode, NodeRoutingPolicy, NodeRoutingWeight};
 
 #[derive(Clone, Serialize, serde::Deserialize, ToSchema)]
 pub struct NodeMachine {
@@ -56,6 +58,14 @@ pub struct NodePeerHealth {
     pub reconnect_gap_ms: Option<u64>,
     pub indirect_origins: Vec<NodePeerOrigin>,
     pub reported_links: Vec<NodeReportedLink>,
+    #[serde(default)]
+    pub link_generation: Option<u64>,
+    #[serde(default)]
+    pub dispatched_requests: Option<u64>,
+    #[serde(default)]
+    pub routing_eligible: Option<bool>,
+    #[serde(default)]
+    pub last_selected_by_source: Option<bool>,
 }
 
 #[derive(Clone, Serialize, serde::Deserialize, ToSchema)]
@@ -80,6 +90,60 @@ pub struct NodeLinkSample {
     pub rtt_ms: Option<u64>,
     pub send_queue_used: Option<u64>,
     pub connected_duration_ms: u64,
+    #[serde(default)]
+    pub link_generation: Option<u64>,
+    #[serde(default)]
+    pub dispatched_requests: Option<u64>,
+    #[serde(default)]
+    pub routing_eligible: Option<bool>,
+    #[serde(default)]
+    pub last_selected_by_source: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct NodeRoutingPolicyResponse {
+    pub source_node_id: String,
+    pub configured: bool,
+    #[serde(default)]
+    pub mode: NodeRoutingMode,
+    #[serde(default)]
+    pub priority: Vec<String>,
+    #[serde(default)]
+    pub weights: Vec<NodeRoutingWeight>,
+}
+
+impl NodeRoutingPolicyResponse {
+    pub fn unconfigured(source_node_id: String) -> Self {
+        Self {
+            source_node_id,
+            configured: false,
+            mode: NodeRoutingMode::Auto,
+            priority: Vec::new(),
+            weights: Vec::new(),
+        }
+    }
+}
+
+impl From<NodeRoutingPolicy> for NodeRoutingPolicyResponse {
+    fn from(policy: NodeRoutingPolicy) -> Self {
+        Self {
+            source_node_id: policy.source_node_id,
+            configured: true,
+            mode: policy.mode,
+            priority: policy.priority,
+            weights: policy.weights,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct NodeRoutingPolicyRequest {
+    #[serde(default)]
+    pub mode: NodeRoutingMode,
+    #[serde(default)]
+    pub priority: Vec<String>,
+    #[serde(default)]
+    pub weights: Vec<NodeRoutingWeight>,
 }
 
 #[derive(Clone, Serialize, serde::Deserialize, ToSchema)]

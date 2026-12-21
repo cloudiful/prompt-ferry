@@ -146,6 +146,7 @@ mod peer_snapshot_tests {
             version,
             keys: Vec::new(),
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         }
     }
 
@@ -207,6 +208,12 @@ pub(crate) struct PeerMetrics {
     origins: StdMutex<Vec<NodePeerOrigin>>,
     report: StdMutex<PeerReport>,
     pub(crate) queue: std::sync::OnceLock<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
+    pub(crate) dispatched: std::sync::OnceLock<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
+    pub(crate) routing_eligible: std::sync::OnceLock<Box<dyn Fn() -> Option<bool> + Send + Sync>>,
+    pub(crate) last_selected_by_source:
+        std::sync::OnceLock<Box<dyn Fn() -> Option<bool> + Send + Sync>>,
+    live: AtomicBool,
+    starts_in: AtomicU64,
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -262,7 +269,21 @@ impl PeerMetrics {
             report: StdMutex::default(),
             transport: Default::default(),
             queue: Default::default(),
+            dispatched: Default::default(),
+            routing_eligible: Default::default(),
+            last_selected_by_source: Default::default(),
+            live: AtomicBool::new(false),
+            starts_in: 0.into(),
         }
+    }
+    pub(crate) fn note_request_start(&self) {
+        self.starts_in.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn set_live(&self, live: bool) {
+        self.live.store(live, Relaxed);
+    }
+    pub(crate) fn reset_starts(&self) {
+        self.starts_in.store(0, Relaxed);
     }
     pub(crate) fn received(&self, len: usize) {
         self.frames_in.fetch_add(1, Relaxed);
@@ -296,6 +317,18 @@ impl PeerMetrics {
             .and_then(|read| read())
             .map(str::to_owned);
         h.send_queue_used = self.queue.get().and_then(|gauge| gauge());
+        h.dispatched_requests = self.dispatched.get().and_then(|gauge| gauge());
+        if h.dispatched_requests.is_none() {
+            let starts = self.starts_in.load(Relaxed);
+            if starts > 0 {
+                h.dispatched_requests = Some(starts);
+            }
+        }
+        h.routing_eligible = self.routing_eligible.get().and_then(|gauge| gauge());
+        if h.routing_eligible.is_none() {
+            h.routing_eligible = Some(self.live.load(Relaxed));
+        }
+        h.last_selected_by_source = self.last_selected_by_source.get().and_then(|gauge| gauge());
         h.frames_in = self.frames_in.load(Relaxed);
         h.frames_out = self.frames_out.load(Relaxed);
         h.bytes_in = self.bytes_in.load(Relaxed);
@@ -722,7 +755,11 @@ impl AdminState {
         drop(status);
         response.peers = active
             .into_iter()
-            .map(|(_, peer, metrics)| metrics.snapshot(peer))
+            .map(|(generation, peer, metrics)| {
+                let mut peer = metrics.snapshot(peer);
+                peer.health.link_generation = Some(generation);
+                peer
+            })
             .collect();
         response.disconnected_peers = inactive
             .into_iter()

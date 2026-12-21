@@ -1423,6 +1423,82 @@ paths:
           description: Not authenticated
         '403':
           description: Administrator access required
+  /api/v1/admin/nodes/{node_id}/routing-policy:
+    get:
+      tags:
+      - nodes
+      operationId: get_node_routing_policy
+      parameters:
+      - name: node_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Routing policy of the node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeRoutingPolicyResponse'
+        '400':
+          description: Invalid node id
+        '401':
+          description: Not authenticated
+        '403':
+          description: Administrator access required
+    put:
+      tags:
+      - nodes
+      operationId: set_node_routing_policy
+      parameters:
+      - name: node_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeRoutingPolicyRequest'
+        required: true
+      responses:
+        '200':
+          description: Updated routing policy of the node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeRoutingPolicyResponse'
+        '400':
+          description: Invalid node id or policy
+        '401':
+          description: Not authenticated
+        '403':
+          description: Administrator access required
+    delete:
+      tags:
+      - nodes
+      operationId: delete_node_routing_policy
+      parameters:
+      - name: node_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Routing policy cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeRoutingPolicyResponse'
+        '400':
+          description: Invalid node id
+        '401':
+          description: Not authenticated
+        '403':
+          description: Administrator access required
   /api/v1/admin/openrouter-models:
     get:
       tags:
@@ -6422,6 +6498,12 @@ components:
           type: integer
           format: int64
           minimum: 0
+        dispatched_requests:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
         frames_in:
           type: integer
           format: int64
@@ -6436,6 +6518,20 @@ components:
           - 'null'
           format: int64
           minimum: 0
+        last_selected_by_source:
+          type:
+          - boolean
+          - 'null'
+        link_generation:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        routing_eligible:
+          type:
+          - boolean
+          - 'null'
         rtt_ms:
           type:
           - integer
@@ -6531,6 +6627,12 @@ components:
           type: integer
           format: int64
           minimum: 0
+        dispatched_requests:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
         frames_in:
           type: integer
           format: int64
@@ -6554,6 +6656,16 @@ components:
           - 'null'
           format: int64
           minimum: 0
+        last_selected_by_source:
+          type:
+          - boolean
+          - 'null'
+        link_generation:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
         reconnect_gap_ms:
           type:
           - integer
@@ -6564,6 +6676,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NodeReportedLink'
+        routing_eligible:
+          type:
+          - boolean
+          - 'null'
         rtt_ms:
           type:
           - integer
@@ -6647,6 +6763,57 @@ components:
           format: date-time
         sample:
           $ref: '#/components/schemas/NodeLinkSample'
+    NodeRoutingMode:
+      type: string
+      enum:
+      - auto
+      - failover
+      - weighted
+    NodeRoutingPolicyRequest:
+      type: object
+      properties:
+        mode:
+          $ref: '#/components/schemas/NodeRoutingMode'
+        priority:
+          type: array
+          items:
+            type: string
+        weights:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeRoutingWeight'
+    NodeRoutingPolicyResponse:
+      type: object
+      required:
+      - source_node_id
+      - configured
+      properties:
+        configured:
+          type: boolean
+        mode:
+          $ref: '#/components/schemas/NodeRoutingMode'
+        priority:
+          type: array
+          items:
+            type: string
+        source_node_id:
+          type: string
+        weights:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeRoutingWeight'
+    NodeRoutingWeight:
+      type: object
+      required:
+      - node_id
+      - weight
+      properties:
+        node_id:
+          type: string
+        weight:
+          type: integer
+          format: int32
+          minimum: 0
     NodeStatusResponse:
       type: object
       required:

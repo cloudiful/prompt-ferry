@@ -221,6 +221,13 @@ fn api_router(state: AdminState) -> Router<AdminState> {
         .route("/admin/mcp-providers", get(list_mcp_providers))
         .route("/admin/nodes", get(list_nodes))
         .route(
+            "/admin/nodes/{node_id}/routing-policy",
+            get(get_node_routing_policy)
+                .put(set_node_routing_policy)
+                .delete(delete_node_routing_policy)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/admin/mcp-servers/{server_id}",
             patch(update_mcp_server).delete(delete_mcp_server),
         )

@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::protocol::ConfigSnapshot;
+use crate::protocol::{ConfigSnapshot, NodeRoutingMode};
 use crate::worker::runtime::node::identity::NodeId;
 
 use super::wire::{MAX_PEER_ROUTE_NODES, PeerPath, PeerPathError};
@@ -140,6 +140,15 @@ pub struct RouteCandidate {
     pub state: CandidateState,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteChoice {
+    pub epoch: u64,
+    pub path: PeerPath,
+    pub next_hop: NodeId,
+    pub next_link_generation: u64,
+    pub terminal: NodeId,
+}
+
 /// The route a node selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedRoute {
@@ -181,7 +190,19 @@ pub struct RouteState {
     quality_pinned: bool,
     /// The epoch of the selection.
     epoch: u64,
+    routing_incumbent: Option<(NodeId, u64)>,
+    routing_first_eligible_since: HashMap<(NodeId, u64), u64>,
+    routing_challenger: Option<(NodeId, u64)>,
+    routing_challenger_since: u64,
+    routing_started: HashMap<(NodeId, u64), u64>,
+    routing_policy_key: u64,
+    routing_mode: NodeRoutingMode,
+    routing_ranks: HashMap<NodeId, usize>,
+    routing_weights: HashMap<NodeId, u32>,
 }
+
+pub const AUTO_STABLE_MS: u64 = 3_000;
+pub const FAILBACK_STABLE_MS: u64 = 10_000;
 
 impl RouteState {
     /// An empty route state of a node.
@@ -195,6 +216,15 @@ impl RouteState {
             health: HashMap::new(),
             quality_pinned: false,
             epoch: 0,
+            routing_incumbent: None,
+            routing_first_eligible_since: HashMap::new(),
+            routing_challenger: None,
+            routing_challenger_since: 0,
+            routing_started: HashMap::new(),
+            routing_policy_key: u64::MAX,
+            routing_mode: NodeRoutingMode::Auto,
+            routing_ranks: HashMap::new(),
+            routing_weights: HashMap::new(),
         }
     }
 
@@ -353,6 +383,335 @@ impl RouteState {
         existing.snapshot = None;
         existing.state = CandidateState::LinkEnded;
         self.reselect()
+    }
+
+    fn eligible_candidates(&self) -> Vec<&RouteCandidate> {
+        self.candidates
+            .values()
+            .filter(|candidate| {
+                candidate.state == CandidateState::Live
+                    && self.candidate_is_current(candidate)
+                    && self
+                        .health
+                        .get(&candidate.source)
+                        .is_none_or(|health| health.current(candidate.link_generation))
+            })
+            .collect()
+    }
+
+    pub(super) fn eligible_sources(&self) -> Vec<(NodeId, u64)> {
+        self.eligible_candidates()
+            .iter()
+            .map(|candidate| (candidate.source, candidate.link_generation))
+            .collect()
+    }
+
+    pub fn owner_path_admitted(
+        &self,
+        source: NodeId,
+        link_generation: u64,
+        path: &PeerPath,
+    ) -> bool {
+        self.eligible_candidates().iter().any(|candidate| {
+            candidate.source == source
+                && candidate.link_generation == link_generation
+                && candidate.path == *path
+        })
+    }
+
+    pub fn note_path_event(&mut self, now_ms: u64) {
+        let mut entries: Vec<(NodeId, u64, Option<bool>)> = self
+            .eligible_candidates()
+            .iter()
+            .map(|candidate| {
+                (
+                    candidate.source,
+                    candidate.link_generation,
+                    self.health
+                        .get(&candidate.source)
+                        .and_then(|health| health.stalled()),
+                )
+            })
+            .collect();
+        if entries.iter().any(|entry| entry.2 != Some(true)) {
+            entries.retain(|entry| entry.2 != Some(true));
+        }
+        let keys: std::collections::HashSet<(NodeId, u64)> = entries
+            .into_iter()
+            .map(|entry| (entry.0, entry.1))
+            .collect();
+        self.routing_first_eligible_since
+            .retain(|key, _| keys.contains(key));
+        for key in keys {
+            self.routing_first_eligible_since
+                .entry(key)
+                .or_insert(now_ms);
+        }
+    }
+
+    pub fn choose_request_route(
+        &mut self,
+        now_ms: u64,
+        inflight: &HashMap<NodeId, usize>,
+    ) -> Option<RouteChoice> {
+        struct Cand {
+            source: NodeId,
+            generation: u64,
+            path_len: usize,
+            latency_ms: Option<u64>,
+            rtt_ms: Option<u64>,
+            pending: usize,
+            failures: u64,
+            stalled: Option<bool>,
+            rank: usize,
+            weight: u32,
+        }
+        let eligible = self.eligible_candidates();
+        if eligible.is_empty() {
+            self.routing_incumbent = None;
+            self.routing_challenger = None;
+            self.routing_first_eligible_since.clear();
+            return None;
+        }
+        let source_snapshot: Option<&ConfigSnapshot> = match &self.selected {
+            Some(selected) => Some(&selected.snapshot),
+            None => eligible
+                .iter()
+                .filter_map(|candidate| candidate.snapshot.as_ref())
+                .max_by_key(|snapshot| snapshot.version),
+        };
+        let local_uuid = self.local.as_uuid();
+        let policy = source_snapshot.and_then(|snapshot| {
+            snapshot.node_routing_policies.iter().find(|policy| {
+                uuid::Uuid::parse_str(&policy.source_node_id)
+                    .is_ok_and(|parsed| parsed == local_uuid)
+            })
+        });
+        let policy_key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            match policy {
+                Some(policy) => {
+                    1u8.hash(&mut hasher);
+                    policy.mode.hash(&mut hasher);
+                    policy.priority.hash(&mut hasher);
+                    policy.weights.hash(&mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+            hasher.finish()
+        };
+        let mut pending: Option<(
+            NodeRoutingMode,
+            HashMap<NodeId, usize>,
+            HashMap<NodeId, u32>,
+        )> = None;
+        if policy_key != self.routing_policy_key {
+            let mut ranks: HashMap<NodeId, usize> = HashMap::new();
+            let mut weights: HashMap<NodeId, u32> = HashMap::new();
+            let mut cached_mode = NodeRoutingMode::Auto;
+            if let Some(policy) = policy {
+                cached_mode = policy.mode;
+                for (index, entry) in policy.priority.iter().enumerate() {
+                    if let Ok(parsed) = uuid::Uuid::parse_str(entry) {
+                        ranks.entry(NodeId::from_uuid(parsed)).or_insert(index);
+                    }
+                }
+                for entry in &policy.weights {
+                    if let Ok(parsed) = uuid::Uuid::parse_str(&entry.node_id) {
+                        weights
+                            .entry(NodeId::from_uuid(parsed))
+                            .or_insert(entry.weight.max(1));
+                    }
+                }
+            }
+            pending = Some((cached_mode, ranks, weights));
+        }
+        let mut cands: Vec<Cand> = eligible
+            .iter()
+            .map(|candidate| {
+                let health = self.health.get(&candidate.source);
+                Cand {
+                    source: candidate.source,
+                    generation: candidate.link_generation,
+                    path_len: candidate.path.len(),
+                    latency_ms: health.and_then(|health| health.latency_ms()),
+                    rtt_ms: health.and_then(|health| health.rtt_ms()),
+                    pending: health.map_or(0, |health| health.pending_frames()),
+                    failures: health.map_or(0, |health| health.failures()),
+                    stalled: health.and_then(|health| health.stalled()),
+                    rank: usize::MAX,
+                    weight: 1,
+                }
+            })
+            .collect();
+        if let Some((cached_mode, ranks, weights)) = pending {
+            self.routing_policy_key = policy_key;
+            self.routing_mode = cached_mode;
+            self.routing_ranks = ranks;
+            self.routing_weights = weights;
+            self.routing_started.clear();
+            self.routing_incumbent = None;
+            self.routing_challenger = None;
+        }
+        for cand in &mut cands {
+            cand.rank = self
+                .routing_ranks
+                .get(&cand.source)
+                .copied()
+                .unwrap_or(usize::MAX);
+            cand.weight = self
+                .routing_weights
+                .get(&cand.source)
+                .copied()
+                .unwrap_or(1)
+                .max(1);
+        }
+        cands.sort_by_key(|cand| cand.source);
+        if cands.iter().any(|cand| cand.stalled != Some(true)) {
+            cands.retain(|cand| cand.stalled != Some(true));
+        }
+        let keys: std::collections::HashSet<(NodeId, u64)> = cands
+            .iter()
+            .map(|cand| (cand.source, cand.generation))
+            .collect();
+        self.routing_first_eligible_since
+            .retain(|key, _| keys.contains(key));
+        self.routing_started.retain(|key, _| keys.contains(key));
+        for key in &keys {
+            self.routing_first_eligible_since
+                .entry(*key)
+                .or_insert(now_ms);
+        }
+        let mode = self.routing_mode;
+        let incumbent_key = self.routing_incumbent;
+        let chosen_index = match mode {
+            NodeRoutingMode::Auto => {
+                let score = |cand: &Cand| -> u64 {
+                    cand.rtt_ms.or(cand.latency_ms).unwrap_or(25).min(5_000)
+                        + cand.pending.min(512) as u64 * 2
+                        + inflight.get(&cand.source).copied().unwrap_or(0).min(512) as u64 * 4
+                        + cand.failures.min(20) * 50
+                        + cand.path_len.saturating_sub(1) as u64 * 10
+                };
+                let best = cands
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, cand)| (score(cand), cand.path_len, cand.source))
+                    .map(|(index, _)| index)
+                    .expect("eligible candidates exist");
+                let incumbent = incumbent_key.and_then(|key| {
+                    cands
+                        .iter()
+                        .position(|cand| (cand.source, cand.generation) == key)
+                });
+                match incumbent {
+                    Some(inc) if inc != best => {
+                        let best_key = (cands[best].source, cands[best].generation);
+                        if self.routing_challenger != Some(best_key) {
+                            self.routing_challenger = Some(best_key);
+                            self.routing_challenger_since = now_ms;
+                        }
+                        let clearly_better = score(&cands[best]) * 5 <= score(&cands[inc]) * 4;
+                        let stable =
+                            now_ms.saturating_sub(self.routing_challenger_since) >= AUTO_STABLE_MS;
+                        if clearly_better && stable {
+                            self.routing_challenger = None;
+                            best
+                        } else {
+                            inc
+                        }
+                    }
+                    other => {
+                        self.routing_challenger = None;
+                        other.unwrap_or(best)
+                    }
+                }
+            }
+            NodeRoutingMode::Failover => {
+                let rank = |cand: &Cand| -> (usize, usize, usize, NodeId) {
+                    if cand.rank == usize::MAX {
+                        (1, usize::MAX, cand.path_len, cand.source)
+                    } else {
+                        (0, cand.rank, cand.path_len, cand.source)
+                    }
+                };
+                let desired = cands
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, cand)| rank(cand))
+                    .map(|(index, _)| index)
+                    .expect("eligible candidates exist");
+                let incumbent = incumbent_key.and_then(|key| {
+                    cands
+                        .iter()
+                        .position(|cand| (cand.source, cand.generation) == key)
+                });
+                match incumbent {
+                    Some(inc) if inc != desired => {
+                        let desired_key = (cands[desired].source, cands[desired].generation);
+                        let since = self
+                            .routing_first_eligible_since
+                            .get(&desired_key)
+                            .copied()
+                            .unwrap_or(now_ms);
+                        if now_ms.saturating_sub(since) >= FAILBACK_STABLE_MS {
+                            desired
+                        } else {
+                            inc
+                        }
+                    }
+                    _ => desired,
+                }
+            }
+            NodeRoutingMode::Weighted => {
+                let usable: Vec<usize> = (0..cands.len()).collect();
+                let weight = |cand: &Cand| -> u128 { cand.weight as u128 };
+                let mut best = usable[0];
+                for &index in &usable[1..] {
+                    let (a, b) = (&cands[index], &cands[best]);
+                    let a_inflight = inflight.get(&a.source).copied().unwrap_or(0) as u128;
+                    let b_inflight = inflight.get(&b.source).copied().unwrap_or(0) as u128;
+                    let cmp = (a_inflight * weight(b)).cmp(&(b_inflight * weight(a)));
+                    let cmp = if cmp == std::cmp::Ordering::Equal {
+                        let a_started = self
+                            .routing_started
+                            .get(&(a.source, a.generation))
+                            .copied()
+                            .unwrap_or(0) as u128;
+                        let b_started = self
+                            .routing_started
+                            .get(&(b.source, b.generation))
+                            .copied()
+                            .unwrap_or(0) as u128;
+                        (a_started * weight(b)).cmp(&(b_started * weight(a)))
+                    } else {
+                        cmp
+                    };
+                    let cmp = if cmp == std::cmp::Ordering::Equal {
+                        a.source.cmp(&b.source)
+                    } else {
+                        cmp
+                    };
+                    if cmp == std::cmp::Ordering::Less {
+                        best = index;
+                    }
+                }
+                let key = (cands[best].source, cands[best].generation);
+                *self.routing_started.entry(key).or_insert(0) += 1;
+                best
+            }
+        };
+        let chosen = &cands[chosen_index];
+        self.routing_incumbent = Some((chosen.source, chosen.generation));
+        let candidate = self.candidates.get(&chosen.source)?;
+        Some(RouteChoice {
+            epoch: self.epoch,
+            path: candidate.path.clone(),
+            next_hop: candidate.source,
+            next_link_generation: candidate.link_generation,
+            terminal: candidate.terminal,
+        })
     }
 
     /// Whether the candidate carries the current configuration of the
@@ -540,10 +899,19 @@ impl RouteState {
     /// this node must be the peer the request arrived from, the end of the
     /// path must be the pinned database node, and the part of the path that
     /// starts at this node must be the selected route.
+    #[allow(dead_code)]
     pub fn accept_start_path(&self, path: &PeerPath, incoming: NodeId) -> Result<(), RouteError> {
-        let Some(current) = &self.selected else {
+        self.start_candidate(path, incoming).map(|_| ())
+    }
+
+    pub fn start_candidate(
+        &self,
+        path: &PeerPath,
+        incoming: NodeId,
+    ) -> Result<RouteChoice, RouteError> {
+        if self.selected.is_none() {
             return Err(RouteError::NoRoute);
-        };
+        }
         let Some(pinned) = self.terminal else {
             return Err(RouteError::NoRoute);
         };
@@ -568,10 +936,19 @@ impl RouteState {
             return Err(RouteError::WrongTerminal);
         }
         let suffix = path.suffix(position).ok_or(RouteError::PathMismatch)?;
-        if suffix != current.path.nodes() {
-            return Err(RouteError::PathMismatch);
-        }
-        Ok(())
+        let suffix_path = PeerPath::new(suffix.to_vec()).map_err(|_| RouteError::PathMismatch)?;
+        let candidate = self
+            .eligible_candidates()
+            .into_iter()
+            .find(|candidate| candidate.path == suffix_path)
+            .ok_or(RouteError::PathMismatch)?;
+        Ok(RouteChoice {
+            epoch: self.epoch,
+            path: candidate.path.clone(),
+            next_hop: candidate.source,
+            next_link_generation: candidate.link_generation,
+            terminal: candidate.terminal,
+        })
     }
 
     /// Check the path of a request that arrived at the database node.
@@ -625,6 +1002,7 @@ mod tests {
                 route_id: "route".to_string(),
             }],
             relay_ip_policy: Default::default(),
+            node_routing_policies: Vec::new(),
         }
     }
 

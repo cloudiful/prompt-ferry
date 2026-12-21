@@ -580,8 +580,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
                 .ok_or_else(|| anyhow::anyhow!("the node has no forwarding hub"))?;
             let sender = remote_hello
                 .advisory_session
-                .filter(|_| remote_hello.has_database)
-                .map(|session| advisory::Sender::new(context.clone(), session));
+                .map(|session| advisory::Sender::new(context.clone(), session, remote));
             run_node_peer_session(
                 sender,
                 metrics,
@@ -739,6 +738,7 @@ mod tests {
                 version: 1,
                 keys: vec![],
                 relay_ip_policy: Default::default(),
+                node_routing_policies: Vec::new(),
             },
         )
         .await
