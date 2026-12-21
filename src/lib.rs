@@ -61,6 +61,9 @@ pub mod web_assets_server;
 pub mod worker;
 pub mod worker_admin;
 
+#[cfg(windows)]
+pub mod windows_service;
+
 pub use bridge::crypto as bridge_crypto;
 pub use bridge::protocol;
 pub use bridge::wire as bridge_wire;

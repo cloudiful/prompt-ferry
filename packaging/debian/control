@@ -1,0 +1,13 @@
+Package: @PACKAGE@
+Version: @VERSION@
+Architecture: @ARCHITECTURE@
+Maintainer: Cloudiful <bunnies-spender.0h@icloud.com>
+Installed-Size: @INSTALLED_SIZE@
+Section: net
+Priority: optional
+Homepage: https://github.com/cloudiful/prompt-ferry
+Depends: adduser, libc6 (>= 2.39), libgcc-s1, ca-certificates, init-system-helpers
+Description: OpenAI-compatible peer node gateway for upstream ferrying
+ Prompt Ferry serves an OpenAI-compatible API and admin interface from a
+ single node, executing requests locally or forwarding them to a database
+ node. This package installs the prompt-ferry binary and a systemd service.
