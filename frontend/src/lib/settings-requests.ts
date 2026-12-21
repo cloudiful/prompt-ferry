@@ -490,8 +490,11 @@ export function useSettingsRequests() {
     } finally {
       savingRef.current[formKey] = false
       inFlightRef.current[formKey] = ''
-      if (isRetired()) return
-      if (queuedRef.current[formKey] && !waitingRef.current[formKey]) {
+      if (
+        !isRetired() &&
+        queuedRef.current[formKey] &&
+        !waitingRef.current[formKey]
+      ) {
         queuedRef.current[formKey] = false
         void flush(formKey)
       }
