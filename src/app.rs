@@ -46,16 +46,27 @@ fn logging_layer(level: &str) -> impl Layer<Registry> + Send + Sync {
         }))
 }
 
-#[tokio::main]
-pub async fn run() -> anyhow::Result<()> {
-    run_cli().await
+pub fn run() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    #[cfg(windows)]
+    if matches!(cli.command, Some(Command::WindowsService)) {
+        return crate::windows_service::run();
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run_cli_with(cli))
 }
 
 pub async fn run_cli() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    run_cli_with(cli).await
+}
+
+async fn run_cli_with(cli: Cli) -> anyhow::Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("failed to install rustls crypto provider");
-    let cli = Cli::parse();
 
     // The repository `.env` is read as data before any configuration is read,
     // so a plain `prompt-ferry` picks up local values without a shell
@@ -92,6 +103,10 @@ async fn run_component(command: Command) -> anyhow::Result<()> {
                 crate::maintenance::export_config::run_export_config(args).await
             }
         },
+        #[cfg(windows)]
+        Command::WindowsService => {
+            anyhow::bail!("windows service must be started by the service control manager")
+        }
     }
 }
 
@@ -104,7 +119,7 @@ fn log_dotenv(path: Option<&Path>) {
     }
 }
 
-fn init_logging(level: &str) {
+pub(crate) fn init_logging(level: &str) {
     // The level is embedded in the default filter so `RUST_LOG` still wins for
     // ordinary targets; the OAuth deny filter is applied on top of it and can
     // never be re-enabled from the environment.

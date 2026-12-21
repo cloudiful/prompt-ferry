@@ -1,0 +1,46 @@
+#!/bin/sh
+set -e
+
+configured() {
+    [ -f /etc/prompt-ferry/config.toml ] && grep -Eq '^[[:space:]]*master_secret[[:space:]]*=[[:space:]]*("[^"[:space:]]|'\''[^'\''[:space:]]|[^"'\''[:space:]])' /etc/prompt-ferry/config.toml
+}
+
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    if ! getent group prompt-ferry >/dev/null; then
+        addgroup --system prompt-ferry
+    fi
+    if ! getent passwd prompt-ferry >/dev/null; then
+        adduser --system --ingroup prompt-ferry --home /var/lib/prompt-ferry --no-create-home --shell /usr/sbin/nologin prompt-ferry
+    fi
+    install -d -o root -g prompt-ferry -m 0750 /etc/prompt-ferry
+    install -d -o prompt-ferry -g prompt-ferry -m 0750 /var/lib/prompt-ferry
+
+    deb-systemd-helper unmask 'prompt-ferry.service' >/dev/null || true
+    if deb-systemd-helper --quiet was-enabled 'prompt-ferry.service'; then
+        deb-systemd-helper enable 'prompt-ferry.service' >/dev/null || true
+    else
+        deb-systemd-helper update-state 'prompt-ferry.service' >/dev/null || true
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        if configured; then
+            if [ -n "$2" ]; then
+                _dh_action=restart
+            else
+                _dh_action=start
+            fi
+            deb-systemd-invoke "$_dh_action" 'prompt-ferry.service' >/dev/null || true
+        fi
+    fi
+fi
+
+if [ "$1" = "configure" ] && ! configured; then
+    printf '%s\n' \
+        "prompt-ferry was installed but not started: /etc/prompt-ferry/config.toml does not define master_secret." \
+        "Create the file as root:prompt-ferry with mode 0640 and a master_secret value containing standard Base64 of exactly 32 bytes." \
+        "Leave database_url empty to run as a passive edge node; a PostgreSQL database_url is optional." \
+        "For an existing cluster, reuse the same master_secret as the other nodes." \
+        "Generate a secret with: head -c 32 /dev/urandom | base64" \
+        "Start the service with: systemctl start prompt-ferry.service" >&2
+fi

@@ -100,3 +100,6 @@ totp-rs = { version = "6.0.0", default-features = false, features = ["std", "gen
 
 [dev-dependencies]
 proptest = "1.12.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8.1"

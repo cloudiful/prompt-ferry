@@ -14,7 +14,7 @@ jobs:
   release:
     uses: actions/workflows/.forgejo/workflows/rust-release.yml@main
     with:
-      release_manifest: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-gnu","suffix":"linux-amd64"},{"key":"aarch64-apple-darwin","suffix":"macos-arm64"},{"key":"x86_64-pc-windows-msvc","suffix":"windows-amd64.exe"}],"sources":["Cargo.toml","frontend/package.json"],"releaseNotes":false}'
+      release_manifest: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-gnu","suffix":"linux-amd64"},{"key":"aarch64-apple-darwin","suffix":"macos-arm64"},{"key":"x86_64-pc-windows-msvc","suffix":"windows-amd64.exe"}],"sources":["Cargo.toml","frontend/package.json"],"releaseNotes":false,"packages":{"debian":true,"windows":true}}'
       package: prompt-ferry
       binary: prompt-ferry
       openapi_binary: export-openapi

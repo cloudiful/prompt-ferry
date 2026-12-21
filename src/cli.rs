@@ -28,6 +28,9 @@ pub enum Command {
     Cert(CertCommand),
     #[command(subcommand)]
     Maintenance(MaintenanceCommand),
+    #[cfg(windows)]
+    #[command(name = "windows-service", hide = true)]
+    WindowsService,
 }
 
 /// Options of the default node startup.
