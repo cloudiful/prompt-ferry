@@ -1,5 +1,6 @@
 mod client;
 pub(crate) mod pinning;
+pub(super) mod pool;
 mod profile;
 pub(crate) mod proxy;
 mod token_selection;
@@ -211,7 +212,7 @@ pub(super) async fn call_with_storage(
             }
         }
     };
-    profile::measure(server, &request, timeout, call).await
+    profile::measure(server, &request, timeout, Box::pin(call)).await
 }
 
 pub(super) async fn connect(
@@ -248,6 +249,9 @@ fn retryable_status(err: &anyhow::Error) -> Option<StatusCode> {
 
 /// The upstream HTTP status a transport error names, when it names one.
 fn transport_status(err: &anyhow::Error) -> Option<StatusCode> {
+    if let Some(shared) = err.downcast_ref::<std::sync::Arc<anyhow::Error>>() {
+        return transport_status(shared);
+    }
     if let Some(service_err) = err.downcast_ref::<rmcp::service::ServiceError>() {
         return match service_err {
             rmcp::service::ServiceError::TransportSend(transport_err) => transport_err
@@ -369,6 +373,9 @@ fn record_tool_failure(
 
 /// The safe failure kind of a tool call that returned no value.
 fn call_failure(error: &anyhow::Error) -> call_record::McpCallFailure {
+    if let Some(shared) = error.downcast_ref::<std::sync::Arc<anyhow::Error>>() {
+        return call_failure(shared);
+    }
     // A JSON-RPC error keeps only its numeric code; the transport failure
     // keeps only its HTTP status.
     if let Some(rmcp::service::ServiceError::McpError(data)) =

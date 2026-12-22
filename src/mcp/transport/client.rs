@@ -53,6 +53,25 @@ pub(super) async fn call_once(
         let storage = storage.ok_or_else(|| anyhow!("MiniMax MCP requires unified storage"))?;
         return super::super::builtin::call(storage, server, &request, conversation_id).await;
     }
+    if server.transport == "http"
+        && server.effective_auth_mode() != crate::db::MCP_AUTH_MODE_OAUTH
+        && let Some(storage) = storage
+        && let Some(scope) = storage.session_scope
+        && std::env::var("PROMPT_FERRY_DISABLE_MCP_SESSION_REUSE").as_deref() != Ok("1")
+        && let Some(mut lease) =
+            storage
+                .sessions
+                .acquire(server, scope, &selected, conversation_id)?
+    {
+        let client = lease
+            .client(|| connect_inner(Some(storage), server, selected, true))
+            .await?;
+        profile::dispatch();
+        let result = dispatch(client.peer(), server, request).await;
+        profile::closing(result.is_err());
+        lease.finish(&result);
+        return result;
+    }
     let client = connect_with_selected(storage, server, selected).await?;
     profile::dispatch();
     let result = dispatch(client.peer(), server, request).await;
@@ -70,6 +89,15 @@ pub(super) async fn connect_with_selected(
     server: &McpServer,
     selected: SelectedToken,
 ) -> anyhow::Result<rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::ClientConfig>> {
+    connect_inner(storage, server, selected, false).await
+}
+
+async fn connect_inner(
+    storage: Option<&super::super::McpRuntimeStorage>,
+    server: &McpServer,
+    selected: SelectedToken,
+    pooled: bool,
+) -> anyhow::Result<rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::ClientConfig>> {
     match server.transport.as_str() {
         "http" => {
             // Issue #368 Phase E + #375 Phase F: `StreamableHttpClientTransportConfig`
@@ -83,7 +111,10 @@ pub(super) async fn connect_with_selected(
             // `Err` fails closed without silent direct fallback.
             // `stdio`/`builtin_minimax` never reach here, so they stay direct
             // by construction.
-            let config = http_transport_config(server, selected)?;
+            let mut config = http_transport_config(server, selected)?;
+            if pooled {
+                config.reinit_on_expired_session = false;
+            }
             let upstream_url = server.url.as_deref().unwrap_or_default();
             // Personal OAuth requires the pinned, proxy-free path: a proxy
             // would move DNS away from the validated addresses and could
