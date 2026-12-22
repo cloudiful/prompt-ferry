@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { FormField } from '@cloudiful/ui/form'
+import { SettingsFieldRow as SharedRow } from '@cloudiful/ui/form'
 import { Info } from 'lucide-react'
 import { Button } from '@cloudiful/ui/controls'
 import {
@@ -22,23 +22,12 @@ export function SettingsFieldRow({
   label,
   htmlFor,
 }: SettingsFieldRowProps) {
-  if (htmlFor && !hint)
-    return (
-      <FormField layout="row" label={label} htmlFor={htmlFor}>
-        <div className="w-full">{children}</div>
-      </FormField>
-    )
   return (
-    <div className="grid min-w-0 gap-1 md:grid-cols-[9rem_minmax(0,1fr)] md:items-center">
-      <div className="flex min-w-0 items-center gap-1">
-        {htmlFor ? (
-          <label className="text-xs font-medium" htmlFor={htmlFor}>
-            {label}
-          </label>
-        ) : (
-          <span className="text-xs font-medium">{label}</span>
-        )}
-        {hint ? (
+    <SharedRow
+      htmlFor={htmlFor}
+      label={label}
+      labelAction={
+        hint ? (
           <TooltipProvider delayDuration={250}>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -54,9 +43,10 @@ export function SettingsFieldRow({
               <TooltipContent>{hint}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-        ) : null}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </div>
+        ) : null
+      }
+    >
+      <div className="min-w-0 w-full">{children}</div>
+    </SharedRow>
   )
 }

@@ -7,6 +7,7 @@ import {
   type ComponentProps,
 } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { AuthorizedApps, ClientIdentity } from '@cloudiful/ui/auth'
 import { Badge, Button, Checkbox, Input } from '@cloudiful/ui/controls'
 import { EmptyState, ErrorState } from '@cloudiful/ui/feedback'
 import {
@@ -237,7 +238,7 @@ function GrantRowMenu({
   handlers: GrantHandlers
 }) {
   return (
-    <ContextMenu>
+    <ContextMenu modal={false}>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
       <ContextMenuPortal>
         <ContextMenuContent data-theme="dark">
@@ -266,7 +267,7 @@ function GrantMenuTrigger({
     return registerTrigger(grant.id, triggerRef.current)
   }, [grant.id, registerTrigger])
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <MenuTriggerButton
           aria-label={`${t('actions')} ${grant.client_name}`}
@@ -783,19 +784,10 @@ export function McpGrantsPage() {
       cell: ({ row }) => {
         const source = grantSourceHost(row.original)
         return (
-          <div className="grid min-w-0 gap-0.5">
-            <span className="break-words font-medium">
-              <bdi>{row.original.client_name}</bdi>
-            </span>
-            {source && (
-              <span
-                className="break-all text-xs text-muted-foreground"
-                dir="ltr"
-              >
-                {source}
-              </span>
-            )}
-          </div>
+          <ClientIdentity
+            name={row.original.client_name}
+            host={source ?? undefined}
+          />
         )
       },
     },
@@ -829,8 +821,9 @@ export function McpGrantsPage() {
   ]
 
   return (
-    <section className="grid min-w-0 gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <AuthorizedApps
+      label={t('grantList')}
+      filters={
         <Input
           aria-label={t('grantSearchPlaceholder')}
           className="min-w-48 flex-1 sm:max-w-xs"
@@ -843,33 +836,38 @@ export function McpGrantsPage() {
           type="search"
           value={search}
         />
-        {selectedIds.length > 0 && (
+      }
+      actions={
+        <>
+          {selectedIds.length > 0 && (
+            <Button
+              disabled={bulkPending}
+              onClick={() => {
+                returnFocusRef.current = focusBulkTrigger
+                remove.reset()
+                setRevokeTargets(
+                  grants.filter((grant) => selectedIds.includes(grant.id)),
+                )
+              }}
+              ref={bulkRevokeRef}
+              type="button"
+              variant="outline"
+            >
+              {t('grantRevokeSelected')}
+            </Button>
+          )}
           <Button
-            disabled={bulkPending}
-            onClick={() => {
-              returnFocusRef.current = focusBulkTrigger
-              remove.reset()
-              setRevokeTargets(
-                grants.filter((grant) => selectedIds.includes(grant.id)),
-              )
-            }}
-            ref={bulkRevokeRef}
+            disabled={list.isFetching}
+            loading={list.isFetching && !list.isPending}
+            onClick={() => list.refetch()}
             type="button"
             variant="outline"
           >
-            {t('grantRevokeSelected')}
+            {t(list.isError ? 'retry' : 'refresh')}
           </Button>
-        )}
-        <Button
-          disabled={list.isFetching}
-          loading={list.isFetching && !list.isPending}
-          onClick={() => list.refetch()}
-          type="button"
-          variant="outline"
-        >
-          {t(list.isError ? 'retry' : 'refresh')}
-        </Button>
-      </div>
+        </>
+      }
+    >
       {list.isError ? (
         <ErrorState
           action={
@@ -912,17 +910,10 @@ export function McpGrantsPage() {
                       }
                     />
                     <div className="grid min-w-0 flex-1 gap-0.5">
-                      <span className="break-words font-medium">
-                        <bdi>{grant.client_name}</bdi>
-                      </span>
-                      {grantSourceHost(grant) && (
-                        <span
-                          className="break-all text-xs text-muted-foreground"
-                          dir="ltr"
-                        >
-                          {grantSourceHost(grant)}
-                        </span>
-                      )}
+                      <ClientIdentity
+                        name={grant.client_name}
+                        host={grantSourceHost(grant) ?? undefined}
+                      />
                       <span className="text-xs text-muted-foreground">
                         {t('grantAuthorizedAt')}:{' '}
                         {grantTime(grant.authorized_at, locale)}
@@ -999,6 +990,6 @@ export function McpGrantsPage() {
         ))}
         {remove.isError && <p role="alert">{t('grantError')}</p>}
       </ConfirmDialog>
-    </section>
+    </AuthorizedApps>
   )
 }
