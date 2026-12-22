@@ -1238,6 +1238,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/McpTestResponse'
+  /api/v1/admin/mcp-servers/{server_id}/usage:
+    get:
+      tags:
+      - mcp
+      operationId: get_mcp_provider_usage
+      parameters:
+      - name: server_id
+        in: path
+        description: MCP server ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: MCP provider usage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpProviderUsageResponse'
   /api/v1/admin/model-catalog-overrides:
     get:
       tags:
@@ -5366,6 +5386,7 @@ components:
       required:
       - id
       - display_name
+      - oauth_scopes
       - auth
       - unit
       - provider_balance_supported
@@ -5382,11 +5403,104 @@ components:
           type: string
         id:
           type: string
+        oauth_scopes:
+          type: array
+          items:
+            type: string
+        oauth_url:
+          type:
+          - string
+          - 'null'
         provider_balance_supported:
           type: boolean
         unit:
           type: string
           description: 'Usage unit used by quota groups and usage views: `requests`/`credits`.'
+    McpProviderUsageResponse:
+      type: object
+      required:
+      - server_id
+      - provider_kind
+      - auth_mode
+      - updated_at
+      - mode
+      - slots
+      properties:
+        auth_mode:
+          type: string
+        dashboard_url:
+          type:
+          - string
+          - 'null'
+        local_request_count:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        mode:
+          type: string
+        provider_kind:
+          type: string
+        server_id:
+          type: string
+          format: uuid
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/McpProviderUsageSlot'
+        unit:
+          type:
+          - string
+          - 'null'
+        updated_at:
+          type: string
+          format: date-time
+    McpProviderUsageSlot:
+      type: object
+      required:
+      - slot
+      - label
+      - status
+      - retryable
+      properties:
+        error_code:
+          type:
+          - string
+          - 'null'
+        included_in_plan:
+          type:
+          - number
+          - 'null'
+          format: double
+        label:
+          type: string
+        plan_credits:
+          type:
+          - number
+          - 'null'
+          format: double
+        remaining_credits:
+          type:
+          - number
+          - 'null'
+          format: double
+        requests:
+          type:
+          - number
+          - 'null'
+          format: double
+        resets_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        retryable:
+          type: boolean
+        slot:
+          type: integer
+          format: int32
+        status:
+          type: string
     McpServer:
       type: object
       description: |-
@@ -8030,6 +8144,15 @@ components:
           type:
           - string
           - 'null'
+        mcp_provider_cost_usd:
+          type:
+          - string
+          - 'null'
+        mcp_provider_usage_count:
+          type:
+          - integer
+          - 'null'
+          format: int64
         mcp_server_id:
           type:
           - string
@@ -8421,6 +8544,15 @@ components:
           type:
           - string
           - 'null'
+        mcp_provider_cost_usd:
+          type:
+          - string
+          - 'null'
+        mcp_provider_usage_count:
+          type:
+          - integer
+          - 'null'
+          format: int64
         mcp_server_id:
           type:
           - string

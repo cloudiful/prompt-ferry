@@ -83,6 +83,9 @@ export const mcpMessages = {
     minimaxManaged: 'MiniMax Token Plan',
     minimaxManagedHint:
       '密钥和区域由绑定的 MiniMax 上游管理。此 MCP 暴露 web_search 和 understand_image。',
+    deepseekManaged: 'DeepSeek',
+    deepseekManagedHint:
+      '密钥由绑定的 DeepSeek 上游管理。此 MCP 仅暴露 web_search。',
     refreshCatalog: '刷新目录',
     toolFilterMode: '工具过滤模式',
     toolFilterModeBlacklist: '黑名单',
@@ -107,7 +110,7 @@ export const mcpMessages = {
     authModeBearer: 'Bearer',
     authModeBasic: 'Basic',
     authModeOAuth: 'OAuth（个人）',
-    oauthHint: '仅个人 HTTP 服务的只读 MCP 授权；需先保存节点再连接。',
+    oauthHint: '仅用于个人 HTTP 服务的 OAuth 授权；需先保存节点再连接。',
     oauthConnect: '连接',
     oauthReconnect: '重新连接',
     oauthDisconnect: '断开',
@@ -130,6 +133,42 @@ export const mcpMessages = {
     basicPasswordPlaceholder: 'password',
     mcpProxyUrlHint:
       '可选单行代理，支持 http/https/socks5/socks5h；留空继承环境代理。已保存代理直接保存会保留，仅清除或选择直连并保存才会移除。',
+    mcpProviderUsageAction: '查看官方用量',
+    mcpProviderUsageTitle: '官方用量',
+    mcpProviderUsageRefresh: '刷新用量',
+    mcpProviderUsageLoading: '正在读取用量',
+    mcpProviderUsageError: '用量读取失败，请重试。',
+    mcpProviderUsageRetry: '重试用量读取',
+    mcpProviderUsageUnavailable: '此服务没有可用的官方用量来源。',
+    mcpProviderUsageNoEnabledKeys: '没有启用的 API 密钥槽位，无法读取官方用量。',
+    mcpProviderUsageOAuthHint:
+      'OAuth 令牌仅用于 MCP 资源，不会发送到 REST 用量接口。下方仅显示本地请求记录，完整额度请前往官方控制台。',
+    mcpProviderUsageLocalCalls: '本地调用记录',
+    mcpProviderUsageDashboard: '官方控制台',
+    mcpProviderUsageOpenDashboard: '打开官方控制台',
+    mcpProviderUsageSlot: '密钥槽位 {label}',
+    mcpProviderUsageRemainingCredits: '剩余额度',
+    mcpProviderUsagePlanCredits: '套餐额度',
+    mcpProviderUsageMonthlyRequests: '本月请求数',
+    mcpProviderUsageIncludedInPlan: '包含在套餐内',
+    mcpProviderUsageResetsAt: '重置时间',
+    mcpProviderUsageContext7Note:
+      '仅显示 Context7 会员月度用量，不推断硬性上限，也不汇总团队数据。',
+    mcpProviderUsageFirecrawlNote:
+      '按密钥槽位显示 Firecrawl 官方额度，不跨槽位合并共享团队余额。',
+    mcpProviderUsageErrorTimeout: '请求超时',
+    mcpProviderUsageErrorUnauthorized: '密钥未授权或无效',
+    mcpProviderUsageErrorRateLimited: '请求被限流',
+    mcpProviderUsageErrorUpstream: '上游服务错误',
+    mcpProviderUsageErrorInvalid: '上游响应无效',
+    mcpProviderUsageErrorConfiguration: '代理或服务配置无效',
+    mcpProviderUsageErrorRequest: '用量请求失败',
+    mcpProviderUsageSlotRetryHint: '可重试',
+    mcpTimeout: '请求超时',
+    mcpTimeoutHint:
+      '单次请求超时（毫秒，100–300000）。Firecrawl 默认 300000，其他预设默认 30000；编辑已保存服务时保留原值，除非显式修改。',
+    mcpTimeoutUnit: '毫秒',
+    mcpTimeoutInvalid: '超时必须是 100 到 300000 之间的整数毫秒。',
   },
   'en-US': {
     allowedTools: 'Allowed tools',
@@ -219,6 +258,9 @@ export const mcpMessages = {
     minimaxManaged: 'MiniMax Token Plan',
     minimaxManagedHint:
       'Keys and region are managed by the linked MiniMax endpoint. This MCP exposes web_search and understand_image.',
+    deepseekManaged: 'DeepSeek',
+    deepseekManagedHint:
+      'Keys are managed by the linked DeepSeek endpoint. This MCP exposes only web_search.',
     refreshCatalog: 'Refresh catalog',
     toolFilterMode: 'Tool filter mode',
     toolFilterModeBlacklist: 'Blacklist',
@@ -244,7 +286,7 @@ export const mcpMessages = {
     authModeBasic: 'Basic',
     authModeOAuth: 'OAuth (personal)',
     oauthHint:
-      'Read-only MCP access for a personal HTTP server; save the node before connecting.',
+      'OAuth authorization for a personal HTTP server; save the node before connecting.',
     oauthConnect: 'Connect',
     oauthReconnect: 'Reconnect',
     oauthDisconnect: 'Disconnect',
@@ -269,5 +311,43 @@ export const mcpMessages = {
     basicPasswordPlaceholder: 'password',
     mcpProxyUrlHint:
       'Optional per-row proxy (http/https/socks5/socks5h). Empty inherits the environment proxy. Saving without changes keeps the stored proxy; only Clear or Direct + Save removes it.',
+    mcpProviderUsageAction: 'View provider usage',
+    mcpProviderUsageTitle: 'Provider usage',
+    mcpProviderUsageRefresh: 'Refresh usage',
+    mcpProviderUsageLoading: 'Loading usage',
+    mcpProviderUsageError: 'Could not load provider usage. Retry to try again.',
+    mcpProviderUsageRetry: 'Retry usage',
+    mcpProviderUsageUnavailable:
+      'This server has no available official usage source.',
+    mcpProviderUsageNoEnabledKeys:
+      'No enabled API key slots are available for usage lookup.',
+    mcpProviderUsageOAuthHint:
+      'OAuth tokens are scoped to the MCP resource and are never sent to a REST usage endpoint. Only local request records are shown below; check the official dashboard for full balances.',
+    mcpProviderUsageLocalCalls: 'Local call records',
+    mcpProviderUsageDashboard: 'Official dashboard',
+    mcpProviderUsageOpenDashboard: 'Open official dashboard',
+    mcpProviderUsageSlot: 'Key slot {label}',
+    mcpProviderUsageRemainingCredits: 'Remaining credits',
+    mcpProviderUsagePlanCredits: 'Plan credits',
+    mcpProviderUsageMonthlyRequests: 'Monthly requests',
+    mcpProviderUsageIncludedInPlan: 'Included in plan',
+    mcpProviderUsageResetsAt: 'Resets at',
+    mcpProviderUsageContext7Note:
+      'Shows monthly Context7 member usage only. No hard cap is inferred and team data is not aggregated.',
+    mcpProviderUsageFirecrawlNote:
+      'Shows Firecrawl official credits per key slot without aggregating shared team balances across slots.',
+    mcpProviderUsageErrorTimeout: 'Request timed out',
+    mcpProviderUsageErrorUnauthorized: 'Key is unauthorized or invalid',
+    mcpProviderUsageErrorRateLimited: 'Request was rate limited',
+    mcpProviderUsageErrorUpstream: 'Upstream service error',
+    mcpProviderUsageErrorInvalid: 'Invalid upstream response',
+    mcpProviderUsageErrorConfiguration: 'Invalid proxy or server configuration',
+    mcpProviderUsageErrorRequest: 'Usage request failed',
+    mcpProviderUsageSlotRetryHint: 'Retryable',
+    mcpTimeout: 'Request timeout',
+    mcpTimeoutHint:
+      'Per-request timeout in milliseconds (100–300000). Firecrawl defaults to 300000 and other presets to 30000; editing a saved server keeps its existing value unless you change it.',
+    mcpTimeoutUnit: 'ms',
+    mcpTimeoutInvalid: 'Timeout must be a whole number of milliseconds from 100 to 300000.',
   },
 } as const

@@ -513,10 +513,12 @@ pub(super) fn validate_mcp_provider(
     // non-MiniMax endpoints when persisting). CommandCode, OpencodeGo and
     // OpenRouter follow the generic path: they may be created with
     // mcp_enabled=false but never gain the MiniMax builtin MCP privilege.
-    if mcp_enabled.unwrap_or(provider == db::EndpointProvider::Minimax)
-        && provider != db::EndpointProvider::Minimax
-    {
-        return Err("MCP exposure requires a MiniMax endpoint");
+    let eligible = matches!(
+        provider,
+        db::EndpointProvider::Minimax | db::EndpointProvider::DeepSeek
+    );
+    if mcp_enabled.unwrap_or(provider == db::EndpointProvider::Minimax) && !eligible {
+        return Err("MCP exposure requires a MiniMax or DeepSeek endpoint");
     }
     Ok(())
 }

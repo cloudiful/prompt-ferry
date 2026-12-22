@@ -48,7 +48,12 @@ import { TablePagination } from '@/components/shared/TablePagination'
 import { Switch } from '@/components/ui/switch'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
-import { mcpAccessAddress, mcpActionKey, mcpTestKey } from '@/lib/mcp'
+import {
+  mcpAccessAddress,
+  mcpActionKey,
+  mcpProviderUsageSupported,
+  mcpTestKey,
+} from '@/lib/mcp'
 import { useNotifier } from '@/lib/notifier'
 import {
   STANDARD_PAGE_SIZE_OPTIONS,
@@ -70,6 +75,7 @@ type McpTableProps = {
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (server: McpServer, surface: TestResultSurface) => void
   onToggle: (server: McpServer) => void
+  onUsage?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onViewTools: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   openResultKey: string | null
   pendingActions: Readonly<Record<string, string>>
@@ -87,6 +93,7 @@ type McpMenuValue = {
   onResultOpenChange: (key: string, open: boolean) => void
   onTest: (server: McpServer, surface: TestResultSurface) => void
   onToggle: (server: McpServer) => void
+  onUsage?: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   onViewTools: (server: McpServer, trigger?: HTMLButtonElement | null) => void
   openResultKey: string | null
   pendingActions: Readonly<Record<string, string>>
@@ -121,10 +128,13 @@ function serverAccess(server: McpServer, me: MeResponse | null) {
     (server.scope === 'user'
       ? server.owner_user_id === me.user_id
       : server.owner_user_id == null)
+  const personal = server.scope === 'user' || server.owner_user_id != null
+  const canManageCredentials = personal ? owner : me?.is_admin === true
   return {
     callable,
     configure: me?.is_admin === true && (server.owner_user_id == null || owner),
     oauth: owner && server.scope === 'user' && server.auth_mode === 'oauth',
+    usage: canManageCredentials && mcpProviderUsageSupported(server),
   }
 }
 
@@ -151,7 +161,7 @@ function McpMenuItems({
   const catalogBusy = catalogAction !== undefined
   const Separator =
     Item === ContextMenuItem ? ContextMenuSeparator : DropdownMenuSeparator
-  const { callable, configure, oauth } = useServerAccess(item.server)
+  const { callable, configure, oauth, usage } = useServerAccess(item.server)
   const address = mcpAccessAddress(window.location.origin, item.name)
 
   async function copyAccessAddress(): Promise<void> {
@@ -183,7 +193,7 @@ function McpMenuItems({
           </Item>
         </>
       ) : null}
-      {callable && (configure || oauth) ? <Separator /> : null}
+      {callable && (configure || oauth || usage) ? <Separator /> : null}
       {configure && (
         <>
           <Item
@@ -238,6 +248,17 @@ function McpMenuItems({
           {menu.t('oauthManage')}
         </Item>
       ) : null}
+      {usage ? (
+        <Item
+          disabled={Boolean(action)}
+          onSelect={() =>
+            menu.onUsage?.(item.server, menu.getTrigger(item.server_id))
+          }
+        >
+          <Activity aria-hidden="true" className="size-4" />
+          {menu.t('mcpProviderUsageAction')}
+        </Item>
+      ) : null}
       {configure && (
         <>
           <Separator />
@@ -272,7 +293,8 @@ function McpRowMenu({
   surface?: TestResultSurface
 }) {
   const access = useServerAccess(item.server)
-  if (!access.callable && !access.configure && !access.oauth) return children
+  if (!access.callable && !access.configure && !access.oauth && !access.usage)
+    return children
   return (
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
@@ -432,7 +454,8 @@ function McpStatusCell({ cell }: { cell: McpCell }) {
 
 function McpActionsCell({ cell }: { cell: McpCell }) {
   const access = useServerAccess(cell.row.original.server)
-  if (!access.callable && !access.configure && !access.oauth) return null
+  if (!access.callable && !access.configure && !access.oauth && !access.usage)
+    return null
   return (
     <div className="flex justify-end">
       <McpMenuTrigger item={cell.row.original} />
@@ -443,7 +466,8 @@ function McpActionsCell({ cell }: { cell: McpCell }) {
 function McpCard({ item }: { item: McpServerListItemView }) {
   const menu = useMcpMenu()
   const access = useServerAccess(item.server)
-  const showMenuTrigger = access.callable || access.configure || access.oauth
+  const showMenuTrigger =
+    access.callable || access.configure || access.oauth || access.usage
   return (
     <McpRowMenu item={item} surface="mobile">
       <article
@@ -523,6 +547,7 @@ export function McpTable({
   onResultOpenChange,
   onTest,
   onToggle,
+  onUsage,
   onViewTools,
   openResultKey,
   pendingActions,
@@ -558,7 +583,7 @@ export function McpTable({
   }, [])
   const showActions = items.some((item) => {
     const access = serverAccess(item.server, me)
-    return access.callable || access.configure || access.oauth
+    return access.callable || access.configure || access.oauth || access.usage
   })
 
   const menuValue: McpMenuValue = {
@@ -571,6 +596,7 @@ export function McpTable({
     onResultOpenChange,
     onTest,
     onToggle,
+    onUsage,
     onViewTools,
     openResultKey,
     pendingActions,

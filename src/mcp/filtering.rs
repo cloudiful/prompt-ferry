@@ -29,6 +29,20 @@ pub(super) async fn call_server_filtered(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    if !provider_allows_service_items(server)
+        && !matches!(
+            method.as_str(),
+            "tools/list" | "tools/call" | "initialize" | "notifications/initialized"
+        )
+    {
+        return Ok(json_error_value(id, -32602, "method is not allowed"));
+    }
+    if method == "tools/call"
+        && let Some(name) = request.pointer("/params/name").and_then(Value::as_str)
+        && !provider_allows_tool(server, name)
+    {
+        return Ok(json_error_value(id, -32602, "tool is not allowed"));
+    }
     if let Some(grant) = grant {
         if !grant.allows_server(server.server_id) {
             return Ok(json_error_value(id, -32602, "server is not allowed"));
@@ -83,7 +97,19 @@ pub(super) async fn call_server_filtered(
     Ok(response)
 }
 
+pub(super) fn provider_allows_tool(server: &McpServer, name: &str) -> bool {
+    crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref())
+        .is_none_or(|allowlist| allowlist.contains(&name))
+}
+
+pub(super) fn provider_allows_service_items(server: &McpServer) -> bool {
+    crate::db::mcp_provider_allows_service_items(server.provider_kind.as_deref())
+}
+
 pub(super) fn is_tool_allowed(server: &McpServer, name: &str) -> bool {
+    if !provider_allows_tool(server, name) {
+        return false;
+    }
     match server.tool_filter_mode.as_str() {
         "whitelist" => string_set(&server.allowed_tools).contains(name),
         _ => !string_set(&server.disabled_tools).contains(name),

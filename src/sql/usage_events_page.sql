@@ -106,6 +106,8 @@ SELECT
     rr.abort_response_started,
     rr.failure_family,
     rr.mcp_bearer_token_slot,
+    rr.mcp_provider_usage_count,
+    rr.mcp_provider_cost_usd::TEXT AS mcp_provider_cost_usd,
     rr.route_selection_reason,
     rr.created_at
 FROM request_records rr

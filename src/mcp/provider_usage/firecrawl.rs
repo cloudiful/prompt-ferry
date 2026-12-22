@@ -20,7 +20,9 @@ pub enum ProviderBalanceError {
     Http { status: Option<u16> },
     UnsuccessfulResponse,
     MissingRemainingCredits,
+    MissingMemberRequests,
     MalformedBody,
+    Configuration,
     Persistence,
 }
 
@@ -49,8 +51,17 @@ impl std::fmt::Display for ProviderBalanceError {
                     "provider balance response is missing remainingCredits"
                 )
             }
+            Self::MissingMemberRequests => {
+                write!(
+                    formatter,
+                    "provider usage response is missing member.requests"
+                )
+            }
             Self::MalformedBody => {
                 write!(formatter, "provider balance response could not be parsed")
+            }
+            Self::Configuration => {
+                write!(formatter, "provider usage client could not be configured")
             }
             Self::Persistence => write!(formatter, "provider balance could not be persisted"),
         }
@@ -97,7 +108,7 @@ pub fn parse_firecrawl_credit_usage(body: &str) -> Result<ProviderBalance, Provi
 
 /// `billingPeriodEnd` is documented as an RFC3339 timestamp, but tolerate the
 /// epoch (seconds or milliseconds) shape some deployments return.
-fn parse_reset_at(value: &Value) -> Option<DateTime<Utc>> {
+pub(super) fn parse_reset_at(value: &Value) -> Option<DateTime<Utc>> {
     if let Some(text) = value.as_str() {
         return DateTime::parse_from_rfc3339(text)
             .ok()
@@ -136,27 +147,30 @@ fn build_pooled_client(validated_proxy: &str) -> Result<reqwest::Client, String>
         .map_err(|_| format!("invalid proxy {redacted}: unsupported proxy URL"))?;
     reqwest::Client::builder()
         .timeout(FIRECRAWL_BALANCE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .proxy(proxy)
         .build()
         .map_err(|_| format!("invalid proxy {redacted}: failed to build proxy client"))
 }
 
-/// Pooled balance client for an optional endpoint proxy. `None`/empty means
-/// direct with the same timeout. The host is always the fixed Firecrawl
-/// balance host so callers only pass the proxy.
-pub fn pooled_client_for_proxy(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+pub(super) fn build_direct_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "failed to build provider usage client".to_string())
+}
+
+pub(super) fn pooled_client_for_url(
+    proxy_url: Option<&str>,
+    url: &str,
+) -> Result<reqwest::Client, String> {
     let Some(raw) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(reqwest::Client::builder()
-            .timeout(FIRECRAWL_BALANCE_TIMEOUT)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new()));
+        return build_direct_client(FIRECRAWL_BALANCE_TIMEOUT);
     };
     let validated =
         crate::db::validate_outbound_proxy_url(raw).map_err(|message| message.to_string())?;
-    let key = (
-        validated.clone(),
-        crate::db::proxy_base_host(FIRECRAWL_CREDIT_USAGE_URL),
-    );
+    let key = (validated.clone(), crate::db::proxy_base_host(url));
     {
         let guard = lock_pool();
         if let Some(client) = guard.get(&key) {
@@ -166,6 +180,13 @@ pub fn pooled_client_for_proxy(proxy_url: Option<&str>) -> Result<reqwest::Clien
     let client = build_pooled_client(&validated)?;
     lock_pool().insert(key, client.clone());
     Ok(client)
+}
+
+/// Pooled balance client for an optional endpoint proxy. `None`/empty means
+/// direct with the same timeout. The host is always the fixed Firecrawl
+/// balance host so callers only pass the proxy.
+pub fn pooled_client_for_proxy(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    pooled_client_for_url(proxy_url, FIRECRAWL_CREDIT_USAGE_URL)
 }
 
 /// Minimal reqwest client for the Firecrawl balance endpoint. The token is
@@ -179,7 +200,7 @@ pub fn pooled_client_for_proxy(proxy_url: Option<&str>) -> Result<reqwest::Clien
 /// `pooled_client_for_proxy` + `from_client` so the endpoint proxy applies.
 #[derive(Clone)]
 pub struct FirecrawlBalanceClient {
-    client: reqwest::Client,
+    client: Result<reqwest::Client, String>,
 }
 
 impl FirecrawlBalanceClient {
@@ -188,15 +209,13 @@ impl FirecrawlBalanceClient {
     }
 
     pub fn with_timeout(timeout: Duration) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(timeout)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self { client }
+        Self {
+            client: build_direct_client(timeout),
+        }
     }
 
     pub fn from_client(client: reqwest::Client) -> Self {
-        Self { client }
+        Self { client: Ok(client) }
     }
 
     /// Issue #375 Phase G: endpoint-proxy-aware constructor. `None`/empty
@@ -209,8 +228,11 @@ impl FirecrawlBalanceClient {
         &self,
         token: &str,
     ) -> Result<ProviderBalance, ProviderBalanceError> {
-        let response = self
+        let client = self
             .client
+            .as_ref()
+            .map_err(|_| ProviderBalanceError::Configuration)?;
+        let response = client
             .get(FIRECRAWL_CREDIT_USAGE_URL)
             .bearer_auth(token)
             .send()
@@ -230,10 +252,7 @@ impl FirecrawlBalanceClient {
                 status: Some(status.as_u16()),
             });
         }
-        let body = response
-            .text()
-            .await
-            .map_err(|_| ProviderBalanceError::MalformedBody)?;
+        let body = super::read_bounded_body(response).await?;
         parse_firecrawl_credit_usage(&body)
     }
 }

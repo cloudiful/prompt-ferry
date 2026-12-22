@@ -74,12 +74,12 @@ pub(super) async fn create_endpoint(
             let pg_endpoint = endpoint.clone().into_pg();
             if let Err(err) = state
                 .config_repository
-                .sync_minimax_mcp_server(&pg_endpoint, mcp_enabled)
+                .sync_managed_mcp_server(&pg_endpoint, mcp_enabled)
                 .await
             {
                 return internal(&state, err);
             }
-            refresh_managed_minimax_mcp(&state, pg_endpoint.endpoint_id).await;
+            refresh_managed_mcp(&state, pg_endpoint.endpoint_id, None).await;
             if let Err(err) = publish_snapshot(&state).await {
                 tracing::warn!(error = %err, "snapshot publication failed after endpoint create");
             }
@@ -118,9 +118,24 @@ pub(super) async fn update_endpoint(
         Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
         Err(err) => return internal(&state, err),
     };
-    let provider_is_minimax = body.provider == db::EndpointProvider::Minimax;
-    let mcp_enabled = if provider_is_minimax {
-        body.mcp_enabled.unwrap_or(existing.mcp_enabled)
+    let previous_managed_server_id = match state
+        .config_repository
+        .get_mcp_server_by_source_endpoint(endpoint_id)
+        .await
+    {
+        Ok(server) => server.map(|server| server.server_id),
+        Err(err) => return internal(&state, err),
+    };
+    let eligible_provider = matches!(
+        body.provider,
+        db::EndpointProvider::Minimax | db::EndpointProvider::DeepSeek
+    );
+    let mcp_enabled = if eligible_provider {
+        if body.provider == existing.provider {
+            body.mcp_enabled.unwrap_or(existing.mcp_enabled)
+        } else {
+            body.mcp_enabled.unwrap_or(false)
+        }
     } else {
         false
     };
@@ -226,12 +241,18 @@ pub(super) async fn update_endpoint(
             let pg_endpoint = endpoint.clone().into_pg();
             if let Err(err) = state
                 .config_repository
-                .sync_minimax_mcp_server(&pg_endpoint, mcp_enabled)
+                .sync_managed_mcp_server(&pg_endpoint, mcp_enabled)
                 .await
             {
+                if let Some(previous_server_id) = previous_managed_server_id {
+                    state
+                        .mcp_catalog_service
+                        .invalidate(previous_server_id)
+                        .await;
+                }
                 return internal(&state, err);
             }
-            refresh_managed_minimax_mcp(&state, pg_endpoint.endpoint_id).await;
+            refresh_managed_mcp(&state, pg_endpoint.endpoint_id, previous_managed_server_id).await;
             if let Err(err) = publish_snapshot(&state).await {
                 tracing::warn!(error = %err, "snapshot publication failed after endpoint update");
             }
@@ -271,18 +292,40 @@ fn saved_endpoint_response(
     Json(endpoint).into_response()
 }
 
-async fn refresh_managed_minimax_mcp(state: &AdminState, endpoint_id: Uuid) {
-    match state
+async fn refresh_managed_mcp(
+    state: &AdminState,
+    endpoint_id: Uuid,
+    previous_server_id: Option<Uuid>,
+) {
+    let current = match state
         .config_repository
         .get_mcp_server_by_source_endpoint(endpoint_id)
         .await
     {
-        Ok(Some(server)) if server.enabled => state.mcp_catalog_service.spawn_refresh(server),
-        Ok(Some(server)) => state.mcp_catalog_service.invalidate(server.server_id).await,
-        Ok(None) => {}
+        Ok(server) => server,
         Err(err) => {
-            tracing::warn!(error = %err, %endpoint_id, "failed to refresh managed MiniMax MCP")
+            if let Some(previous_server_id) = previous_server_id {
+                state
+                    .mcp_catalog_service
+                    .invalidate(previous_server_id)
+                    .await;
+            }
+            tracing::warn!(error = %err, %endpoint_id, "failed to refresh managed MCP");
+            return;
         }
+    };
+    if let Some(previous_server_id) = previous_server_id
+        && current.as_ref().map(|server| server.server_id) != Some(previous_server_id)
+    {
+        state
+            .mcp_catalog_service
+            .invalidate(previous_server_id)
+            .await;
+    }
+    match current {
+        Some(server) if server.enabled => state.mcp_catalog_service.spawn_refresh(server),
+        Some(server) => state.mcp_catalog_service.invalidate(server.server_id).await,
+        None => {}
     }
 }
 

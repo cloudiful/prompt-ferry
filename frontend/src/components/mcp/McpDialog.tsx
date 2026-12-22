@@ -38,7 +38,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLocale } from '@/lib/i18n'
-import { MCP_PROTOCOL_VERSION_AUTO, MCP_PROTOCOL_VERSIONS } from '@/lib/mcp'
+import {
+  defaultMcpTimeoutMs,
+  isValidMcpTimeout,
+  MCP_PROTOCOL_VERSION_AUTO,
+  MCP_PROTOCOL_VERSIONS,
+  MCP_TIMEOUT_MAX_MS,
+  MCP_TIMEOUT_MIN_MS,
+} from '@/lib/mcp'
 import { isProxyUrlValid } from '@/components/shared/ProxySettingsFields'
 
 type McpDialogProps = {
@@ -85,6 +92,9 @@ export function McpDialog({
   const { t } = useLocale()
   const idPrefix = useId()
   const [urlVisible, setUrlVisible] = useState(false)
+  const [timeoutTouched, setTimeoutTouched] = useState(
+    initialForm.server_id !== '',
+  )
   const form = useForm<
     McpForm,
     undefined,
@@ -104,8 +114,11 @@ export function McpDialog({
       onSave(value)
     },
     validators: {
-      onSubmit: ({ value }) =>
-        isProxyUrlValid(value.proxy_url) ? undefined : t('mcpProxyInvalid'),
+      onSubmit: ({ value }) => {
+        if (!isProxyUrlValid(value.proxy_url)) return t('mcpProxyInvalid')
+        if (!isValidMcpTimeout(value.timeout_ms)) return t('mcpTimeoutInvalid')
+        return undefined
+      },
     },
   })
   const values = useStore(form.store, (state) => state.values)
@@ -122,6 +135,15 @@ export function McpDialog({
     selectedProvider?.default_url != null &&
     selectedProvider.auth === 'bearer',
   )
+  const hostedOAuthAvailable = Boolean(
+    hostedPreset &&
+    selectedProvider?.oauth_url != null &&
+    values.scope === 'user',
+  )
+  const oauthAvailable = hostedPreset
+    ? hostedOAuthAvailable
+    : values.scope === 'user'
+
   const httpProviderOptions = useMemo(
     () =>
       providers.filter(
@@ -143,6 +165,7 @@ export function McpDialog({
       : t('disabledToolsPlaceholder')
   const sourceBoundAdmin = isAdmin && values.source_endpoint_id !== null
   const proxyInvalid = !isProxyUrlValid(values.proxy_url)
+  const timeoutInvalid = !isValidMcpTimeout(values.timeout_ms)
   const proxyConfigured = values.proxy_url.trim() !== ''
   const proxySavedKept = !proxyConfigured && values.has_saved_proxy_url === true
   const advancedDirty =
@@ -160,20 +183,57 @@ export function McpDialog({
       selectedProvider?.default_url != null &&
       selectedProvider.auth === 'bearer'
     ) {
-      form.setFieldValue('url', selectedProvider.default_url)
-      form.setFieldValue('auth_mode', 'bearer')
+      const nextAuthMode =
+        values.auth_mode === 'oauth' && hostedOAuthAvailable
+          ? 'oauth'
+          : 'bearer'
+      if (values.auth_mode !== nextAuthMode) {
+        form.setFieldValue('auth_mode', nextAuthMode)
+      }
+      const nextUrl =
+        nextAuthMode === 'oauth' && selectedProvider.oauth_url != null
+          ? selectedProvider.oauth_url
+          : selectedProvider.default_url
+      if (values.url !== nextUrl) {
+        form.setFieldValue('url', nextUrl)
+      }
     }
   }, [
+    hostedOAuthAvailable,
     selectedProvider?.auth,
     selectedProvider?.default_url,
+    selectedProvider?.oauth_url,
+    values.auth_mode,
     values.provider_kind,
+    values.scope,
+    values.url,
   ])
 
   function setTransport(transport: McpForm['transport']): void {
     setUrlVisible(false)
     form.setFieldValue('transport', transport)
-    if (transport !== 'builtin_minimax' && values.source_endpoint_id) {
+    if (!timeoutTouched) {
+      const nextProvider =
+        transport === 'builtin_deepseek'
+          ? 'deepseek'
+          : transport === 'builtin_minimax'
+            ? 'minimax'
+            : transport === 'http'
+              ? values.provider_kind
+              : null
+      form.setFieldValue('timeout_ms', defaultMcpTimeoutMs(nextProvider))
+    }
+    if (
+      transport !== 'builtin_minimax' &&
+      transport !== 'builtin_deepseek' &&
+      values.source_endpoint_id
+    ) {
       form.setFieldValue('source_endpoint_id', null)
+    }
+    if (transport === 'builtin_deepseek') {
+      form.setFieldValue('provider_kind', 'deepseek')
+    } else if (transport === 'builtin_minimax') {
+      form.setFieldValue('provider_kind', 'minimax')
     }
   }
 
@@ -208,6 +268,7 @@ export function McpDialog({
     scope: `${idPrefix}-scope`,
     toolFilter: `${idPrefix}-tool-filter`,
     toolFilterSection: `${idPrefix}-tool-filter-section`,
+    timeout: `${idPrefix}-timeout`,
     transport: `${idPrefix}-transport`,
     url: `${idPrefix}-url`,
   }
@@ -228,6 +289,7 @@ export function McpDialog({
               onConnect={onOAuthConnect}
               onDisconnect={onOAuthDisconnect}
               pending={oauthPending}
+              scopes={oauthServer ? undefined : selectedProvider?.oauth_scopes}
               server={oauthServer}
             />
           </DialogContent>
@@ -427,9 +489,16 @@ export function McpDialog({
                             <SelectItem value="http">HTTP MCP</SelectItem>
                             <SelectItem value="stdio">stdio</SelectItem>
                             {values.source_endpoint_id ? (
-                              <SelectItem value="builtin_minimax">
-                                {t('minimaxManaged')}
-                              </SelectItem>
+                              values.transport === 'builtin_deepseek' ||
+                              values.provider_kind === 'deepseek' ? (
+                                <SelectItem value="builtin_deepseek">
+                                  {t('deepseekManaged')}
+                                </SelectItem>
+                              ) : (
+                                <SelectItem value="builtin_minimax">
+                                  {t('minimaxManaged')}
+                                </SelectItem>
+                              )
                             ) : null}
                           </SelectContent>
                         </Select>
@@ -446,6 +515,15 @@ export function McpDialog({
                           <Select
                             onValueChange={(value) => {
                               setUrlVisible(false)
+                              if (value === 'parallel') {
+                                form.setFieldValue('http_headers_text', '{}')
+                              }
+                              if (!timeoutTouched) {
+                                form.setFieldValue(
+                                  'timeout_ms',
+                                  defaultMcpTimeoutMs(value),
+                                )
+                              }
                               field.handleChange(value)
                             }}
                             value={field.state.value || 'generic'}
@@ -545,8 +623,16 @@ export function McpDialog({
                       />
                       <span>{t('minimaxManagedHint')}</span>
                     </p>
+                  ) : values.transport === 'builtin_deepseek' ? (
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
+                      <Info
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{t('deepseekManagedHint')}</span>
+                    </p>
                   ) : null}
-                  {values.transport === 'http' && !hostedPreset ? (
+                  {values.transport === 'http' ? (
                     <Field className="md:col-span-2" label={t('authMode')}>
                       <form.Field name="auth_mode">
                         {(field) => (
@@ -564,18 +650,24 @@ export function McpDialog({
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="none">
-                                {t('authModeNone')}
-                              </SelectItem>
-                              <SelectItem value="bearer">
-                                {t('authModeBearer')}
-                              </SelectItem>
-                              <SelectItem value="basic">
-                                {t('authModeBasic')}
-                              </SelectItem>
-                              {values.transport === 'http' &&
-                              values.scope === 'user' &&
-                              !hostedPreset ? (
+                              {!hostedPreset ? (
+                                <>
+                                  <SelectItem value="none">
+                                    {t('authModeNone')}
+                                  </SelectItem>
+                                  <SelectItem value="bearer">
+                                    {t('authModeBearer')}
+                                  </SelectItem>
+                                  <SelectItem value="basic">
+                                    {t('authModeBasic')}
+                                  </SelectItem>
+                                </>
+                              ) : (
+                                <SelectItem value="bearer">
+                                  {t('authModeBearer')}
+                                </SelectItem>
+                              )}
+                              {oauthAvailable ? (
                                 <SelectItem value="oauth">
                                   {t('authModeOAuth')}
                                 </SelectItem>
@@ -594,6 +686,7 @@ export function McpDialog({
                         onConnect={onOAuthConnect}
                         onDisconnect={onOAuthDisconnect}
                         pending={oauthPending}
+                        scopes={selectedProvider?.oauth_scopes}
                         server={oauthServer}
                       />
                     </div>
@@ -662,6 +755,44 @@ export function McpDialog({
                       </Field>
                     </div>
                   ) : null}
+                  <div className="grid min-w-0 gap-1.5 md:col-span-2">
+                    <Field label={t('mcpTimeout')} hint={t('mcpTimeoutHint')}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <form.Field name="timeout_ms">
+                          {(field) => (
+                            <Input
+                              aria-label={t('mcpTimeout')}
+                              className="w-full max-w-48 tabular-nums md:text-sm"
+                              id={ids.timeout}
+                              inputMode="numeric"
+                              max={MCP_TIMEOUT_MAX_MS}
+                              min={MCP_TIMEOUT_MIN_MS}
+                              onChange={(event) => {
+                                setTimeoutTouched(true)
+                                const raw = event.currentTarget.value
+                                field.handleChange(raw === '' ? 0 : Number(raw))
+                              }}
+                              step={1}
+                              type="number"
+                              value={
+                                Number.isFinite(field.state.value)
+                                  ? field.state.value
+                                  : ''
+                              }
+                            />
+                          )}
+                        </form.Field>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t('mcpTimeoutUnit')}
+                        </span>
+                      </div>
+                    </Field>
+                    {timeoutInvalid ? (
+                      <Alert density="compact" role="alert" tone="danger">
+                        {t('mcpTimeoutInvalid')}
+                      </Alert>
+                    ) : null}
+                  </div>
                 </div>
                 {values.transport === 'stdio' ? (
                   <form.Field name="environment_variables">
@@ -949,7 +1080,7 @@ export function McpDialog({
               </Button>
               <Button
                 className="text-sm [&_svg]:size-4"
-                disabled={savePending || proxyInvalid}
+                disabled={savePending || proxyInvalid || timeoutInvalid}
                 type="submit"
               >
                 {savePending ? (

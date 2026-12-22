@@ -65,16 +65,24 @@ impl McpCatalogService {
                             .is_none_or(|name| crate::mcp::filtering::is_tool_allowed(server, name))
                     })
                     .count(),
-                snapshot
-                    .resources
-                    .iter()
-                    .filter(|item| {
-                        item.get("uri").and_then(Value::as_str).is_none_or(|uri| {
-                            !crate::mcp::filtering::is_disabled_item(server, "resources", uri)
+                if crate::mcp::filtering::provider_allows_service_items(server) {
+                    snapshot
+                        .resources
+                        .iter()
+                        .filter(|item| {
+                            item.get("uri").and_then(Value::as_str).is_none_or(|uri| {
+                                !crate::mcp::filtering::is_disabled_item(server, "resources", uri)
+                            })
                         })
-                    })
-                    .count(),
-                snapshot.prompts.len(),
+                        .count()
+                } else {
+                    0
+                },
+                if crate::mcp::filtering::provider_allows_service_items(server) {
+                    snapshot.prompts.len()
+                } else {
+                    0
+                },
             ),
             None => (0, 0, 0),
         };

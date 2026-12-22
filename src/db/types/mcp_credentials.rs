@@ -1,7 +1,10 @@
 use chrono::{DateTime, Utc};
 use sqlx::FromRow;
 
-use super::mcp::{MCP_PROVIDER_CONTEXT7, MCP_PROVIDER_FIRECRAWL, MCP_PROVIDER_MINIMAX};
+use super::mcp::{
+    MCP_PROVIDER_CONTEXT7, MCP_PROVIDER_DEEPSEEK, MCP_PROVIDER_FIRECRAWL, MCP_PROVIDER_MINIMAX,
+    MCP_PROVIDER_PARALLEL,
+};
 
 /// Canonical persisted provider id derived from an owning MCP server. Generic,
 /// legacy (NULL/blank), and unknown values all resolve to `None`, so untyped
@@ -12,6 +15,8 @@ pub fn canonical_mcp_provider_kind(value: Option<&str>) -> Option<&'static str> 
         Some(MCP_PROVIDER_CONTEXT7) => Some(MCP_PROVIDER_CONTEXT7),
         Some(MCP_PROVIDER_FIRECRAWL) => Some(MCP_PROVIDER_FIRECRAWL),
         Some(MCP_PROVIDER_MINIMAX) => Some(MCP_PROVIDER_MINIMAX),
+        Some(MCP_PROVIDER_DEEPSEEK) => Some(MCP_PROVIDER_DEEPSEEK),
+        Some(MCP_PROVIDER_PARALLEL) => Some(MCP_PROVIDER_PARALLEL),
         _ => None,
     }
 }

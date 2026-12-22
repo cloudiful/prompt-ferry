@@ -20,6 +20,14 @@ export function formatUsageCount(
   return formatNumber(value, locale)
 }
 
+/** An official provider USD amount as reported, preserving sub-cent digits. */
+export function formatUsageUsd(value: string | null | undefined): string {
+  if (value == null) return '-'
+  const trimmed = value.trim()
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return '-'
+  return `$${trimmed}`
+}
+
 /** A ratio rendered as a percentage with one decimal, or `-`. */
 export function formatUsagePercent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '-'

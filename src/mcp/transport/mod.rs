@@ -114,6 +114,10 @@ pub(super) async fn call_with_storage(
     // the rmcp session task.
     let tracker = storage.map(|storage| storage.tracker().clone());
     let is_tool_call = is_tool_call_request(&request);
+    let is_parallel_web_search = is_tool_call
+        && crate::db::canonical_mcp_provider_kind(server.provider_kind.as_deref())
+            == Some(crate::db::MCP_PROVIDER_PARALLEL)
+        && request.pointer("/params/name").and_then(Value::as_str) == Some("web_search");
     let call = async {
         // Basic and none transports use a single credential; bearer uses token
         // balancing with retry on 401/403/429.
@@ -129,7 +133,12 @@ pub(super) async fn call_with_storage(
                 client::call_once(storage, server, selected, request.clone(), conversation_id)
                     .await;
             match &result {
-                Ok(value) => record_tool_response(tracker.as_ref(), is_tool_call, value),
+                Ok(value) => record_tool_response(
+                    tracker.as_ref(),
+                    is_tool_call,
+                    is_parallel_web_search,
+                    value,
+                ),
                 Err(error) => record_tool_failure(tracker.as_ref(), is_tool_call, error),
             }
             if let Ok(value) = &result
@@ -169,7 +178,12 @@ pub(super) async fn call_with_storage(
             .await;
             match result {
                 Ok(value) => {
-                    record_tool_response(tracker.as_ref(), is_tool_call, &value);
+                    record_tool_response(
+                        tracker.as_ref(),
+                        is_tool_call,
+                        is_parallel_web_search,
+                        &value,
+                    );
                     if let Some(credits) = scan_credits_used(&value) {
                         record_credits_used(credits);
                     }
@@ -343,7 +357,12 @@ fn is_tool_call_request(request: &Value) -> bool {
 ///
 /// An upstream error and a tool result that reports `isError` are failures
 /// even when the transport answered with HTTP 200.
-fn record_tool_response(tracker: Option<&McpCallTracker>, is_tool_call: bool, value: &Value) {
+fn record_tool_response(
+    tracker: Option<&McpCallTracker>,
+    is_tool_call: bool,
+    is_parallel_web_search: bool,
+    value: &Value,
+) {
     if !is_tool_call {
         return;
     }
@@ -351,6 +370,9 @@ fn record_tool_response(tracker: Option<&McpCallTracker>, is_tool_call: bool, va
         return;
     };
     call_record::record_response_outcome(tracker, value);
+    if is_parallel_web_search && let Some(usage) = call_record::parse_parallel_usage(value) {
+        tracker.record_provider_usage(usage);
+    }
 }
 
 /// Record a tool call that never produced a result.

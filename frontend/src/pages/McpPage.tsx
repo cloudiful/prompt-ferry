@@ -20,6 +20,7 @@ import {
   disconnectMcpOauthMutation,
   getMcpCatalogOptions,
   getMcpCatalogQueryKey,
+  getMcpProviderUsageQueryKey,
   listMcpProvidersOptions,
   listMcpServersOptions,
   listMcpServersQueryKey,
@@ -32,6 +33,7 @@ import {
 import type { McpForm } from '@/models'
 import { McpDialog } from '@/components/mcp/McpDialog'
 import { McpTable } from '@/components/mcp/McpTable'
+import { McpProviderUsageDialog } from '@/components/mcp/McpProviderUsageDialog'
 import { McpToolsDialog } from '@/components/mcp/McpToolsDialog'
 import {
   testResultKey,
@@ -114,6 +116,10 @@ export function McpPage() {
   const [toolsDialogServer, setToolsDialogServer] = useState<McpServer | null>(
     null,
   )
+  const [usageDialogOpen, setUsageDialogOpen] = useState(false)
+  const [usageDialogServer, setUsageDialogServer] = useState<McpServer | null>(
+    null,
+  )
   const firstRef = useRef(first)
   const rowsRef = useRef(rows)
   const dialogOpenRef = useRef(false)
@@ -121,6 +127,7 @@ export function McpPage() {
   const dialogGenerationRef = useRef(0)
   const editReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const toolsReturnTargetRef = useRef<HTMLButtonElement | null>(null)
+  const usageReturnTargetRef = useRef<HTMLButtonElement | null>(null)
   const notifiedErrors = useRef(new WeakSet<object>())
   const oauthPopupsRef = useRef(new Map<string, OwnedOAuthPopup>())
   const mountedRef = useRef(true)
@@ -303,6 +310,25 @@ export function McpPage() {
 
   function changeToolsDialogOpen(open: boolean): void {
     setToolsDialogOpen(open)
+  }
+
+  function openUsageDialog(
+    server: McpServer,
+    trigger?: HTMLButtonElement | null,
+  ): void {
+    usageReturnTargetRef.current = trigger ?? null
+    setUsageDialogServer(server)
+    setUsageDialogOpen(true)
+  }
+
+  function changeUsageDialogOpen(open: boolean): void {
+    setUsageDialogOpen(open)
+  }
+
+  function invalidateProviderUsage(serverId: string): void {
+    void queryClient.invalidateQueries({
+      queryKey: getMcpProviderUsageQueryKey({ path: { server_id: serverId } }),
+    })
   }
 
   function changeDialogOpen(open: boolean): void {
@@ -495,6 +521,7 @@ export function McpPage() {
           if (capturedServerId) {
             invalidateCatalog(capturedServerId)
             void invalidateOAuthStatus(capturedServerId)
+            invalidateProviderUsage(capturedServerId)
           }
           const refreshed = await refreshMcpServerPage(
             queryClient,
@@ -537,6 +564,7 @@ export function McpPage() {
             body,
           })
           invalidateCatalog(capturedServer.server_id)
+          invalidateProviderUsage(capturedServer.server_id)
           const refreshed = await refreshMcpServerPage(
             queryClient,
             capturedFirst,
@@ -565,6 +593,11 @@ export function McpPage() {
         async () => {
           await removeServer.mutateAsync({ path: { server_id: serverId } })
           invalidateCatalog(serverId)
+          invalidateProviderUsage(serverId)
+          if (usageDialogServer?.server_id === serverId) {
+            setUsageDialogOpen(false)
+            setUsageDialogServer(null)
+          }
           setTestResults((current) => {
             const next = { ...current }
             delete next[serverId]
@@ -740,6 +773,7 @@ export function McpPage() {
         onResultOpenChange={changeTestResultOpen}
         onTest={(server, surface) => void testServer(server, surface)}
         onToggle={(server) => void toggleServer(server)}
+        onUsage={openUsageDialog}
         onViewTools={openToolsDialog}
         openResultKey={openTestResultKey}
         pendingActions={pendingActions}
@@ -786,6 +820,25 @@ export function McpPage() {
           users={users}
         />
       ) : null}
+      <McpProviderUsageDialog
+        onCloseAutoFocus={(event) => {
+          const target = usageReturnTargetRef.current
+          usageReturnTargetRef.current = null
+          if (target?.isConnected) {
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }
+        }}
+        onOpenChange={changeUsageDialogOpen}
+        open={usageDialogOpen}
+        server={
+          usageDialogServer
+            ? (servers.find(
+                (server) => server.server_id === usageDialogServer.server_id,
+              ) ?? usageDialogServer)
+            : null
+        }
+      />
       <McpToolsDialog
         canRefresh={
           isAdmin &&

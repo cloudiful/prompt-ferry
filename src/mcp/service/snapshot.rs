@@ -27,6 +27,9 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
         if server.transport == "builtin_minimax" {
             return Ok(crate::mcp::builtin::catalog());
         }
+        if server.transport == "builtin_deepseek" {
+            return Ok(crate::mcp::builtin::deepseek_catalog());
+        }
         let client = transport::connect(storage, server, None).await?;
         let result = tokio::time::timeout_at(deadline, async {
             let capabilities = client
@@ -35,8 +38,12 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
                 .map(|info| info.capabilities.clone())
                 .unwrap_or_default();
             let probe_policy = catalog_probe_policy(server, &capabilities);
+            let provider_allowlist =
+                crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref());
+            let allows_service_items =
+                crate::db::mcp_provider_allows_service_items(server.provider_kind.as_deref());
 
-            let tools = if probe_policy.tools {
+            let mut tools = if probe_policy.tools {
                 read_peer_list(
                     &transport::peer_list_or_empty(client.peer().list_all_tools().await, "tools")?,
                     "tools",
@@ -44,7 +51,14 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
             } else {
                 Vec::new()
             };
-            let resources = if probe_policy.resources {
+            if let Some(allowlist) = provider_allowlist {
+                tools.retain(|tool| {
+                    tool.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| allowlist.contains(&name))
+                });
+            }
+            let resources = if allows_service_items && probe_policy.resources {
                 read_peer_list(
                     &transport::peer_list_or_empty(
                         client.peer().list_all_resources().await,
@@ -55,7 +69,7 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
             } else {
                 Vec::new()
             };
-            let resource_templates = if probe_policy.resources {
+            let resource_templates = if allows_service_items && probe_policy.resources {
                 read_peer_list(
                     &transport::peer_list_or_empty(
                         client.peer().list_all_resource_templates().await,
@@ -66,7 +80,7 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
             } else {
                 Vec::new()
             };
-            let prompts = if probe_policy.prompts {
+            let prompts = if allows_service_items && probe_policy.prompts {
                 read_peer_list(
                     &transport::peer_list_or_empty(
                         client.peer().list_all_prompts().await,

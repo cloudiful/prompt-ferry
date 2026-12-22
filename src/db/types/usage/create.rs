@@ -92,6 +92,8 @@ pub struct RequestRecordCreate {
     pub error_message: Option<String>,
     pub failure_family: Option<RequestFailureFamily>,
     pub mcp_bearer_token_slot: Option<i16>,
+    pub mcp_provider_usage_count: Option<i64>,
+    pub mcp_provider_cost_usd: Option<String>,
     pub route_selection_reason: RouteSelectionReason,
     /// Issue #546: route target `thinking_effort_override` snapshot taken when
     /// the request was routed; `None` means no override.
@@ -255,6 +257,8 @@ impl RequestRecordCreate {
             error_message: None,
             failure_family: None,
             mcp_bearer_token_slot: None,
+            mcp_provider_usage_count: None,
+            mcp_provider_cost_usd: None,
             route_selection_reason: RouteSelectionReason::Default,
             applied_thinking_effort_override: None,
             owner_worker_id: None,
@@ -476,6 +480,16 @@ impl RequestRecordCreate {
 
     pub fn with_mcp_token_slot(mut self, mcp_bearer_token_slot: Option<i16>) -> Self {
         self.mcp_bearer_token_slot = mcp_bearer_token_slot;
+        self
+    }
+
+    pub fn with_mcp_provider_usage(
+        mut self,
+        mcp_provider_usage_count: Option<i64>,
+        mcp_provider_cost_usd: Option<String>,
+    ) -> Self {
+        self.mcp_provider_usage_count = mcp_provider_usage_count;
+        self.mcp_provider_cost_usd = mcp_provider_cost_usd;
         self
     }
 

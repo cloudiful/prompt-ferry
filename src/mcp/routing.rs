@@ -5,7 +5,7 @@ use crate::db::{McpServer, downstream::GrantPolicy};
 
 use super::{
     McpCatalogCache, McpRuntimeStorage,
-    filtering::{call_server, is_disabled_item, is_tool_allowed},
+    filtering::{call_server, is_disabled_item, is_tool_allowed, provider_allows_service_items},
     protocol::json_error_value,
     targeting::{
         AggregateNameKind, load_visible_server, parse_prefixed_name, parse_resource_target,
@@ -87,9 +87,12 @@ pub(super) async fn route_prefixed(
         }
     }
     if method == "tools/call"
-        && let Some(denied) = tools_call_gate_error(&server, &target.upstream_name, id)
+        && let Some(denied) = tools_call_gate_error(&server, &target.upstream_name, id.clone())
     {
         return Ok(denied);
+    }
+    if method != "tools/call" && !provider_allows_service_items(&server) {
+        return Ok(json_error_value(id, -32602, "method is not allowed"));
     }
     call_server(storage, &server, request, conversation_id, None).await
 }
@@ -116,6 +119,9 @@ pub(super) async fn route_resource(
     let server = load_visible_server(storage, user_id, &target.server_name)
         .await?
         .ok_or_else(|| anyhow!("mcp server not found or disabled"))?;
+    if !provider_allows_service_items(&server) {
+        return Ok(json_error_value(id, -32602, "resource is not allowed"));
+    }
     if let Some(grant) = grant {
         if !grant.allows_server(server.server_id) {
             return Ok(json_error_value(id, -32602, "server is not allowed"));
@@ -204,6 +210,9 @@ pub(super) async fn route_completion(
     let server = load_visible_server(storage, user_id, &target.server_name)
         .await?
         .ok_or_else(|| anyhow!("mcp server not found or disabled"))?;
+    if !provider_allows_service_items(&server) {
+        return Ok(json_error_value(id, -32602, "completion is not allowed"));
+    }
     if let Some(grant) = grant {
         if !grant.allows_server(server.server_id) {
             return Ok(json_error_value(id, -32602, "server is not allowed"));

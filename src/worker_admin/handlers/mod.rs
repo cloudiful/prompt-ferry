@@ -24,6 +24,7 @@ mod endpoint_usage;
 mod endpoints;
 mod mcp;
 mod mcp_oauth;
+mod mcp_provider_usage;
 mod me;
 mod me_catalog;
 mod model_routes;
@@ -82,9 +83,9 @@ pub(super) use crate::{
 
 use self::{
     auth::*, config_audit::*, config_export::*, config_import::*, endpoint_usage::*, endpoints::*,
-    init::*, mcp::*, mcp_oauth::*, model_routes::*, node::*, nodes::*, quota_inference::*,
-    quota_key_observations::*, session_routing::*, settings::*, settings_cache_alert::*, usage::*,
-    users::*,
+    init::*, mcp::*, mcp_oauth::*, mcp_provider_usage::*, model_routes::*, node::*, nodes::*,
+    quota_inference::*, quota_key_observations::*, session_routing::*, settings::*,
+    settings_cache_alert::*, usage::*, users::*,
 };
 
 pub(super) use self::support::*;

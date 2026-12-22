@@ -32,6 +32,7 @@ pub(crate) use super::mcp_oauth::{
     __path_disconnect_mcp_oauth, __path_get_mcp_oauth_status, __path_mcp_oauth_callback,
     __path_refresh_mcp_oauth, __path_start_mcp_oauth,
 };
+pub(crate) use super::mcp_provider_usage::__path_get_mcp_provider_usage;
 pub(crate) use super::me::{
     __path_create_client_key as __path_me_create_client_key,
     __path_delete_client_key as __path_me_delete_client_key,

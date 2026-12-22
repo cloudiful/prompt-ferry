@@ -151,6 +151,7 @@ pub(crate) struct OAuthCredentialStoreInner {
     server_id: Uuid,
     owner_user_id: i64,
     mode: CredentialStoreMode,
+    allowed_scopes: Vec<String>,
     captured: Mutex<Option<StoredCredentials>>,
     fence: Mutex<Option<McpOAuthRefreshFence>>,
 }
@@ -169,6 +170,7 @@ impl OAuthCredentialStore {
         server_id: Uuid,
         owner_user_id: i64,
         mode: CredentialStoreMode,
+        allowed_scopes: Vec<String>,
     ) -> Self {
         Self {
             inner: std::sync::Arc::new(OAuthCredentialStoreInner {
@@ -177,6 +179,7 @@ impl OAuthCredentialStore {
                 server_id,
                 owner_user_id,
                 mode,
+                allowed_scopes,
                 captured: Mutex::new(None),
                 fence: Mutex::new(None),
             }),
@@ -264,7 +267,7 @@ impl CredentialStore for OAuthCredentialStore {
             }
             CredentialStoreMode::Refresh => {
                 let fence = self.current_fence().map_err(store_error)?;
-                validate_stored_scopes(&credentials)
+                validate_stored_scopes_against(&credentials, self.inner.allowed_scopes.as_slice())
                     .map_err(rmcp::transport::auth::AuthError::CredentialStoreError)?;
                 let encoded = encode_credentials(&credentials).map_err(store_error)?;
                 let saved = self
@@ -385,15 +388,23 @@ fn bail_store(message: &str) -> std::result::Result<(), rmcp::transport::auth::A
 /// Reject any granted scope beyond the single read-only scope the client asks
 /// for. Initial authorization and every refresh share this one check so a
 /// widened provider response cannot be persisted or returned.
-pub(crate) fn validate_stored_scopes(credentials: &StoredCredentials) -> Result<(), String> {
-    if credentials
-        .granted_scopes
+pub(crate) fn validate_stored_scopes_against(
+    credentials: &StoredCredentials,
+    allowed_scopes: &[String],
+) -> Result<(), String> {
+    validate_scope_values(&credentials.granted_scopes, allowed_scopes)
+}
+
+pub(crate) fn validate_scope_values(
+    scopes: &[String],
+    allowed_scopes: &[String],
+) -> Result<(), String> {
+    if scopes
         .iter()
-        .any(|scope| scope != super::MCP_OAUTH_SCOPE)
+        .any(|scope| !allowed_scopes.iter().any(|allowed| allowed == scope))
     {
         return Err(
-            "the authorization server granted scopes beyond the requested read-only scope"
-                .to_string(),
+            "the authorization server granted scopes beyond the requested scope policy".to_string(),
         );
     }
     Ok(())
@@ -603,12 +614,13 @@ impl StateStore for OAuthConsumedStateStore {
 /// Build the rmcp client configuration that matches a stored registration.
 pub(crate) fn client_config(
     registration: &RegistrationSnapshot,
+    scopes: &[String],
 ) -> rmcp::transport::auth::OAuthClientConfig {
     let config = rmcp::transport::auth::OAuthClientConfig::new(
         registration.client_id.clone(),
         registration.redirect_uri.clone(),
     )
-    .with_scopes(vec![super::MCP_OAUTH_SCOPE.to_string()])
+    .with_scopes(scopes.to_vec())
     .with_application_type("web");
     match registration.client_secret.clone() {
         Some(secret) => config.with_client_secret(secret),

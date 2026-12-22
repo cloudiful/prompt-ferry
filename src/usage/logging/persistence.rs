@@ -179,6 +179,10 @@ pub async fn record_usage_event(admin_state: Option<&AdminState>, log: UsageLog)
     .with_error(upstream_error_body, log.error_code, error_message)
     .with_failure_family(failure_family)
     .with_mcp_token_slot(log.mcp_bearer_token_slot)
+    .with_mcp_provider_usage(
+        log.mcp_provider_usage_count,
+        log.mcp_provider_cost_usd.clone(),
+    )
     .with_route_selection(log.route_selection_reason)
     .with_worker_lease(
         log.owner_worker_id,

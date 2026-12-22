@@ -131,6 +131,8 @@ async fn record_request_record_with_created_at(
         input.applied_thinking_effort_override.as_deref(),
         input.session_header_id,
         input.session_parent_id,
+        input.mcp_provider_usage_count,
+        input.mcp_provider_cost_usd,
     )
     .fetch_one(&mut *tx)
     .await?;

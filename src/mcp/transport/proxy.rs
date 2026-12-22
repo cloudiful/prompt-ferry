@@ -196,17 +196,52 @@ pub(crate) fn client_for_builtin(
     })
 }
 
+pub(crate) fn client_for_builtin_no_redirect(
+    endpoint_proxy: Option<&str>,
+    host_url: &str,
+    timeout_ms: i32,
+) -> Result<reqwest::Client, String> {
+    client_for_builtin_with_env_and_redirect(
+        endpoint_proxy,
+        host_url,
+        timeout_ms,
+        reqwest::redirect::Policy::none(),
+        &|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        },
+    )
+}
+
 fn client_for_builtin_with_env(
     endpoint_proxy: Option<&str>,
     minimax_host_url: &str,
     timeout_ms: i32,
     get_env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<reqwest::Client, String> {
-    let resolved = resolve_mcp_proxy_with_row(endpoint_proxy, minimax_host_url, get_env)?;
+    client_for_builtin_with_env_and_redirect(
+        endpoint_proxy,
+        minimax_host_url,
+        timeout_ms,
+        reqwest::redirect::Policy::default(),
+        get_env,
+    )
+}
+
+fn client_for_builtin_with_env_and_redirect(
+    endpoint_proxy: Option<&str>,
+    host_url: &str,
+    timeout_ms: i32,
+    redirect: reqwest::redirect::Policy,
+    get_env: &dyn Fn(&str) -> Option<String>,
+) -> Result<reqwest::Client, String> {
+    let resolved = resolve_mcp_proxy_with_row(endpoint_proxy, host_url, get_env)?;
     let timeout = std::time::Duration::from_millis(timeout_ms.max(100) as u64);
     let Some(validated) = resolved else {
         return reqwest::Client::builder()
             .timeout(timeout)
+            .redirect(redirect)
             .build()
             .map_err(|_| "invalid MCP proxy: failed to build direct client".to_string());
     };
@@ -222,6 +257,7 @@ fn client_for_builtin_with_env(
     }
     reqwest::Client::builder()
         .timeout(timeout)
+        .redirect(redirect)
         .proxy(proxy)
         .build()
         .map_err(|_| format!("invalid MCP proxy {redacted}: failed to build proxy client"))

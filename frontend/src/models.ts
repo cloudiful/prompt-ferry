@@ -160,7 +160,7 @@ export type McpForm = {
   owner_user_id: number | null
   name: string
   aggregate_naming_mode: 'qualified_only' | 'passthrough_preferred'
-  transport: 'http' | 'stdio' | 'builtin_minimax'
+  transport: 'http' | 'stdio' | 'builtin_minimax' | 'builtin_deepseek'
   provider_kind: string
   url: string
   command_argv_text: string

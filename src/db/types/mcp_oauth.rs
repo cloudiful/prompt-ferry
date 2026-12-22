@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::mcp::{MCP_PROVIDER_GENERIC, mcp_provider_info};
 use crate::db::McpServer;
 
 /// The only server scope that may own personal OAuth credentials.
@@ -269,6 +270,12 @@ pub fn config_fingerprint(server: &McpServer) -> String {
         }
         None => hasher.update([0_u8]),
     }
+    let provider_kind = server.effective_provider_kind();
+    if provider_kind != MCP_PROVIDER_GENERIC {
+        hasher.update([2_u8]);
+        hasher.update((provider_kind.len() as u64).to_le_bytes());
+        hasher.update(provider_kind.as_bytes());
+    }
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
@@ -295,6 +302,20 @@ pub fn authorize_mcp_oauth_server(
         server.transport == MCP_OAUTH_SUPPORTED_TRANSPORT,
         "personal MCP OAuth supports only the http transport"
     );
+    let provider_kind = server.effective_provider_kind();
+    if provider_kind != MCP_PROVIDER_GENERIC {
+        let oauth_url = mcp_provider_info(Some(provider_kind))
+            .and_then(|info| info.oauth_url)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "personal MCP OAuth does not support provider preset {provider_kind}"
+                )
+            })?;
+        anyhow::ensure!(
+            server.url.as_deref().map(str::trim) == Some(oauth_url),
+            "personal MCP OAuth requires the official preset endpoint"
+        );
+    }
     Ok(config_fingerprint(server))
 }
 

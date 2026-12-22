@@ -58,6 +58,9 @@ pub(super) fn mcp_request_log(
     // settlement, so it observes a tool outcome that happened while the
     // response stream was being consumed. It never carries a payload.
     let call_record = context.tracker.map(|tracker| tracker.snapshot());
+    let provider_usage = call_record
+        .as_ref()
+        .and_then(|record| record.provider_usage.as_ref());
     let tracked_failure = call_record
         .as_ref()
         .and_then(|record| record.failure())
@@ -127,6 +130,10 @@ pub(super) fn mcp_request_log(
             call_record
                 .as_ref()
                 .and_then(|record| record.endpoint_key_label.clone()),
+        )
+        .with_mcp_provider_usage(
+            provider_usage.map(|usage| usage.count),
+            provider_usage.map(|usage| usage.cost_usd.clone()),
         )
         .with_mcp_token_slot(match call_record.as_ref() {
             // Issue #1179 P2 repair: a live tracker is authoritative. The slot
