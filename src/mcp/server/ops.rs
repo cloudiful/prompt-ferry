@@ -37,6 +37,29 @@ struct AggregateCallContext<'a> {
     grant: Option<&'a GrantPolicy>,
 }
 
+fn record_tool_dispatch_outcome(
+    tracker: &crate::mcp::McpCallTracker,
+    is_tool_call: bool,
+    outcome: Result<Value, ErrorData>,
+) -> Result<Value, ErrorData> {
+    match outcome {
+        Ok(value) => {
+            if is_tool_call {
+                crate::mcp::call_record::record_response_outcome(tracker, &value);
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            if is_tool_call {
+                tracker.record_failure(crate::mcp::call_record::McpCallFailure::CallFailed {
+                    status: None,
+                });
+            }
+            Err(error)
+        }
+    }
+}
+
 impl ProxyService {
     pub(super) async fn list_tools_for_scope(
         &self,
@@ -127,7 +150,7 @@ impl ProxyService {
                 .await;
         }
 
-        let target = if scope.grant.is_some() {
+        let target_result = if scope.grant.is_some() {
             resolve_aggregate_target_boxed(
                 &scope.storage,
                 &scope.cache,
@@ -137,11 +160,22 @@ impl ProxyService {
                 AggregateNameKind::Tools,
             )
             .await
-            .map_err(super::internal_error)?
-            .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
+            .map_err(super::internal_error)
+            .and_then(|target| {
+                target.ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))
+            })
         } else {
             parse_prefixed_name(params.name.as_ref())
-                .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))?
+                .ok_or_else(|| ErrorData::invalid_params("name must be server__name", None))
+        };
+        let target = match target_result {
+            Ok(target) => target,
+            Err(error) => {
+                scope.storage.tracker().record_failure(
+                    crate::mcp::call_record::McpCallFailure::CallFailed { status: None },
+                );
+                return Err(error);
+            }
         };
         self.forward_aggregate_call(
             AggregateCallContext {
@@ -399,6 +433,9 @@ impl ProxyService {
     ) -> Result<Value, ErrorData> {
         let server = self.load_server(scope).await?;
         let grant = scope.grant.as_ref().map(|grant| &grant.policy);
+        if field != "tools" && !filtering::provider_allows_service_items(&server) {
+            return Err(ErrorData::invalid_params("method is not allowed", None));
+        }
         if let Some(grant) = grant {
             if !grant.allows_server(server.server_id) {
                 return Err(ErrorData::invalid_params("server is not allowed", None));
@@ -487,7 +524,13 @@ impl ProxyService {
                 json_request(request_id, method, required_params(params)?),
             )
             .await?;
-        parse(response)
+        let parsed = parse(response);
+        if method == "tools/call" && parsed.is_err() {
+            scope.storage.tracker().record_failure(
+                crate::mcp::call_record::McpCallFailure::CallFailed { status: None },
+            );
+        }
+        parsed
     }
 
     async fn forward_aggregate_call<T, P, Rewrite, Validate, Parse>(
@@ -506,22 +549,41 @@ impl ProxyService {
         Validate: FnOnce(&McpServer, &str) -> Result<(), ErrorData>,
         Parse: FnOnce(Value) -> Result<T, ErrorData>,
     {
-        let server = self
-            .load_server_by_name(context.user_id, &target.server_name, context.storage)
-            .await?;
-        validate(&server, &target.upstream_name)?;
-        rewrite(&mut params, target.upstream_name);
-        let response = filtering::call_server_filtered(
-            context.storage,
-            &server,
-            json_request(context.request_id, context.method, required_params(params)?),
-            context.conversation_id,
-            context.selected_credential.as_ref(),
-            context.grant,
-        )
-        .await
-        .map_err(super::value::dispatch_error)?;
-        parse(response)
+        let is_tool_call = context.method == "tools/call";
+        let outcome = async {
+            let server = self
+                .load_server_by_name(context.user_id, &target.server_name, context.storage)
+                .await?;
+            if is_tool_call {
+                if !filtering::provider_allows_tool(&server, &target.upstream_name) {
+                    return Err(ErrorData::invalid_params("tool is not allowed", None));
+                }
+            } else if !filtering::provider_allows_service_items(&server) {
+                return Err(ErrorData::invalid_params("method is not allowed", None));
+            }
+            validate(&server, &target.upstream_name)?;
+            rewrite(&mut params, target.upstream_name);
+            filtering::call_server_filtered(
+                context.storage,
+                &server,
+                json_request(context.request_id, context.method, required_params(params)?),
+                context.conversation_id,
+                context.selected_credential.as_ref(),
+                context.grant,
+            )
+            .await
+            .map_err(super::value::dispatch_error)
+        }
+        .await;
+        let response =
+            record_tool_dispatch_outcome(context.storage.tracker(), is_tool_call, outcome)?;
+        let parsed = parse(response);
+        if is_tool_call && parsed.is_err() {
+            context.storage.tracker().record_failure(
+                crate::mcp::call_record::McpCallFailure::CallFailed { status: None },
+            );
+        }
+        parsed
     }
 }
 

@@ -2,6 +2,7 @@ import { CopyButton } from '@cloudiful/ui/feedback'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { copyText } from '@/lib/clipboard'
 import { useLocale } from '@/lib/i18n'
+import { formatUsageCount, formatUsageUsd } from '@/lib/usage-format'
 import {
   parseUsageResponsePayload,
   usageJsonText,
@@ -30,7 +31,7 @@ export function McpUsageDetailDialog({
   onOpenChange,
   open,
 }: McpUsageDetailDialogProps) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const responseValue = parseUsageResponsePayload(
     detail?.response_prompt ?? null,
   )
@@ -54,6 +55,32 @@ export function McpUsageDetailDialog({
         {detail ? (
           <div className="grid grid-cols-1 gap-3 text-xs">
             <UsageErrorSection detail={detail} resetKey={resetKey} />
+            <section
+              className="grid grid-cols-1 gap-2 rounded border p-3 sm:grid-cols-2"
+              data-mcp-provider-usage
+            >
+              <h2 className="text-sm font-semibold sm:col-span-2">
+                {t('mcpProviderUsage')}
+              </h2>
+              <div className="grid gap-1">
+                <span className="text-muted-foreground">
+                  {t('mcpProviderUsageCount')}
+                </span>
+                <strong className="tabular-nums">
+                  {detail.mcp_provider_usage_count != null
+                    ? `${formatUsageCount(detail.mcp_provider_usage_count, locale)} ${t('mcpProviderUsageRequests')}`
+                    : '-'}
+                </strong>
+              </div>
+              <div className="grid gap-1">
+                <span className="text-muted-foreground">
+                  {t('mcpProviderUsageCost')}
+                </span>
+                <strong className="tabular-nums">
+                  {formatUsageUsd(detail.mcp_provider_cost_usd)}
+                </strong>
+              </div>
+            </section>
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {payloads.map(({ title, value, loading }) => (
                 <section

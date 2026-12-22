@@ -24,13 +24,17 @@ pub use entry::{
     handle_stream_with_session_store, inspect_server,
 };
 pub use freshness::{CatalogFreshness, CatalogFreshnessPolicy};
-pub use provider_usage::{FirecrawlBalanceClient, ProviderBalance, ProviderBalanceError};
+pub use provider_usage::{
+    Context7Usage, Context7UsageClient, FirecrawlBalanceClient, ProviderBalance,
+    ProviderBalanceError,
+};
 // MCP provider preset contract (issue #296 Phase 1): re-exported here so
 // transport/runtime code resolves provider metadata from the mcp module.
 pub use crate::db::{
-    MCP_PROVIDER_CONTEXT7, MCP_PROVIDER_FIRECRAWL, MCP_PROVIDER_GENERIC, MCP_PROVIDER_MINIMAX,
-    MCP_PROVIDER_REGISTRY, McpProviderAuth, McpProviderInfo, McpProviderUnit,
-    effective_provider_kind, is_known_mcp_provider, mcp_provider_info,
+    MCP_PROVIDER_CONTEXT7, MCP_PROVIDER_DEEPSEEK, MCP_PROVIDER_FIRECRAWL, MCP_PROVIDER_GENERIC,
+    MCP_PROVIDER_MINIMAX, MCP_PROVIDER_PARALLEL, MCP_PROVIDER_REGISTRY, McpProviderAuth,
+    McpProviderInfo, McpProviderUnit, effective_provider_kind, is_known_mcp_provider,
+    mcp_provider_info,
 };
 pub(crate) use builtin::MiniMaxTransport;
 pub use service::{

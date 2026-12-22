@@ -16,12 +16,12 @@ use rmcp::transport::auth::{
 };
 use uuid::Uuid;
 
-use super::MCP_OAUTH_SCOPE;
 use super::http::PinnedOAuthHttpClient;
+use super::policy::McpOAuthPolicy;
 use super::store::{
     CredentialStoreMode, OAuthConsumedStateStore, OAuthCredentialStore, OAuthPendingStateStore,
     PendingStateStoreInit, RegistrationSnapshot, access_token, client_config, decode_authorization,
-    grant,
+    grant, validate_scope_values,
 };
 use crate::db::{
     ConfigRepository, MCP_OAUTH_SUPPORTED_TRANSPORT, McpOAuthCredential, McpServer, UserStore,
@@ -132,6 +132,7 @@ struct Settings {
     redirect_uri: String,
     server_url: String,
     fingerprint: String,
+    policy: McpOAuthPolicy,
 }
 
 impl McpOAuthService {
@@ -189,6 +190,8 @@ impl McpOAuthService {
         }
         let fingerprint = authorize_mcp_oauth_server(server, owner_user_id)
             .map_err(|error| McpOAuthError::Disabled(error.to_string()))?;
+        let policy = McpOAuthPolicy::for_provider_kind(server.effective_provider_kind())
+            .map_err(McpOAuthError::Disabled)?;
         if server.transport != MCP_OAUTH_SUPPORTED_TRANSPORT {
             return Err(McpOAuthError::Disabled(
                 "personal MCP OAuth supports only the http transport".to_string(),
@@ -251,6 +254,7 @@ impl McpOAuthService {
             redirect_uri,
             server_url: server_url.to_string(),
             fingerprint,
+            policy,
         })
     }
 
@@ -322,13 +326,18 @@ impl McpOAuthService {
                 .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
 
         let resolution = manager
-            .resolve_metadata()
+            .resolve_metadata_from_challenge(settings.policy.discovery_challenge())
             .await
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         let metadata = resolution.metadata;
+        settings
+            .policy
+            .validate_metadata(&metadata)
+            .map_err(McpOAuthError::Disabled)?;
         self.validate_browser_endpoint(&metadata.authorization_endpoint)
             .await?;
-        let client_auth_method = choose_auth_method(&metadata)?;
+        let client_auth_method =
+            choose_auth_method(&metadata, settings.policy.allows_public_client())?;
         let registration_endpoint = metadata.registration_endpoint.clone().ok_or_else(|| {
             McpOAuthError::Disabled(
                 "the authorization server does not support dynamic client registration".to_string(),
@@ -339,14 +348,19 @@ impl McpOAuthService {
             &registration_endpoint,
             &settings.redirect_uri,
             client_auth_method,
+            &settings.policy.requested_scope_string(),
         )
         .await?;
 
         manager.set_metadata(metadata.clone());
+        let scopes = settings.policy.requested_scope_owned();
         let config = OAuthClientConfig::new(client_id.clone(), settings.redirect_uri.clone())
-            .with_client_secret(client_secret.clone())
-            .with_scopes(vec![MCP_OAUTH_SCOPE.to_string()])
+            .with_scopes(scopes.clone())
             .with_application_type("web");
+        let config = match client_secret.clone() {
+            Some(secret) => config.with_client_secret(secret),
+            None => config,
+        };
         manager
             .configure_client(config)
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
@@ -364,16 +378,21 @@ impl McpOAuthService {
         manager.set_state_store(state_store.clone());
 
         let authorization_url = manager
-            .get_authorization_url(&[MCP_OAUTH_SCOPE])
+            .get_authorization_url(settings.policy.requested_scopes())
             .await
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         self.validate_browser_endpoint(&authorization_url).await?;
-        let resource = authorization_resource(&authorization_url)
-            .unwrap_or_else(|| settings.server_url.clone());
+        let resource = settings
+            .policy
+            .resolve_resource(
+                authorization_resource(&authorization_url),
+                &settings.server_url,
+            )
+            .map_err(McpOAuthError::Disabled)?;
 
         let registration = RegistrationSnapshot {
             client_id,
-            client_secret: Some(client_secret),
+            client_secret,
             client_auth_method: client_auth_method.to_string(),
             redirect_uri: settings.redirect_uri.clone(),
             resource,
@@ -488,6 +507,13 @@ impl McpOAuthService {
         let pending_registration = RegistrationSnapshot::from_registration(pending_registration)
             .map_err(|_| McpOAuthError::InvalidState)?;
         verify_auth_method(&pending_registration)?;
+        settings
+            .policy
+            .validate_registration(
+                &pending_registration.resource,
+                &pending_registration.metadata,
+            )
+            .map_err(|_| McpOAuthError::InvalidState)?;
         let pending_authorization = decode_authorization(&pending.authorization)
             .map_err(|_| McpOAuthError::InvalidState)?;
         validate_callback_issuer(
@@ -523,6 +549,10 @@ impl McpOAuthService {
         let registration = RegistrationSnapshot::from_registration(pending)
             .map_err(|_| McpOAuthError::InvalidState)?;
         verify_auth_method(&registration)?;
+        settings
+            .policy
+            .validate_registration(&registration.resource, &registration.metadata)
+            .map_err(|_| McpOAuthError::InvalidState)?;
         // Re-validate the consumed snapshot: the preflight and the consume must
         // agree on the same authorization material.
         validate_callback_issuer(&authorization, registration.issuer.as_deref(), iss)?;
@@ -536,8 +566,9 @@ impl McpOAuthService {
                 .await
                 .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         manager.set_metadata(registration.metadata.clone());
+        let scopes = settings.policy.requested_scope_owned();
         manager
-            .configure_client(client_config(&registration))
+            .configure_client(client_config(&registration, &scopes))
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         manager.set_state_store(OAuthConsumedStateStore::new(authorization));
         let credential_store = OAuthCredentialStore::new(
@@ -546,6 +577,7 @@ impl McpOAuthService {
             server.server_id,
             owner_user_id,
             CredentialStoreMode::Capture,
+            scopes,
         );
         manager.set_credential_store(credential_store.clone());
 
@@ -561,7 +593,7 @@ impl McpOAuthService {
         let captured = credential_store.take_captured().ok_or_else(|| {
             McpOAuthError::Upstream("token exchange produced no credentials".into())
         })?;
-        validate_granted_scopes(&captured)?;
+        validate_granted_scopes(&captured, settings.policy)?;
         let grant = grant(&registration, &captured)
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
         self.repository
@@ -609,12 +641,20 @@ impl McpOAuthService {
         let registration = RegistrationSnapshot::from_registration(&loaded.registration)
             .map_err(|_| McpOAuthError::AuthorizationRequired)?;
         verify_auth_method(&registration)?;
+        settings
+            .policy
+            .validate_registration(&registration.resource, &registration.metadata)
+            .map_err(McpOAuthError::Disabled)?;
+        let allowed_scopes = settings.policy.requested_scope_owned();
+        validate_scope_values(&loaded.credentials.scopes, &allowed_scopes)
+            .map_err(|message| McpOAuthError::Disabled(message))?;
         let store = OAuthCredentialStore::new(
             self.repository.clone(),
             settings.secrets.clone(),
             server.server_id,
             owner_user_id,
             CredentialStoreMode::Refresh,
+            allowed_scopes.clone(),
         );
         let http: Arc<dyn OAuthHttpClient> = self.http_client();
         let mut manager =
@@ -626,10 +666,10 @@ impl McpOAuthService {
         // it. Refresh is authorized for read-mcp only, so the metadata handed
         // to the manager is constrained to that scope while endpoints, issuer
         // and confidential client settings stay intact.
-        refresh_metadata.scopes_supported = Some(vec![MCP_OAUTH_SCOPE.to_string()]);
+        refresh_metadata.scopes_supported = Some(allowed_scopes.clone());
         manager.set_metadata(refresh_metadata);
         manager
-            .configure_client(client_config(&registration))
+            .configure_client(client_config(&registration, &allowed_scopes))
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         manager.set_credential_store(store.clone());
 
@@ -654,7 +694,7 @@ impl McpOAuthService {
                 if message.contains("granted scopes beyond") =>
             {
                 return Err(McpOAuthError::Disabled(
-                    "the authorization server granted scopes beyond the requested read-only scope"
+                    "the authorization server granted scopes beyond the allowed scope policy"
                         .to_string(),
                 ));
             }
@@ -698,6 +738,9 @@ impl McpOAuthService {
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?
             .ok_or(McpOAuthError::AuthorizationRequired)?;
+        let allowed_scopes = settings.policy.requested_scope_owned();
+        validate_scope_values(&loaded.credentials.scopes, &allowed_scopes)
+            .map_err(McpOAuthError::Disabled)?;
         let epoch = (
             loaded.credential.connection_id,
             loaded.credential.generation,
@@ -974,8 +1017,13 @@ fn validate_callback_issuer(
     Ok(())
 }
 
-fn validate_granted_scopes(credentials: &StoredCredentials) -> Result<(), McpOAuthError> {
-    super::store::validate_stored_scopes(credentials).map_err(McpOAuthError::Disabled)
+fn validate_granted_scopes(
+    credentials: &StoredCredentials,
+    policy: McpOAuthPolicy,
+) -> Result<(), McpOAuthError> {
+    policy
+        .validate_granted_scopes(&credentials.granted_scopes)
+        .map_err(McpOAuthError::Disabled)
 }
 
 fn validate_redirect_base(value: &str) -> Result<(), McpOAuthError> {
@@ -1014,9 +1062,13 @@ fn validate_redirect_base(value: &str) -> Result<(), McpOAuthError> {
     Ok(())
 }
 
-fn choose_auth_method(metadata: &AuthorizationMetadata) -> Result<&'static str, McpOAuthError> {
+fn choose_auth_method(
+    metadata: &AuthorizationMetadata,
+    allow_public_client: bool,
+) -> Result<&'static str, McpOAuthError> {
     const BASIC: &str = "client_secret_basic";
     const POST: &str = "client_secret_post";
+    const NONE: &str = "none";
     let supported = metadata
         .additional_fields
         .get("token_endpoint_auth_methods_supported")
@@ -1030,9 +1082,11 @@ fn choose_auth_method(metadata: &AuthorizationMetadata) -> Result<&'static str, 
                 Ok(BASIC)
             } else if has(POST) {
                 Ok(POST)
+            } else if allow_public_client && has(NONE) {
+                Ok(NONE)
             } else {
                 Err(McpOAuthError::Disabled(
-                    "the authorization server supports no confidential client authentication method"
+                    "the authorization server supports no suitable client authentication method"
                         .to_string(),
                 ))
             }
@@ -1046,23 +1100,33 @@ fn manager_auth_method(metadata: &AuthorizationMetadata) -> &'static str {
         .additional_fields
         .get("token_endpoint_auth_methods_supported")
         .and_then(serde_json::Value::as_array);
-    let uses_secret_post = supported
-        .map(|list| {
+    match supported {
+        None => "client_secret_basic",
+        Some(list) => {
             let has = |method: &str| list.iter().any(|value| value.as_str() == Some(method));
-            has("client_secret_post") && !has("client_secret_basic")
-        })
-        .unwrap_or(false);
-    if uses_secret_post {
-        "client_secret_post"
-    } else {
-        "client_secret_basic"
+            if has("client_secret_basic") {
+                "client_secret_basic"
+            } else if has("client_secret_post") {
+                "client_secret_post"
+            } else if has("none") {
+                "none"
+            } else {
+                "client_secret_basic"
+            }
+        }
     }
 }
 
 /// Refuse to reuse a registration whose declared method differs from the one
 /// the reconstructed manager would use.
 fn verify_auth_method(registration: &RegistrationSnapshot) -> Result<(), McpOAuthError> {
-    if registration.client_secret.is_none() {
+    if registration.client_auth_method == "none" {
+        if registration.client_secret.is_some() {
+            return Err(McpOAuthError::Disabled(
+                "the stored public client registration unexpectedly carries a secret".to_string(),
+            ));
+        }
+    } else if registration.client_secret.is_none() {
         return Err(McpOAuthError::Disabled(
             "the stored client registration has no client secret".to_string(),
         ));
@@ -1081,14 +1145,15 @@ async fn register_client(
     registration_endpoint: &str,
     redirect_uri: &str,
     client_auth_method: &str,
-) -> Result<(String, String), McpOAuthError> {
+    scope: &str,
+) -> Result<(String, Option<String>), McpOAuthError> {
     let body = serde_json::json!({
         "client_name": "prompt-ferry",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": client_auth_method,
-        "scope": MCP_OAUTH_SCOPE,
+        "scope": scope,
         "application_type": "web",
     });
     let payload =
@@ -1116,6 +1181,9 @@ async fn register_client(
                 "dynamic client registration did not return a client identifier".to_string(),
             )
         })?;
+    if client_auth_method == "none" {
+        return Ok((client_id.to_string(), None));
+    }
     let client_secret = value
         .get("client_secret")
         .and_then(serde_json::Value::as_str)
@@ -1125,7 +1193,7 @@ async fn register_client(
                 "dynamic client registration did not return a client secret".to_string(),
             )
         })?;
-    Ok((client_id.to_string(), client_secret.to_string()))
+    Ok((client_id.to_string(), Some(client_secret.to_string())))
 }
 
 /// The `resource` query parameter of an authorization URL, verbatim.

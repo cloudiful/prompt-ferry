@@ -900,11 +900,38 @@ export type McpProviderDescriptor = {
     default_url?: string | null;
     display_name: string;
     id: string;
+    oauth_scopes: Array<string>;
+    oauth_url?: string | null;
     provider_balance_supported: boolean;
     /**
      * Usage unit used by quota groups and usage views: `requests`/`credits`.
      */
     unit: string;
+};
+
+export type McpProviderUsageResponse = {
+    auth_mode: string;
+    dashboard_url?: string | null;
+    local_request_count?: number | null;
+    mode: string;
+    provider_kind: string;
+    server_id: string;
+    slots: Array<McpProviderUsageSlot>;
+    unit?: string | null;
+    updated_at: string;
+};
+
+export type McpProviderUsageSlot = {
+    error_code?: string | null;
+    included_in_plan?: number | null;
+    label: string;
+    plan_credits?: number | null;
+    remaining_credits?: number | null;
+    requests?: number | null;
+    resets_at?: string | null;
+    retryable: boolean;
+    slot: number;
+    status: string;
 };
 
 /**
@@ -1951,6 +1978,8 @@ export type RequestRecordDetail = {
     mcp_bearer_token_slot?: number | null;
     mcp_operation_name?: string | null;
     mcp_protocol_method?: string | null;
+    mcp_provider_cost_usd?: string | null;
+    mcp_provider_usage_count?: number | null;
     mcp_server_id?: string | null;
     mcp_server_name?: string | null;
     model?: string | null;
@@ -2075,6 +2104,8 @@ export type RequestRecordListRow = {
     mcp_bearer_token_slot?: number | null;
     mcp_operation_name?: string | null;
     mcp_protocol_method?: string | null;
+    mcp_provider_cost_usd?: string | null;
+    mcp_provider_usage_count?: number | null;
     mcp_server_id?: string | null;
     mcp_server_name?: string | null;
     model?: string | null;
@@ -3962,6 +3993,27 @@ export type TestMcpServerResponses = {
 };
 
 export type TestMcpServerResponse = TestMcpServerResponses[keyof TestMcpServerResponses];
+
+export type GetMcpProviderUsageData = {
+    body?: never;
+    path: {
+        /**
+         * MCP server ID
+         */
+        server_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/mcp-servers/{server_id}/usage';
+};
+
+export type GetMcpProviderUsageResponses = {
+    /**
+     * MCP provider usage
+     */
+    200: McpProviderUsageResponse;
+};
+
+export type GetMcpProviderUsageResponse = GetMcpProviderUsageResponses[keyof GetMcpProviderUsageResponses];
 
 export type GetModelCatalogData = {
     body?: never;

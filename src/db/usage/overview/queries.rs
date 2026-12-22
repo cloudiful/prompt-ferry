@@ -165,8 +165,7 @@ fn parse_breakdown<T: serde::de::DeserializeOwned>(
 /// None)` so the client never renders a fabricated provider or unit.
 fn mcp_provider_dimension(raw: Option<&str>) -> (Option<String>, Option<String>) {
     let provider_kind = crate::db::canonical_mcp_provider_kind(raw);
-    let usage_unit =
-        crate::db::mcp_provider_info(provider_kind).map(|info| info.unit.as_str().to_string());
+    let usage_unit = crate::db::mcp_provider_info(provider_kind).map(|_| "requests".to_string());
     (provider_kind.map(str::to_string), usage_unit)
 }
 
@@ -461,7 +460,7 @@ mod tests {
     fn mcp_provider_dimension_uses_the_registry_unit() {
         assert_eq!(
             mcp_provider_dimension(Some("firecrawl")),
-            (Some("firecrawl".to_string()), Some("credits".to_string()))
+            (Some("firecrawl".to_string()), Some("requests".to_string()))
         );
         assert_eq!(
             mcp_provider_dimension(Some("context7")),

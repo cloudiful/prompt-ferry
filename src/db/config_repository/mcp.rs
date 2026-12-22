@@ -104,12 +104,12 @@ impl super::ConfigRepository {
         crate::db::mark_mcp_lifecycle_learned(self.pool(), server, mode, protocol_version).await
     }
 
-    pub async fn sync_minimax_mcp_server(
+    pub async fn sync_managed_mcp_server(
         &self,
         endpoint: &ProviderEndpoint,
         requested_enabled: bool,
     ) -> Result<()> {
-        crate::db::sync_minimax_mcp_server(self.pool(), endpoint, requested_enabled).await
+        crate::db::sync_managed_mcp_server(self.pool(), endpoint, requested_enabled).await
     }
 
     pub async fn list_mcp_credentials(

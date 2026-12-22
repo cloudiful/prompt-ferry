@@ -25,16 +25,20 @@ pub const MCP_AUTH_MODES: [&str; 4] = [
 /// Canonical MCP provider preset ids (issue #296 Phase 1).
 pub const MCP_PROVIDER_GENERIC: &str = "generic";
 pub const MCP_PROVIDER_MINIMAX: &str = "minimax";
+pub const MCP_PROVIDER_DEEPSEEK: &str = "deepseek";
 pub const MCP_PROVIDER_CONTEXT7: &str = "context7";
 pub const MCP_PROVIDER_FIRECRAWL: &str = "firecrawl";
+pub const MCP_PROVIDER_PARALLEL: &str = "parallel";
 
 /// Known MCP provider ids. `generic` is the implicit preset for user-managed
 /// http/stdio servers and also acts as the explicit "clear preset" signal.
-pub const MCP_PROVIDER_KINDS: [&str; 4] = [
+pub const MCP_PROVIDER_KINDS: [&str; 6] = [
     MCP_PROVIDER_GENERIC,
     MCP_PROVIDER_MINIMAX,
+    MCP_PROVIDER_DEEPSEEK,
     MCP_PROVIDER_CONTEXT7,
     MCP_PROVIDER_FIRECRAWL,
+    MCP_PROVIDER_PARALLEL,
 ];
 
 /// True when `value` names a known provider preset. Unknown values stay
@@ -52,6 +56,8 @@ pub struct McpProviderInfo {
     pub display_name: &'static str,
     /// Official hosted MCP endpoint URL for the preset, when one exists.
     pub default_url: Option<&'static str>,
+    pub oauth_url: Option<&'static str>,
+    pub oauth_scopes: &'static [&'static str],
     /// Auth style the hosted endpoint expects.
     pub auth: McpProviderAuth,
     /// Usage unit used by quota groups and usage views for this provider.
@@ -83,11 +89,13 @@ impl McpProviderUnit {
     }
 }
 
-pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 4] = [
+pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 6] = [
     McpProviderInfo {
         id: MCP_PROVIDER_GENERIC,
         display_name: "Generic",
         default_url: None,
+        oauth_url: None,
+        oauth_scopes: &["read-mcp"],
         auth: McpProviderAuth::None,
         unit: McpProviderUnit::Requests,
         provider_balance_supported: false,
@@ -96,6 +104,18 @@ pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 4] = [
         id: MCP_PROVIDER_MINIMAX,
         display_name: "MiniMax",
         default_url: None,
+        oauth_url: None,
+        oauth_scopes: &[],
+        auth: McpProviderAuth::None,
+        unit: McpProviderUnit::Requests,
+        provider_balance_supported: false,
+    },
+    McpProviderInfo {
+        id: MCP_PROVIDER_DEEPSEEK,
+        display_name: "DeepSeek",
+        default_url: None,
+        oauth_url: None,
+        oauth_scopes: &[],
         auth: McpProviderAuth::None,
         unit: McpProviderUnit::Requests,
         provider_balance_supported: false,
@@ -104,6 +124,8 @@ pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 4] = [
         id: MCP_PROVIDER_CONTEXT7,
         display_name: "Context7",
         default_url: Some("https://mcp.context7.com/mcp"),
+        oauth_url: Some("https://mcp.context7.com/mcp/oauth"),
+        oauth_scopes: &["profile", "email", "offline_access"],
         auth: McpProviderAuth::Bearer,
         unit: McpProviderUnit::Requests,
         // Context7 exposes no stable public remaining-balance endpoint; only
@@ -114,9 +136,21 @@ pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 4] = [
         id: MCP_PROVIDER_FIRECRAWL,
         display_name: "Firecrawl",
         default_url: Some("https://mcp.firecrawl.dev/v2/mcp"),
+        oauth_url: Some("https://mcp.firecrawl.dev/v2/mcp-oauth"),
+        oauth_scopes: &["firecrawl:global", "offline_access"],
         auth: McpProviderAuth::Bearer,
         unit: McpProviderUnit::Credits,
         provider_balance_supported: true,
+    },
+    McpProviderInfo {
+        id: MCP_PROVIDER_PARALLEL,
+        display_name: "Parallel Fast",
+        default_url: Some("https://mcp.parallel.ai/mcp?login&tools=web_search"),
+        oauth_url: Some("https://mcp.parallel.ai/mcp?login&tools=web_search"),
+        oauth_scopes: &["*"],
+        auth: McpProviderAuth::Bearer,
+        unit: McpProviderUnit::Requests,
+        provider_balance_supported: false,
     },
 ];
 
@@ -262,13 +296,30 @@ pub fn effective_provider_kind(value: Option<&str>) -> &'static str {
     if id == MCP_PROVIDER_MINIMAX {
         return MCP_PROVIDER_MINIMAX;
     }
+    if id == MCP_PROVIDER_DEEPSEEK {
+        return MCP_PROVIDER_DEEPSEEK;
+    }
     if id == MCP_PROVIDER_CONTEXT7 {
         return MCP_PROVIDER_CONTEXT7;
     }
     if id == MCP_PROVIDER_FIRECRAWL {
         return MCP_PROVIDER_FIRECRAWL;
     }
+    if id == MCP_PROVIDER_PARALLEL {
+        return MCP_PROVIDER_PARALLEL;
+    }
     MCP_PROVIDER_GENERIC
+}
+
+pub fn mcp_provider_tool_allowlist(provider_kind: Option<&str>) -> Option<&'static [&'static str]> {
+    match effective_provider_kind(provider_kind) {
+        MCP_PROVIDER_PARALLEL => Some(&["web_search"]),
+        _ => None,
+    }
+}
+
+pub fn mcp_provider_allows_service_items(provider_kind: Option<&str>) -> bool {
+    mcp_provider_tool_allowlist(provider_kind).is_none()
 }
 
 pub fn is_valid_auth_mode(value: &str) -> bool {
@@ -488,7 +539,14 @@ mod provider_tests {
 
     #[test]
     fn registry_contains_required_presets() {
-        for id in ["generic", "minimax", "context7", "firecrawl"] {
+        for id in [
+            "generic",
+            "minimax",
+            "deepseek",
+            "context7",
+            "firecrawl",
+            "parallel",
+        ] {
             assert!(
                 is_known_mcp_provider(id),
                 "{id} must be a known provider preset"

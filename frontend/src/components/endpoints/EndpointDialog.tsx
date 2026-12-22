@@ -324,11 +324,22 @@ export function EndpointDialog({
             >
               {view === 'main' ? (
                 <div className="flex flex-wrap items-center gap-3">
-                  {values.provider === 'minimax' ? (
+                  {values.provider === 'minimax' ||
+                  values.provider === 'deepseek' ? (
                     <label className="inline-flex min-h-8 items-center gap-2 text-sm">
-                      <span>{t('minimaxMcp')}</span>
+                      <span>
+                        {t(
+                          values.provider === 'deepseek'
+                            ? 'deepseekMcp'
+                            : 'minimaxMcp',
+                        )}
+                      </span>
                       <Switch
-                        aria-label={t('minimaxMcp')}
+                        aria-label={t(
+                          values.provider === 'deepseek'
+                            ? 'deepseekMcp'
+                            : 'minimaxMcp',
+                        )}
                         checked={values.mcp_enabled}
                         onCheckedChange={(checked) =>
                           form.setFieldValue('mcp_enabled', checked === true)

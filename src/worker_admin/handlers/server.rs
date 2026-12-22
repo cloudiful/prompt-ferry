@@ -241,6 +241,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
         )
         .route("/admin/mcp-servers/{server_id}/test", post(test_mcp_server))
         .route(
+            "/admin/mcp-servers/{server_id}/usage",
+            get(get_mcp_provider_usage),
+        )
+        .route(
             "/admin/mcp-servers/{server_id}/oauth",
             get(get_mcp_oauth_status)
                 .post(start_mcp_oauth)

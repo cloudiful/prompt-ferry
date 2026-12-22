@@ -20,11 +20,13 @@ import { RequestRecordsStateChips } from '@/components/usage/RequestRecordsState
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import { useLocale } from '@/lib/i18n'
 import {
+  formatUsageCount,
   formatUsageDate,
   formatUsageInstant,
   formatUsageMs,
   formatUsagePercent,
   formatUsageTokenQuantity,
+  formatUsageUsd,
 } from '@/lib/usage-format'
 import {
   createUsageRecordView,
@@ -304,6 +306,24 @@ export function RequestRecordsTable({
             {row.original.mcp_operation_name || '-'}
           </span>
         ),
+      },
+      {
+        id: 'mcp_provider_usage',
+        header: t('mcpProviderUsage'),
+        cell: ({ row }) => {
+          const record = row.original
+          const parts: string[] = []
+          if (record.mcp_provider_usage_count != null) {
+            parts.push(formatUsageCount(record.mcp_provider_usage_count, locale))
+          }
+          const cost = formatUsageUsd(record.mcp_provider_cost_usd)
+          if (cost !== '-') parts.push(cost)
+          return (
+            <span className="whitespace-nowrap tabular-nums">
+              {parts.length > 0 ? parts.join(' · ') : '-'}
+            </span>
+          )
+        },
       },
       ...tailColumns,
     ]

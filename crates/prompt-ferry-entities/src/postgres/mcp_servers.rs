@@ -137,7 +137,12 @@ pub fn create_table_statement() -> TableCreateStatement {
     ));
     statement.check((
         "ck_mcp_server_transport",
-        Expr::col(Column::Transport).is_in(["http", "stdio", "builtin_minimax"]),
+        Expr::col(Column::Transport).is_in([
+            "http",
+            "stdio",
+            "builtin_minimax",
+            "builtin_deepseek",
+        ]),
     ));
     statement.check((
         "ck_mcp_server_tool_filter_mode",
@@ -164,7 +169,14 @@ pub fn create_table_statement() -> TableCreateStatement {
     ));
     statement.check((
         "ck_mcp_server_provider_kind",
-        Expr::col(Column::ProviderKind).is_in(["generic", "minimax", "context7", "firecrawl"]),
+        Expr::col(Column::ProviderKind).is_in([
+            "generic",
+            "minimax",
+            "context7",
+            "firecrawl",
+            "deepseek",
+            "parallel",
+        ]),
     ));
     statement
 }

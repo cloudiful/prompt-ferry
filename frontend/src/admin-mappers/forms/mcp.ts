@@ -1,5 +1,6 @@
 import type { McpServer, McpServerRequest } from '../../generated/admin-api'
 import type { McpEnvironmentVariableForm, McpForm } from '../../models'
+import { defaultMcpTimeoutMs, MCP_DEFAULT_TIMEOUT_MS } from '@/lib/mcp'
 
 import {
   normalizeJsonArray,
@@ -92,7 +93,7 @@ export function createEmptyMcpForm(): McpForm {
     disabled_tools: [],
     disabled_resources: [],
     enabled: true,
-    timeout_ms: 30000,
+    timeout_ms: MCP_DEFAULT_TIMEOUT_MS,
     lifecycle_policy: 'auto',
     lifecycle_manual_protocol_version: null,
   }
@@ -120,9 +121,11 @@ export function mcpServerToForm(server: McpServer): McpForm {
     transport:
       source.transport === 'builtin_minimax'
         ? 'builtin_minimax'
-        : source.transport === 'stdio'
-          ? 'stdio'
-          : 'http',
+        : source.transport === 'builtin_deepseek'
+          ? 'builtin_deepseek'
+          : source.transport === 'stdio'
+            ? 'stdio'
+            : 'http',
     provider_kind: source.provider_kind ?? 'generic',
     url: source.url ?? '',
     command_argv_text: JSON.stringify(commandArgv(source as McpServer)),
@@ -150,7 +153,7 @@ export function mcpServerToForm(server: McpServer): McpForm {
     disabled_tools: normalizeStringList(source.disabled_tools),
     disabled_resources: normalizeStringList(source.disabled_resources),
     enabled: source.enabled ?? true,
-    timeout_ms: source.timeout_ms ?? 30000,
+    timeout_ms: source.timeout_ms ?? defaultMcpTimeoutMs(source.provider_kind),
     lifecycle_policy:
       source.lifecycle_policy === 'legacy_initialize'
         ? 'legacy_initialize'
@@ -237,7 +240,7 @@ export function mcpFormToRequest(form: McpForm): McpServerRequest {
     enabled: form.enabled,
     env_json: form.transport === 'stdio' ? envJson : {},
     http_headers_json:
-      form.transport === 'http'
+      form.transport === 'http' && form.provider_kind !== 'parallel'
         ? parseJsonText(
             form.http_headers_text,
             {},

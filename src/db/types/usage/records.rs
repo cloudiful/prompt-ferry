@@ -66,6 +66,8 @@ pub struct RequestRecordListRow {
     pub abort_response_started: Option<bool>,
     pub failure_family: Option<RequestFailureFamily>,
     pub mcp_bearer_token_slot: Option<i16>,
+    pub mcp_provider_usage_count: Option<i64>,
+    pub mcp_provider_cost_usd: Option<String>,
     pub route_selection_reason: RouteSelectionReason,
     pub created_at: DateTime<Utc>,
 }
@@ -147,6 +149,8 @@ pub struct RequestRecordDetail {
     pub abort_response_started: Option<bool>,
     pub failure_family: Option<RequestFailureFamily>,
     pub mcp_bearer_token_slot: Option<i16>,
+    pub mcp_provider_usage_count: Option<i64>,
+    pub mcp_provider_cost_usd: Option<String>,
     pub route_selection_reason: RouteSelectionReason,
     /// Snapshot of the routed target's `thinking_effort_override` taken when
     /// the request was routed; `None` means the target had no override (or

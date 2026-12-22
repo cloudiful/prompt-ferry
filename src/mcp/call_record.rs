@@ -11,8 +11,15 @@
 //! an endpoint key id, a key label, a token slot, a stable error code and a
 //! bounded message.
 
+use serde_json::Value;
 use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
+
+const MAX_PROVIDER_USAGE_ENTRIES: usize = 32;
+const MAX_PROVIDER_USAGE_COUNT: i64 = 1_000_000;
+const PROVIDER_USAGE_COST_SCALE: u32 = 18;
+const PROVIDER_USAGE_COST_FACTOR: i128 = 1_000_000_000_000_000_000;
+const MAX_PROVIDER_USAGE_COST_SCALED: i128 = 1_000_000 * PROVIDER_USAGE_COST_FACTOR;
 
 /// The stable internal code of a tool result that reported a failure.
 pub(crate) const TOOL_ERROR_CODE: &str = "mcp_tool_error";
@@ -89,6 +96,7 @@ pub(crate) enum McpCallOutcome {
 /// The recorded state of one tracked call.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct McpCallRecord {
+    pub provider_usage: Option<McpProviderUsage>,
     /// The endpoint key that served the last attempt.
     pub endpoint_key_id: Option<Uuid>,
     /// The label of that endpoint key.
@@ -99,6 +107,12 @@ pub(crate) struct McpCallRecord {
     pub outcome: McpCallOutcome,
     /// How many attempts failed before the call settled.
     pub attempt_failures: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct McpProviderUsage {
+    pub count: i64,
+    pub cost_usd: String,
 }
 
 impl McpCallRecord {
@@ -120,6 +134,7 @@ struct TrackedState {
     endpoint_key_id: Option<Uuid>,
     endpoint_key_label: Option<String>,
     mcp_bearer_token_slot: Option<i16>,
+    provider_usage: Option<McpProviderUsage>,
     completed: bool,
     failure: Option<(String, String)>,
     attempt_failures: usize,
@@ -148,6 +163,13 @@ impl McpCallTracker {
     pub(crate) fn record_attempt_failure(&self) {
         let mut state = self.lock();
         state.attempt_failures = state.attempt_failures.saturating_add(1);
+    }
+
+    pub(crate) fn record_provider_usage(&self, usage: McpProviderUsage) {
+        let mut state = self.lock();
+        if state.provider_usage.is_none() {
+            state.provider_usage = Some(usage);
+        }
     }
 
     /// Record that the tracked call completed.
@@ -188,6 +210,7 @@ impl McpCallTracker {
             endpoint_key_id: state.endpoint_key_id,
             endpoint_key_label: state.endpoint_key_label.clone(),
             mcp_bearer_token_slot: state.mcp_bearer_token_slot,
+            provider_usage: state.provider_usage.clone(),
             outcome,
             attempt_failures: state.attempt_failures,
         }
@@ -198,6 +221,135 @@ impl McpCallTracker {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+pub(crate) fn parse_parallel_usage(response: &Value) -> Option<McpProviderUsage> {
+    if response.get("error").is_some() {
+        return None;
+    }
+    let result = response.get("result")?;
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let entries = result.get("_meta")?.get("parallel/usage")?.as_array()?;
+    if entries.len() > MAX_PROVIDER_USAGE_ENTRIES {
+        return None;
+    }
+    let mut count = 0i64;
+    let mut cost_scaled = 0i128;
+    for entry in entries {
+        let object = entry.as_object()?;
+        let name = object.get("name")?.as_str()?;
+        if name.is_empty() || name.trim().is_empty() || name.len() > 256 {
+            return None;
+        }
+        let entry_count = parse_provider_count(object.get("count")?)?;
+        let entry_cost = parse_provider_cost_scaled(object.get("cost_usd")?)?;
+        if entry_cost > MAX_PROVIDER_USAGE_COST_SCALED {
+            return None;
+        }
+        count = count.checked_add(entry_count)?;
+        if count > MAX_PROVIDER_USAGE_COUNT {
+            return None;
+        }
+        cost_scaled = cost_scaled.checked_add(entry_cost)?;
+        if cost_scaled > MAX_PROVIDER_USAGE_COST_SCALED {
+            return None;
+        }
+    }
+    Some(McpProviderUsage {
+        count,
+        cost_usd: format_provider_cost(cost_scaled),
+    })
+}
+
+fn parse_provider_count(value: &Value) -> Option<i64> {
+    let number = value.as_number()?;
+    if let Some(count) = number.as_i64() {
+        return (count >= 0).then_some(count);
+    }
+    number.as_u64().and_then(|count| i64::try_from(count).ok())
+}
+
+fn parse_provider_cost_scaled(value: &Value) -> Option<i128> {
+    let text = value.as_number()?.to_string();
+    parse_decimal_scaled(&text, PROVIDER_USAGE_COST_SCALE)
+}
+
+fn parse_decimal_scaled(text: &str, scale: u32) -> Option<i128> {
+    let text = text.trim();
+    if text.is_empty() || text.starts_with('-') {
+        return None;
+    }
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(index) => {
+            let exponent = text[index + 1..].parse::<i32>().ok()?;
+            (&text[..index], exponent)
+        }
+        None => (text, 0),
+    };
+    if mantissa.is_empty() {
+        return None;
+    }
+    let mut digits = String::with_capacity(mantissa.len());
+    let mut fraction_digits = 0i32;
+    let mut seen_dot = false;
+    let mut seen_digit = false;
+    for character in mantissa.chars() {
+        match character {
+            '0'..='9' => {
+                seen_digit = true;
+                digits.push(character);
+                if seen_dot {
+                    fraction_digits = fraction_digits.checked_add(1)?;
+                }
+            }
+            '.' if !seen_dot => seen_dot = true,
+            _ => return None,
+        }
+    }
+    if !seen_digit {
+        return None;
+    }
+    let mut value = digits.parse::<i128>().ok()?;
+    if value == 0 {
+        return Some(0);
+    }
+    let power = exponent
+        .checked_sub(fraction_digits)?
+        .checked_add(i32::try_from(scale).ok()?)?;
+    if power >= 0 {
+        let power = u32::try_from(power).ok()?;
+        if power > 38 {
+            return None;
+        }
+        for _ in 0..power {
+            value = value.checked_mul(10)?;
+            if value > MAX_PROVIDER_USAGE_COST_SCALED {
+                return None;
+            }
+        }
+    } else {
+        let power = u32::try_from(-power).ok()?;
+        let divisor = 10i128.checked_pow(power)?;
+        if value % divisor != 0 {
+            return None;
+        }
+        value /= divisor;
+    }
+    Some(value)
+}
+
+fn format_provider_cost(value: i128) -> String {
+    let whole = value / PROVIDER_USAGE_COST_FACTOR;
+    let fraction = value % PROVIDER_USAGE_COST_FACTOR;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    let fraction = format!("{fraction:018}");
+    let fraction = fraction.trim_end_matches('0');
+    format!("{whole}.{fraction}")
 }
 
 /// Record the outcome of a JSON-RPC response.

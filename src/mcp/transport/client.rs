@@ -53,6 +53,12 @@ pub(super) async fn call_once(
         let storage = storage.ok_or_else(|| anyhow!("MiniMax MCP requires unified storage"))?;
         return super::super::builtin::call(storage, server, &request, conversation_id).await;
     }
+    if server.transport == "builtin_deepseek" {
+        profile::dispatch();
+        let storage = storage.ok_or_else(|| anyhow!("DeepSeek MCP requires unified storage"))?;
+        return super::super::builtin::call_deepseek(storage, server, &request, conversation_id)
+            .await;
+    }
     if server.transport == "http"
         && server.effective_auth_mode() != crate::db::MCP_AUTH_MODE_OAUTH
         && let Some(storage) = storage
@@ -220,6 +226,9 @@ async fn connect_inner(
         }
         "builtin_minimax" => Err(anyhow!(
             "MiniMax built-in MCP does not use an upstream MCP connection"
+        )),
+        "builtin_deepseek" => Err(anyhow!(
+            "DeepSeek built-in MCP does not use an upstream MCP connection"
         )),
         other => Err(anyhow!("unsupported MCP transport {other}")),
     }
@@ -868,6 +877,21 @@ async fn dispatch(
         .get("method")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if !crate::db::mcp_provider_allows_service_items(server.provider_kind.as_deref())
+        && !matches!(method, "tools/list" | "tools/call")
+    {
+        anyhow::bail!("method is not allowed for this MCP provider preset");
+    }
+    if method == "tools/call" {
+        let tool_name = request.pointer("/params/name").and_then(Value::as_str);
+        let allowed = tool_name.is_some_and(|name| {
+            crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref())
+                .is_none_or(|allowlist| allowlist.contains(&name))
+        });
+        if !allowed {
+            anyhow::bail!("tool is not allowed for this MCP provider preset");
+        }
+    }
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
     let result = match method {
         "tools/list" => peer_list_or_empty(peer.list_all_tools().await, "tools")?,
@@ -1193,19 +1217,36 @@ fn http_transport_config(
     server: &McpServer,
     selected: SelectedToken,
 ) -> anyhow::Result<StreamableHttpClientTransportConfig> {
-    let mut config = StreamableHttpClientTransportConfig::with_uri(
-        server
-            .url
-            .as_deref()
-            .ok_or_else(|| anyhow!("MCP HTTP server missing url"))?
-            .to_string(),
-    );
+    let upstream_url = server
+        .url
+        .as_deref()
+        .ok_or_else(|| anyhow!("MCP HTTP server missing url"))?
+        .to_string();
+    let provider_kind = server.effective_provider_kind();
+    if let Some(info) = crate::db::mcp_provider_info(Some(provider_kind))
+        && info.default_url.is_some()
+    {
+        let expected = if server.effective_auth_mode() == crate::db::MCP_AUTH_MODE_OAUTH {
+            info.oauth_url.or(info.default_url)
+        } else {
+            info.default_url
+        };
+        if expected != Some(upstream_url.trim()) {
+            return Err(anyhow!("{} preset requires its official endpoint", info.id));
+        }
+    }
+    let mut config = StreamableHttpClientTransportConfig::with_uri(upstream_url);
     let effective_mode = server.effective_auth_mode();
     let headers = server
         .http_headers_json
         .as_object()
         .cloned()
         .unwrap_or_default();
+    if provider_kind == crate::db::MCP_PROVIDER_PARALLEL && !headers.is_empty() {
+        return Err(anyhow!(
+            "parallel preset does not allow custom HTTP headers"
+        ));
+    }
     let mut custom_headers = if headers.is_empty() {
         HashMap::new()
     } else {

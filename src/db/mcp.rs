@@ -361,46 +361,99 @@ pub async fn update_mcp_server(
     Ok(server)
 }
 
-pub async fn sync_minimax_mcp_server(
+fn managed_provider(endpoint: &ProviderEndpoint) -> Option<(&'static str, &'static str)> {
+    match endpoint.provider {
+        EndpointProvider::Minimax => Some(("builtin_minimax", crate::db::MCP_PROVIDER_MINIMAX)),
+        EndpointProvider::DeepSeek => Some(("builtin_deepseek", crate::db::MCP_PROVIDER_DEEPSEEK)),
+        _ => None,
+    }
+}
+
+fn managed_identity_matches(
+    server_transport: &str,
+    server_provider_kind: Option<&str>,
+    transport: &str,
+    provider_kind: &str,
+) -> bool {
+    server_transport == transport && server_provider_kind == Some(provider_kind)
+}
+
+async fn update_managed_mcp_server(
+    pool: &PgPool,
+    server_id: uuid::Uuid,
+    endpoint: &ProviderEndpoint,
+    enabled: bool,
+) -> Result<bool> {
+    let db = postgres_connection(pool);
+    let updated = mcp_servers::Entity::update_many()
+        .col_expr(
+            mcp_servers::Column::Scope,
+            Expr::value(endpoint.scope.clone()),
+        )
+        .col_expr(
+            mcp_servers::Column::OwnerUserId,
+            Expr::value(endpoint.owner_user_id),
+        )
+        .col_expr(mcp_servers::Column::Enabled, Expr::value(enabled))
+        .col_expr(mcp_servers::Column::UpdatedAt, Expr::current_timestamp())
+        .filter(mcp_servers::Column::ServerId.eq(server_id))
+        .filter(mcp_servers::Column::SourceEndpointId.eq(endpoint.endpoint_id))
+        .exec_with_returning(&db)
+        .await
+        .map_err(native_error)?
+        .into_iter()
+        .next()
+        .is_some();
+    Ok(updated)
+}
+
+async fn retire_managed_mcp_server(
+    pool: &PgPool,
+    endpoint_id: uuid::Uuid,
+    server_id: uuid::Uuid,
+) -> Result<()> {
+    let db = postgres_connection(pool);
+    mcp_servers::Entity::delete_many()
+        .filter(mcp_servers::Column::ServerId.eq(server_id))
+        .filter(mcp_servers::Column::SourceEndpointId.eq(endpoint_id))
+        .exec(&db)
+        .await
+        .map_err(native_error)?;
+    Ok(())
+}
+
+pub async fn sync_managed_mcp_server(
     pool: &PgPool,
     endpoint: &ProviderEndpoint,
     requested_enabled: bool,
 ) -> Result<()> {
     let existing = get_mcp_server_by_source_endpoint(pool, endpoint.endpoint_id).await?;
-    let enabled =
-        requested_enabled && endpoint.enabled && endpoint.provider == EndpointProvider::Minimax;
-    if let Some(server) = existing {
-        let db = postgres_connection(pool);
-        let updated = mcp_servers::Entity::update_many()
-            .col_expr(
-                mcp_servers::Column::Scope,
-                Expr::value(endpoint.scope.clone()),
-            )
-            .col_expr(
-                mcp_servers::Column::OwnerUserId,
-                Expr::value(endpoint.owner_user_id),
-            )
-            .col_expr(mcp_servers::Column::Enabled, Expr::value(enabled))
-            .col_expr(mcp_servers::Column::UpdatedAt, Expr::current_timestamp())
-            .filter(mcp_servers::Column::ServerId.eq(server.server_id))
-            .filter(mcp_servers::Column::SourceEndpointId.is_not_null())
-            .exec_with_returning(&db)
-            .await
-            .map_err(native_error)?
-            .into_iter()
-            .next()
-            .map(server_from_model);
-        if updated.is_some() {
-            return Ok(());
+    let managed = managed_provider(endpoint);
+    let Some((transport, provider_kind)) = managed else {
+        if let Some(server) = existing {
+            retire_managed_mcp_server(pool, endpoint.endpoint_id, server.server_id).await?;
         }
-        // The managed row is gone (e.g. concurrent delete) - fall through to
-        // recreate it below instead of silently leaving the endpoint without
-        // its managed MCP server.
+        return Ok(());
+    };
+    let enabled = requested_enabled && endpoint.enabled;
+    if let Some(server) = existing {
+        if managed_identity_matches(
+            &server.transport,
+            server.provider_kind.as_deref(),
+            transport,
+            provider_kind,
+        ) {
+            if update_managed_mcp_server(pool, server.server_id, endpoint, enabled).await? {
+                return Ok(());
+            }
+        } else {
+            retire_managed_mcp_server(pool, endpoint.endpoint_id, server.server_id).await?;
+        }
     }
-    if endpoint.provider != EndpointProvider::Minimax || !requested_enabled {
+    if !requested_enabled {
         return Ok(());
     }
-    create_managed_mcp_server(pool, endpoint, enabled).await
+    create_managed_mcp_server(pool, endpoint, transport, provider_kind, enabled).await
 }
 
 /// Insert the managed MCP row for a MiniMax endpoint, recovering from the
@@ -411,6 +464,8 @@ pub async fn sync_minimax_mcp_server(
 async fn create_managed_mcp_server(
     pool: &PgPool,
     endpoint: &ProviderEndpoint,
+    transport: &'static str,
+    provider_kind: &'static str,
     enabled: bool,
 ) -> Result<()> {
     let base_name = format!("{} MCP", endpoint.name.trim());
@@ -423,10 +478,11 @@ async fn create_managed_mcp_server(
 
     let mut name = initial_name;
     let mut used_fallback = name == fallback_name;
+    let mut source_conflicts = 0usize;
     loop {
         match create_mcp_server(
             pool,
-            managed_mcp_server_input(endpoint, name.clone(), enabled),
+            managed_mcp_server_input(endpoint, transport, provider_kind, name.clone(), enabled),
         )
         .await
         {
@@ -436,32 +492,30 @@ async fn create_managed_mcp_server(
                     return Err(err);
                 };
                 if constraint == "idx_mcp_servers_source_endpoint" {
-                    // A concurrent insert won the race for this source
-                    // endpoint. Re-read the existing row and apply the
-                    // requested enabled/scope via the managed-updater.
-                    if let Some(server) =
+                    let Some(server) =
                         get_mcp_server_by_source_endpoint(pool, endpoint.endpoint_id).await?
-                    {
-                        let db = postgres_connection(pool);
-                        let _ = mcp_servers::Entity::update_many()
-                            .col_expr(
-                                mcp_servers::Column::Scope,
-                                Expr::value(endpoint.scope.clone()),
-                            )
-                            .col_expr(
-                                mcp_servers::Column::OwnerUserId,
-                                Expr::value(endpoint.owner_user_id),
-                            )
-                            .col_expr(mcp_servers::Column::Enabled, Expr::value(enabled))
-                            .col_expr(mcp_servers::Column::UpdatedAt, Expr::current_timestamp())
-                            .filter(mcp_servers::Column::ServerId.eq(server.server_id))
-                            .filter(mcp_servers::Column::SourceEndpointId.is_not_null())
-                            .exec_with_returning(&db)
-                            .await
-                            .map_err(native_error)?;
-                        return Ok(());
+                    else {
+                        return Err(err);
+                    };
+                    if managed_identity_matches(
+                        &server.transport,
+                        server.provider_kind.as_deref(),
+                        transport,
+                        provider_kind,
+                    ) {
+                        if update_managed_mcp_server(pool, server.server_id, endpoint, enabled)
+                            .await?
+                        {
+                            return Ok(());
+                        }
+                        continue;
                     }
-                    return Err(err);
+                    retire_managed_mcp_server(pool, endpoint.endpoint_id, server.server_id).await?;
+                    source_conflicts += 1;
+                    if source_conflicts > 8 {
+                        return Err(err);
+                    }
+                    continue;
                 }
                 if constraint == "mcp_servers_name_key" {
                     if used_fallback {
@@ -483,6 +537,8 @@ async fn create_managed_mcp_server(
 
 fn managed_mcp_server_input(
     endpoint: &ProviderEndpoint,
+    transport: &'static str,
+    provider_kind: &'static str,
     name: String,
     enabled: bool,
 ) -> McpServerInput {
@@ -492,8 +548,8 @@ fn managed_mcp_server_input(
         source_endpoint_id: Some(endpoint.endpoint_id),
         name,
         aggregate_naming_mode: "passthrough_preferred".to_string(),
-        transport: "builtin_minimax".to_string(),
-        provider_kind: Some(crate::db::MCP_PROVIDER_MINIMAX.to_string()),
+        transport: transport.to_string(),
+        provider_kind: Some(provider_kind.to_string()),
         url: None,
         command: None,
         args: serde_json::json!([]),

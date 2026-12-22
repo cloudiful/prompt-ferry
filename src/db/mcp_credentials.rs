@@ -236,7 +236,7 @@ pub async fn backfill_credential_provider_kinds(pool: &PgPool) -> Result<i64> {
     let target: Expr = Expr::case(
         server_kind
             .clone()
-            .is_in(["context7", "firecrawl", "minimax"]),
+            .is_in(["context7", "firecrawl", "minimax", "deepseek", "parallel"]),
         server_kind,
     )
     .finally(Expr::value(Value::String(None)))

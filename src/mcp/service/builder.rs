@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::db::{McpServer, downstream::GrantPolicy};
 
 use crate::mcp::cache::ServerCatalogSnapshot;
-use crate::mcp::filtering::{is_disabled_item, is_tool_allowed};
+use crate::mcp::filtering::{is_disabled_item, is_tool_allowed, provider_allows_service_items};
 use crate::mcp::output_schema::normalize_tool_output_schema;
 use crate::mcp::protocol::{encode_resource_template_uri, encode_resource_uri};
 
@@ -106,6 +106,14 @@ fn is_visible(
     visibility: CatalogVisibility,
     grant: Option<&GrantPolicy>,
 ) -> bool {
+    if !provider_allows_service_items(server) {
+        if kind != AggregateKind::Tools {
+            return false;
+        }
+        if !crate::mcp::filtering::provider_allows_tool(server, upstream_name) {
+            return false;
+        }
+    }
     if visibility == CatalogVisibility::Admin {
         return true;
     }

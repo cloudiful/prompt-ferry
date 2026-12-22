@@ -197,6 +197,25 @@ pub struct McpServerRequest {
 }
 
 impl McpServerRequest {
+    fn resolved_provider_kind(&self, existing: Option<&db::McpServer>) -> Option<String> {
+        if self.transport == "builtin_minimax" {
+            Some(db::MCP_PROVIDER_MINIMAX.to_string())
+        } else if self.transport == "builtin_deepseek" {
+            Some(db::MCP_PROVIDER_DEEPSEEK.to_string())
+        } else if self.transport != "http" {
+            None
+        } else {
+            match self.provider_kind.as_deref().map(str::trim) {
+                None => existing.and_then(|server| {
+                    let kind = server.effective_provider_kind();
+                    (kind != db::MCP_PROVIDER_GENERIC).then(|| kind.to_string())
+                }),
+                Some("") | Some(db::MCP_PROVIDER_GENERIC) => None,
+                Some(value) => Some(value.to_string()),
+            }
+        }
+    }
+
     pub async fn validate_for_create(
         &self,
         state: &AdminState,
@@ -226,6 +245,7 @@ impl McpServerRequest {
         user: &SessionUser,
         existing_server: Option<&db::McpServer>,
     ) -> db::McpServerInput {
+        let provider_kind = self.resolved_provider_kind(existing_server);
         let (scope, owner_user_id) = if user.is_admin {
             (
                 self.scope.unwrap_or_else(|| "admin".to_string()),
@@ -242,12 +262,18 @@ impl McpServerRequest {
         // http/stdio updates, omitting `source_endpoint_id` must clear the
         // existing binding so the managed row can be reconfigured without
         // dragging the previous endpoint linkage along.
-        let source_endpoint_id = if self.transport == "builtin_minimax" {
+        let source_endpoint_id = if is_builtin_transport(&self.transport) {
             self.source_endpoint_id
                 .or_else(|| existing_server.and_then(|server| server.source_endpoint_id))
         } else {
             None
         };
+        let old_provider_kind = existing_server
+            .map(|server| server.effective_provider_kind())
+            .unwrap_or(db::MCP_PROVIDER_GENERIC);
+        let new_provider_kind = provider_kind.as_deref().unwrap_or(db::MCP_PROVIDER_GENERIC);
+        let provider_identity_changed = old_provider_kind != new_provider_kind;
+        let hosted_preset = hosted_bearer_preset(&self.transport, provider_kind.as_deref());
         // Explicit auth mode so bearer/basic remain unambiguous. Preserve
         // legacy bearer configs: if the request omits auth_mode, keep the
         // existing effective mode or infer from provided credentials.
@@ -259,6 +285,8 @@ impl McpServerRequest {
                 .unwrap_or_else(|| {
                     if let Some(existing) = existing_server {
                         existing.effective_auth_mode().to_string()
+                    } else if hosted_preset.is_some() {
+                        db::MCP_AUTH_MODE_BEARER.to_string()
                     } else {
                         let has_bearer = self.bearer_tokens.as_ref().is_some_and(|tokens| {
                             tokens.iter().any(|t| !t.token.trim().is_empty())
@@ -284,6 +312,10 @@ impl McpServerRequest {
         if self.transport != "http" || !db::is_valid_auth_mode(&auth_mode) {
             auth_mode = db::MCP_AUTH_MODE_NONE.to_string();
         }
+        if hosted_preset.is_some() && auth_mode != db::MCP_AUTH_MODE_OAUTH {
+            auth_mode = db::MCP_AUTH_MODE_BEARER.to_string();
+        }
+        let inherited_credentials = existing_server.filter(|_| !provider_identity_changed);
         let bearer_tokens_json = self
             .bearer_tokens
             .map(|tokens| {
@@ -304,7 +336,7 @@ impl McpServerRequest {
                         .collect(),
                 )
             })
-            .or_else(|| existing_server.map(|server| server.bearer_tokens_json.clone()))
+            .or_else(|| inherited_credentials.map(|server| server.bearer_tokens_json.clone()))
             .unwrap_or_else(|| serde_json::json!([]));
         // Basic credentials: keep existing when the request omits them so a
         // bearer<->basic switch does not wipe the other credential set.
@@ -312,12 +344,15 @@ impl McpServerRequest {
             Some(value) => {
                 let trimmed = value.trim().to_string();
                 if trimmed.is_empty() {
-                    existing_server.and_then(|s| s.basic_username.clone())
+                    inherited_credentials
+                        .and_then(|s| s.basic_username.clone())
+                        .map(Some)
+                        .unwrap_or(None)
                 } else {
                     Some(trimmed)
                 }
             }
-            None => existing_server.and_then(|s| s.basic_username.clone()),
+            None => inherited_credentials.and_then(|s| s.basic_username.clone()),
         };
         let basic_password = match self.basic_password {
             Some(value) => {
@@ -325,12 +360,12 @@ impl McpServerRequest {
                 if trimmed.is_empty() {
                     // Empty string means keep existing when updating, or no
                     // password when creating.
-                    existing_server.and_then(|s| s.basic_password.clone())
+                    inherited_credentials.and_then(|s| s.basic_password.clone())
                 } else {
                     Some(trimmed)
                 }
             }
-            None => existing_server.and_then(|s| s.basic_password.clone()),
+            None => inherited_credentials.and_then(|s| s.basic_password.clone()),
         };
         // When auth_mode is not basic, do not clear stored basic credentials
         // so they remain for a later switch. Same for bearer when not selected.
@@ -339,40 +374,39 @@ impl McpServerRequest {
         } else {
             // Preserve existing basic credentials even when not active.
             (
-                existing_server
+                inherited_credentials
                     .and_then(|s| s.basic_username.clone())
                     .or(basic_username),
-                existing_server
+                inherited_credentials
                     .and_then(|s| s.basic_password.clone())
                     .or(basic_password),
             )
         };
-        // Managed rows (builtin_minimax) are always the minimax preset;
-        // explicit requests cannot re-label them. Presets only ride on the
-        // standard http transport, so switching a row to stdio drops any
-        // previously attached preset.
-        let provider_kind = if self.transport == "builtin_minimax" {
-            Some(db::MCP_PROVIDER_MINIMAX.to_string())
-        } else if self.transport != "http" {
-            None
-        } else {
-            match self.provider_kind.as_deref().map(str::trim) {
-                // Field omitted: keep the stored value (or untyped for new
-                // rows) so legacy clients are unaffected.
-                None => existing_server.and_then(|server| server.provider_kind.clone()),
-                // Explicit empty string or "generic" clears the binding.
-                Some("") | Some(db::MCP_PROVIDER_GENERIC) => None,
-                Some(value) => Some(value.to_string()),
+        let hosted_url = hosted_preset.and_then(|info| {
+            if auth_mode == db::MCP_AUTH_MODE_OAUTH {
+                info.oauth_url.or(info.default_url)
+            } else {
+                info.default_url
             }
+        });
+        let http_headers_json =
+            if hosted_preset.is_some_and(|info| info.id == db::MCP_PROVIDER_PARALLEL) {
+                serde_json::json!({})
+            } else {
+                self.http_headers_json
+                    .unwrap_or_else(|| serde_json::json!({}))
+            };
+        let default_timeout_ms = if provider_kind.as_deref() == Some(db::MCP_PROVIDER_FIRECRAWL) {
+            300_000
+        } else {
+            30_000
         };
-        // Hosted presets are server-derived: a Context7/Firecrawl row always
-        // uses the official endpoint and bearer auth regardless of what the
-        // client omitted, so a nullable request can never persist a preset
-        // with a contradictory URL or auth mode.
-        let hosted_preset = hosted_bearer_preset(&self.transport, provider_kind.as_deref());
-        if hosted_preset.is_some() {
-            auth_mode = db::MCP_AUTH_MODE_BEARER.to_string();
-        }
+        let timeout_ms = match self.timeout_ms {
+            Some(value) => value.clamp(100, 300_000),
+            None => existing_server
+                .map(|server| server.timeout_ms)
+                .unwrap_or(default_timeout_ms),
+        };
         db::McpServerInput {
             scope,
             owner_user_id,
@@ -384,16 +418,14 @@ impl McpServerRequest {
             transport: self.transport,
             provider_kind,
             url: match hosted_preset {
-                Some(info) => info.default_url.map(str::to_string),
+                Some(_) => hosted_url.map(str::to_string),
                 None => self.url,
             },
             command: self.command,
             args: self.args.unwrap_or_else(|| serde_json::json!([])),
             env_json,
             bearer_tokens_json,
-            http_headers_json: self
-                .http_headers_json
-                .unwrap_or_else(|| serde_json::json!({})),
+            http_headers_json,
             auth_mode,
             basic_username,
             basic_password,
@@ -419,7 +451,7 @@ impl McpServerRequest {
                 .disabled_resources
                 .unwrap_or_else(|| serde_json::json!([])),
             enabled: self.enabled.unwrap_or(true),
-            timeout_ms: self.timeout_ms.unwrap_or(30_000).clamp(100, 300_000),
+            timeout_ms,
             lifecycle_policy: self.lifecycle_policy.unwrap_or_else(|| {
                 existing_server
                     .map(|server| server.lifecycle_policy.clone())
@@ -445,13 +477,50 @@ impl McpServerRequest {
     ) -> Result<(), ApiError> {
         if !matches!(
             self.transport.as_str(),
-            "http" | "stdio" | "builtin_minimax"
+            "http" | "stdio" | "builtin_minimax" | "builtin_deepseek"
         ) {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_transport",
-                "transport must be http, stdio, or builtin_minimax",
+                "transport must be http, stdio, builtin_minimax, or builtin_deepseek",
             ));
+        }
+        if let Some(timeout_ms) = self.timeout_ms
+            && !(100..=300_000).contains(&timeout_ms)
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_timeout_ms",
+                "timeout_ms must be between 100 and 300000",
+            ));
+        }
+        let existing_server_for_identity = match existing_server_id {
+            Some(id) => state
+                .config_repository
+                .get_mcp_server(id)
+                .await
+                .map_err(|err| ApiError::internal(state, err))?,
+            None => None,
+        };
+        if let Some(existing) = existing_server_for_identity.as_ref()
+            && (is_builtin_transport(&existing.transport) || is_builtin_transport(&self.transport))
+        {
+            if self.transport != existing.transport {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_transport",
+                    "managed MCP transport cannot be changed",
+                ));
+            }
+            if let Some(source_endpoint_id) = self.source_endpoint_id
+                && Some(source_endpoint_id) != existing.source_endpoint_id
+            {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_source_endpoint",
+                    "managed MCP source endpoint cannot be rebound",
+                ));
+            }
         }
         // Personal OAuth is only valid for one personal, owner-managed HTTPS
         // HTTP server. Admin-scope rows, stdio/builtin transports, provider
@@ -512,39 +581,62 @@ impl McpServerRequest {
                     "personal MCP OAuth does not support a per-server proxy",
                 ));
             }
-            if self
-                .provider_kind
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|kind| !kind.is_empty() && kind != db::MCP_PROVIDER_GENERIC)
-            {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_auth_mode",
-                    "personal MCP OAuth does not support a provider preset",
-                ));
-            }
-            let url = self
-                .url
-                .as_deref()
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-                .ok_or_else(|| {
+            let resolved_provider_kind =
+                self.resolved_provider_kind(existing_server_for_identity.as_ref());
+            if let Some(provider_kind) = resolved_provider_kind.as_deref() {
+                let info = db::mcp_provider_info(Some(provider_kind)).ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_provider_kind",
+                        "unknown MCP provider preset",
+                    )
+                })?;
+                let oauth_url = info.oauth_url.ok_or_else(|| {
                     ApiError::new(
                         StatusCode::BAD_REQUEST,
                         "invalid_auth_mode",
-                        "personal MCP OAuth requires an HTTPS server URL",
+                        format!("{} preset does not support personal MCP OAuth", info.id),
                     )
                 })?;
-            let https = reqwest::Url::parse(url)
-                .map(|url| url.scheme() == "https")
-                .unwrap_or(false);
-            if !https {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_auth_mode",
-                    "personal MCP OAuth requires an HTTPS server URL",
-                ));
+                if let Some(url) = self
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    && !urls_equivalent(url, oauth_url)
+                {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_provider_url",
+                        format!(
+                            "{} preset personal OAuth uses the official endpoint {oauth_url}",
+                            info.id
+                        ),
+                    ));
+                }
+            } else {
+                let url = self
+                    .url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_auth_mode",
+                            "personal MCP OAuth requires an HTTPS server URL",
+                        )
+                    })?;
+                let https = reqwest::Url::parse(url)
+                    .map(|url| url.scheme() == "https")
+                    .unwrap_or(false);
+                if !https {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_auth_mode",
+                        "personal MCP OAuth requires an HTTPS server URL",
+                    ));
+                }
             }
         }
         // Issue #375 Phase F: per-row proxy scheme whitelist (reuse #368).
@@ -576,7 +668,7 @@ impl McpServerRequest {
                 return Err(ApiError::new(
                     StatusCode::BAD_REQUEST,
                     "invalid_provider_kind",
-                    "provider_kind must be one of generic, minimax, context7, firecrawl",
+                    "provider_kind must be one of generic, minimax, deepseek, context7, firecrawl, parallel",
                 ));
             }
             if provider_kind == db::MCP_PROVIDER_MINIMAX {
@@ -585,6 +677,14 @@ impl McpServerRequest {
                         StatusCode::BAD_REQUEST,
                         "invalid_provider_kind",
                         "provider_kind minimax requires the builtin_minimax transport",
+                    ));
+                }
+            } else if provider_kind == db::MCP_PROVIDER_DEEPSEEK {
+                if self.transport != "builtin_deepseek" {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_provider_kind",
+                        "provider_kind deepseek requires the builtin_deepseek transport",
                     ));
                 }
             } else if self.transport != "http" {
@@ -616,74 +716,112 @@ impl McpServerRequest {
                 },
             };
             if let Some(info) = hosted_bearer_preset("http", provider_kind.as_deref()) {
-                let default_url = info.default_url.unwrap_or_default();
-                if let Some(url) = self
-                    .url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|url| !url.is_empty())
-                    && !urls_equivalent(url, default_url)
-                {
-                    return Err(ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_provider_url",
-                        format!(
-                            "{} preset uses the official endpoint {default_url}; choose generic for a custom URL",
-                            info.id
-                        ),
-                    ));
-                }
-                if let Some(auth_mode) = self
+                let effective_auth = self
                     .auth_mode
                     .as_deref()
                     .map(str::trim)
                     .filter(|mode| !mode.is_empty())
-                    && auth_mode != db::MCP_AUTH_MODE_BEARER
+                    .map(str::to_string)
+                    .or_else(|| {
+                        existing_server_id.and_then(|id| {
+                            existing_server_for_identity
+                                .as_ref()
+                                .filter(|server| server.server_id == id)
+                                .map(|server| server.effective_auth_mode().to_string())
+                        })
+                    })
+                    .unwrap_or_else(|| db::MCP_AUTH_MODE_BEARER.to_string());
+                if info.id == db::MCP_PROVIDER_PARALLEL
+                    && !parallel_allows_headers(self.http_headers_json.as_ref())
                 {
                     return Err(ApiError::new(
                         StatusCode::BAD_REQUEST,
-                        "invalid_provider_auth",
-                        format!("{} preset only supports bearer auth", info.id),
+                        "invalid_http_headers",
+                        "parallel preset does not allow custom HTTP headers",
                     ));
                 }
-                let has_usable_request_token = self.bearer_tokens.as_ref().is_some_and(|tokens| {
-                    tokens
-                        .iter()
-                        .any(|token| token.enabled && !token.token.trim().is_empty())
-                });
-                if !has_usable_request_token {
-                    // An explicit `bearer_tokens: []` means "clear the
-                    // credentials": a hosted preset must never be persisted
-                    // with an empty token merely because the previous row had
-                    // one. Only an omitted field inherits the existing token.
-                    if self.bearer_tokens.is_some() {
+                if effective_auth == db::MCP_AUTH_MODE_OAUTH {
+                    let oauth_url = info.oauth_url.ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_provider_auth",
+                            format!("{} preset only supports bearer auth", info.id),
+                        )
+                    })?;
+                    if let Some(url) = self
+                        .url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|url| !url.is_empty())
+                        && !urls_equivalent(url, oauth_url)
+                    {
                         return Err(ApiError::new(
                             StatusCode::BAD_REQUEST,
-                            "invalid_bearer_tokens",
-                            format!("{} preset requires a bearer token", info.id),
+                            "invalid_provider_url",
+                            format!(
+                                "{} preset personal OAuth uses the official endpoint {oauth_url}",
+                                info.id
+                            ),
                         ));
                     }
-                    let has_existing = match existing_server_id {
-                        Some(id) => state
-                            .config_repository
-                            .get_mcp_server(id)
-                            .await
-                            .map_err(|err| ApiError::internal(state, err))?
+                } else if effective_auth == db::MCP_AUTH_MODE_BEARER {
+                    let default_url = info.default_url.unwrap_or_default();
+                    if let Some(url) = self
+                        .url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|url| !url.is_empty())
+                        && !urls_equivalent(url, default_url)
+                    {
+                        return Err(ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_provider_url",
+                            format!(
+                                "{} preset uses the official endpoint {default_url}; choose generic for a custom URL",
+                                info.id
+                            ),
+                        ));
+                    }
+                    let has_usable_request_token =
+                        self.bearer_tokens.as_ref().is_some_and(|tokens| {
+                            tokens
+                                .iter()
+                                .any(|token| token.enabled && !token.token.trim().is_empty())
+                        });
+                    if !has_usable_request_token {
+                        if self.bearer_tokens.is_some() {
+                            return Err(ApiError::new(
+                                StatusCode::BAD_REQUEST,
+                                "invalid_bearer_tokens",
+                                format!("{} preset requires a bearer token", info.id),
+                            ));
+                        }
+                        let has_existing = existing_server_for_identity
+                            .as_ref()
+                            .filter(|server| server.effective_provider_kind() == info.id)
                             .is_some_and(|server| {
                                 server
                                     .bearer_tokens()
                                     .iter()
                                     .any(|token| token.enabled && !token.token.trim().is_empty())
-                            }),
-                        None => false,
-                    };
-                    if !has_existing {
-                        return Err(ApiError::new(
-                            StatusCode::BAD_REQUEST,
-                            "invalid_bearer_tokens",
-                            format!("{} preset requires a bearer token", info.id),
-                        ));
+                            });
+                        if !has_existing {
+                            return Err(ApiError::new(
+                                StatusCode::BAD_REQUEST,
+                                "invalid_bearer_tokens",
+                                format!("{} preset requires a bearer token", info.id),
+                            ));
+                        }
                     }
+                } else {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_provider_auth",
+                        format!(
+                            "{} preset only supports bearer or personal OAuth auth",
+                            info.id
+                        ),
+                    ));
                 }
             }
         }
@@ -692,21 +830,29 @@ impl McpServerRequest {
         // effective value drives both the source-presence check and the
         // MiniMax endpoint validation below, so http/stdio updates that
         // clear the binding do not leak the old endpoint here.
-        let effective_source_endpoint_id = if self.transport == "builtin_minimax" {
+        let builtin_transport = is_builtin_transport(&self.transport);
+        let effective_source_endpoint_id = if builtin_transport {
             self.source_endpoint_id.or(existing_source_endpoint_id)
         } else {
             None
         };
-        if self.transport == "builtin_minimax" && effective_source_endpoint_id.is_none() {
+        if builtin_transport && effective_source_endpoint_id.is_none() {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_source_endpoint",
-                "builtin_minimax requires a source endpoint",
+                format!("{} requires a source endpoint", self.transport),
             ));
         }
-        if self.transport == "builtin_minimax"
-            && let Some(endpoint_id) = effective_source_endpoint_id
-        {
+        if builtin_transport && let Some(endpoint_id) = effective_source_endpoint_id {
+            if self.transport == "builtin_deepseek"
+                && existing_source_endpoint_id.is_some_and(|existing| existing != endpoint_id)
+            {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_source_endpoint",
+                    "DeepSeek source endpoint cannot be rebound",
+                ));
+            }
             let endpoint = state
                 .config_repository
                 .get_endpoint(endpoint_id)
@@ -716,30 +862,56 @@ impl McpServerRequest {
                 return Err(ApiError::new(
                     StatusCode::BAD_REQUEST,
                     "invalid_source_endpoint",
-                    "MiniMax source endpoint not found",
+                    format!("{} source endpoint not found", self.transport),
                 ));
             };
-            if endpoint.provider != db::EndpointProvider::Minimax {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_source_endpoint",
-                    "MiniMax source endpoint is required",
-                ));
-            }
-            if endpoint.scope != scope_for_request(self, user)
-                || endpoint.owner_user_id != owner_for_request(self, user)
-            {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_source_endpoint",
-                    "MiniMax source endpoint scope does not match the MCP server",
-                ));
+            if self.transport == "builtin_minimax" {
+                if endpoint.provider != db::EndpointProvider::Minimax {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_source_endpoint",
+                        "MiniMax source endpoint is required",
+                    ));
+                }
+                if endpoint.scope != scope_for_request(self, user)
+                    || endpoint.owner_user_id != owner_for_request(self, user)
+                {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_source_endpoint",
+                        "MiniMax source endpoint scope does not match the MCP server",
+                    ));
+                }
+            } else if self.transport == "builtin_deepseek" {
+                if endpoint.provider != db::EndpointProvider::DeepSeek {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_source_endpoint",
+                        "DeepSeek source endpoint is required",
+                    ));
+                }
+                if endpoint.scope != scope_for_request(self, user)
+                    || endpoint.owner_user_id != owner_for_request(self, user)
+                {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_source_endpoint",
+                        "DeepSeek source endpoint scope does not match the MCP server",
+                    ));
+                }
+                if !endpoint.mcp_enabled {
+                    return Err(ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_source_endpoint",
+                        "DeepSeek source endpoint MCP exposure is not enabled",
+                    ));
+                }
             }
         } else if self.source_endpoint_id.is_some() {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_source_endpoint",
-                "source_endpoint_id is only valid for builtin_minimax",
+                "source_endpoint_id is only valid for builtin transports",
             ));
         }
         if self.transport == "stdio" {
@@ -1025,6 +1197,10 @@ impl McpServerRequest {
     }
 }
 
+fn is_builtin_transport(transport: &str) -> bool {
+    matches!(transport, "builtin_minimax" | "builtin_deepseek")
+}
+
 fn scope_for_request(request: &McpServerRequest, user: &SessionUser) -> String {
     if user.is_admin {
         request.scope.as_deref().unwrap_or("admin").to_string()
@@ -1053,6 +1229,14 @@ fn hosted_bearer_preset(
     }
     let info = db::mcp_provider_info(provider_kind)?;
     (info.default_url.is_some() && info.auth == db::McpProviderAuth::Bearer).then_some(info)
+}
+
+fn parallel_allows_headers(headers: Option<&Value>) -> bool {
+    headers.is_none_or(|headers| {
+        headers
+            .as_object()
+            .is_some_and(|headers| headers.is_empty())
+    })
 }
 
 /// Preset URLs are canonical, so a single trailing slash is tolerated while

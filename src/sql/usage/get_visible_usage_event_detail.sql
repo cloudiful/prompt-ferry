@@ -117,6 +117,8 @@ SELECT
     ue.abort_response_started,
     ue.failure_family AS "failure_family: _",
     ue.mcp_bearer_token_slot,
+    ue.mcp_provider_usage_count,
+    ue.mcp_provider_cost_usd::TEXT AS mcp_provider_cost_usd,
     ue.route_selection_reason AS "route_selection_reason!: _",
     ue.applied_thinking_effort_override,
     ue.created_at AS "created_at!",

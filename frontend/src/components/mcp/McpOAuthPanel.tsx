@@ -16,15 +16,22 @@ import { useSessionStore } from '@/lib/session'
 type McpOAuthPanelProps = {
   server: McpServer
   pending: boolean
+  scopes?: string[]
   onConnect: (server: McpServer) => void
   onDisconnect: (server: McpServer) => void
 }
 
-const READ_SCOPE = 'read-mcp'
+const PROVIDER_SCOPES: Record<string, string[]> = {
+  generic: ['read-mcp'],
+  context7: ['profile', 'email', 'offline_access'],
+  firecrawl: ['firecrawl:global', 'offline_access'],
+  parallel: ['*'],
+}
 
 export function McpOAuthPanel({
   server,
   pending,
+  scopes,
   onConnect,
   onDisconnect,
 }: McpOAuthPanelProps) {
@@ -72,6 +79,12 @@ export function McpOAuthPanel({
     !isLoading &&
     !isUnknown &&
     value !== 'authorizing'
+  const displayScopes =
+    scopes && scopes.length > 0
+      ? scopes
+      : status?.scopes && status.scopes.length > 0
+        ? status.scopes
+        : (PROVIDER_SCOPES[server.provider_kind ?? 'generic'] ?? ['read-mcp'])
   const canDisconnect =
     queryEnabled &&
     ownedByCurrentUser &&
@@ -135,7 +148,7 @@ export function McpOAuthPanel({
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        {t('oauthScopes')}: {READ_SCOPE}
+        {t('oauthScopes')}: {displayScopes.join(' ')}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button

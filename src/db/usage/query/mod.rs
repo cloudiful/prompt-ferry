@@ -67,6 +67,8 @@ struct RequestRecordListRowFlat {
     abort_response_started: Option<bool>,
     failure_family: Option<RequestFailureFamily>,
     mcp_bearer_token_slot: Option<i16>,
+    mcp_provider_usage_count: Option<i64>,
+    mcp_provider_cost_usd: Option<String>,
     route_selection_reason: Option<RouteSelectionReason>,
     created_at: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -131,6 +133,8 @@ impl From<RequestRecordListRowFlat> for RequestRecordListRow {
             abort_response_started: row.abort_response_started,
             failure_family: row.failure_family,
             mcp_bearer_token_slot: row.mcp_bearer_token_slot,
+            mcp_provider_usage_count: row.mcp_provider_usage_count,
+            mcp_provider_cost_usd: row.mcp_provider_cost_usd,
             route_selection_reason: row.route_selection_reason.unwrap_or_default(),
             created_at: row.created_at.unwrap_or_else(chrono::Utc::now),
         }

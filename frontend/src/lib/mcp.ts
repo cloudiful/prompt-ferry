@@ -14,6 +14,33 @@ import { recordActionKey } from '@/stores/record-action-types'
 
 export const MCP_KEY_PREFIX = 'mcp'
 export const MCP_TEST_KEY_PREFIX = 'mcptest'
+export const MCP_TIMEOUT_MIN_MS = 100
+export const MCP_TIMEOUT_MAX_MS = 300000
+export const MCP_DEFAULT_TIMEOUT_MS = 30000
+export const MCP_FIRECRAWL_DEFAULT_TIMEOUT_MS = 300000
+
+export function defaultMcpTimeoutMs(providerKind: string | null | undefined): number {
+  return providerKind === 'firecrawl'
+    ? MCP_FIRECRAWL_DEFAULT_TIMEOUT_MS
+    : MCP_DEFAULT_TIMEOUT_MS
+}
+
+export function isValidMcpTimeout(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= MCP_TIMEOUT_MIN_MS &&
+    value <= MCP_TIMEOUT_MAX_MS
+  )
+}
+
+export function mcpProviderUsageSupported(
+  server: Pick<McpServer, 'provider_kind'>,
+): boolean {
+  return (
+    server.provider_kind === 'firecrawl' || server.provider_kind === 'context7'
+  )
+}
+
 export const MCP_PROTOCOL_VERSION_AUTO = 'auto'
 export const MCP_PROTOCOL_VERSIONS = [
   '2026-07-28',
