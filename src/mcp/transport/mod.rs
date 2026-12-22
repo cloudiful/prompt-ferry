@@ -108,7 +108,7 @@ pub(super) async fn call_with_storage(
     conversation_id: Option<&str>,
     forced: Option<&crate::db::McpCredential>,
 ) -> anyhow::Result<Value> {
-    let timeout = Duration::from_millis(server.timeout_ms.max(100) as u64);
+    let timeout = Duration::from_millis(crate::db::MCP_TIMEOUT_MS as u64);
     // Issue #1179 P2: the tracker of this request records the credential and
     // the actual tool outcome, so the settlement knows what happened inside
     // the rmcp session task.

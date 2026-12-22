@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 use crate::db::entities::postgres::mcp_servers;
 use crate::db::seaorm::{driver_error_details, native_error, postgres_connection};
-use crate::db::types::{McpServer, McpServerInput};
+use crate::db::types::{MCP_TIMEOUT_MS, McpServer, McpServerInput};
 use crate::db::{EndpointProvider, ProviderEndpoint};
 
 use super::mcp_credentials::sync_credentials_from_tokens;
@@ -49,7 +49,7 @@ fn server_from_model(model: mcp_servers::Model) -> McpServer {
         disabled_tools: model.disabled_tools,
         disabled_resources: model.disabled_resources,
         enabled: model.enabled,
-        timeout_ms: model.timeout_ms,
+        timeout_ms: MCP_TIMEOUT_MS,
         lifecycle_policy: model.lifecycle_policy,
         lifecycle_manual_protocol_version: model.lifecycle_manual_protocol_version,
         lifecycle_learned_mode: model.lifecycle_learned_mode,
@@ -85,7 +85,7 @@ fn active_model(input: McpServerInput) -> mcp_servers::ActiveModel {
         disabled_tools: Set(input.disabled_tools),
         disabled_resources: Set(input.disabled_resources),
         enabled: Set(input.enabled),
-        timeout_ms: Set(input.timeout_ms),
+        timeout_ms: Set(MCP_TIMEOUT_MS),
         lifecycle_policy: Set(input.lifecycle_policy),
         lifecycle_manual_protocol_version: Set(input.lifecycle_manual_protocol_version),
         ..Default::default()
@@ -395,6 +395,7 @@ async fn update_managed_mcp_server(
             Expr::value(endpoint.owner_user_id),
         )
         .col_expr(mcp_servers::Column::Enabled, Expr::value(enabled))
+        .col_expr(mcp_servers::Column::TimeoutMs, Expr::value(MCP_TIMEOUT_MS))
         .col_expr(mcp_servers::Column::UpdatedAt, Expr::current_timestamp())
         .filter(mcp_servers::Column::ServerId.eq(server_id))
         .filter(mcp_servers::Column::SourceEndpointId.eq(endpoint.endpoint_id))
@@ -567,7 +568,7 @@ fn managed_mcp_server_input(
         disabled_tools: serde_json::json!([]),
         disabled_resources: serde_json::json!([]),
         enabled,
-        timeout_ms: 30_000,
+        timeout_ms: MCP_TIMEOUT_MS,
         lifecycle_policy: "auto".to_string(),
         lifecycle_manual_protocol_version: None,
     }

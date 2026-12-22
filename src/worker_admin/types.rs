@@ -104,7 +104,7 @@ mod tests {
         assert_eq!(input.scope, "admin");
         assert_eq!(input.aggregate_naming_mode, "passthrough_preferred");
         assert_eq!(input.tool_filter_mode, "blacklist");
-        assert_eq!(input.timeout_ms, 30_000);
+        assert_eq!(input.timeout_ms, db::MCP_TIMEOUT_MS);
         assert_eq!(input.bearer_tokens_json, serde_json::json!([]));
     }
 

@@ -130,7 +130,7 @@ async fn connect_inner(
                     .map_err(|message| anyhow!("{message}"))?;
                 let url = reqwest::Url::parse(upstream_url)
                     .map_err(|_| anyhow!("MCP HTTP server URL is not valid"))?;
-                let timeout = Duration::from_millis(server.timeout_ms.max(100) as u64);
+                let timeout = Duration::from_millis(crate::db::MCP_TIMEOUT_MS as u64);
                 let storage = storage.ok_or_else(|| {
                     anyhow!("personal MCP OAuth requires the worker runtime storage")
                 })?;

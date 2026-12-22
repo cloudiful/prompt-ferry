@@ -127,7 +127,7 @@ pub(super) async fn insert_mcp_servers(
             .push_bind(server.disabled_tools.clone())
             .push_bind(server.disabled_resources.clone())
             .push_bind(server.enabled)
-            .push_bind(server.timeout_ms)
+            .push_bind(crate::db::MCP_TIMEOUT_MS)
             .push_bind(server.lifecycle_policy.clone())
             .push_bind(server.lifecycle_manual_protocol_version.clone())
             .push_bind(server.created_at)

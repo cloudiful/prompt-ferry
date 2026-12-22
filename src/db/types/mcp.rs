@@ -9,6 +9,8 @@ pub struct McpBearerToken {
     pub enabled: bool,
 }
 
+pub const MCP_TIMEOUT_MS: i32 = 180_000;
+
 pub const MCP_AUTH_MODE_NONE: &str = "none";
 pub const MCP_AUTH_MODE_BEARER: &str = "bearer";
 pub const MCP_AUTH_MODE_BASIC: &str = "basic";

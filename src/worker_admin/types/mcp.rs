@@ -98,7 +98,7 @@ impl From<&db::McpServer> for McpServer {
             disabled_tools: server.disabled_tools.clone(),
             disabled_resources: server.disabled_resources.clone(),
             enabled: server.enabled,
-            timeout_ms: server.timeout_ms,
+            timeout_ms: db::MCP_TIMEOUT_MS,
             lifecycle_policy: server.lifecycle_policy.clone(),
             lifecycle_manual_protocol_version: server.lifecycle_manual_protocol_version.clone(),
             lifecycle_learned_mode: server.lifecycle_learned_mode.clone(),
@@ -396,17 +396,7 @@ impl McpServerRequest {
                 self.http_headers_json
                     .unwrap_or_else(|| serde_json::json!({}))
             };
-        let default_timeout_ms = if provider_kind.as_deref() == Some(db::MCP_PROVIDER_FIRECRAWL) {
-            300_000
-        } else {
-            30_000
-        };
-        let timeout_ms = match self.timeout_ms {
-            Some(value) => value.clamp(100, 300_000),
-            None => existing_server
-                .map(|server| server.timeout_ms)
-                .unwrap_or(default_timeout_ms),
-        };
+        let timeout_ms = db::MCP_TIMEOUT_MS;
         db::McpServerInput {
             scope,
             owner_user_id,
@@ -483,15 +473,6 @@ impl McpServerRequest {
                 StatusCode::BAD_REQUEST,
                 "invalid_transport",
                 "transport must be http, stdio, builtin_minimax, or builtin_deepseek",
-            ));
-        }
-        if let Some(timeout_ms) = self.timeout_ms
-            && !(100..=300_000).contains(&timeout_ms)
-        {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_timeout_ms",
-                "timeout_ms must be between 100 and 300000",
             ));
         }
         let existing_server_for_identity = match existing_server_id {

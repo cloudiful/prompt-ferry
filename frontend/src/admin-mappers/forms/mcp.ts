@@ -1,6 +1,5 @@
 import type { McpServer, McpServerRequest } from '../../generated/admin-api'
 import type { McpEnvironmentVariableForm, McpForm } from '../../models'
-import { defaultMcpTimeoutMs, MCP_DEFAULT_TIMEOUT_MS } from '@/lib/mcp'
 
 import {
   normalizeJsonArray,
@@ -93,7 +92,6 @@ export function createEmptyMcpForm(): McpForm {
     disabled_tools: [],
     disabled_resources: [],
     enabled: true,
-    timeout_ms: MCP_DEFAULT_TIMEOUT_MS,
     lifecycle_policy: 'auto',
     lifecycle_manual_protocol_version: null,
   }
@@ -153,7 +151,6 @@ export function mcpServerToForm(server: McpServer): McpForm {
     disabled_tools: normalizeStringList(source.disabled_tools),
     disabled_resources: normalizeStringList(source.disabled_resources),
     enabled: source.enabled ?? true,
-    timeout_ms: source.timeout_ms ?? defaultMcpTimeoutMs(source.provider_kind),
     lifecycle_policy:
       source.lifecycle_policy === 'legacy_initialize'
         ? 'legacy_initialize'
@@ -253,7 +250,6 @@ export function mcpFormToRequest(form: McpForm): McpServerRequest {
     aggregate_naming_mode: form.aggregate_naming_mode,
     provider_kind:
       form.transport === 'http' ? form.provider_kind || 'generic' : null,
-    timeout_ms: form.timeout_ms,
     tool_filter_mode: form.tool_filter_mode,
     transport: form.transport,
     url: form.transport === 'http' ? form.url.trim() : null,

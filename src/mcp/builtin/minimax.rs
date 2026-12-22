@@ -123,8 +123,7 @@ pub(crate) async fn call(
 ) -> anyhow::Result<Value> {
     // One deadline covers the payload preparation, the selection, the
     // feedback and every upstream attempt. It never restarts per key.
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_millis(server.timeout_ms.max(1) as u64);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(db::MCP_TIMEOUT_MS as u64);
     let endpoint_id = server
         .source_endpoint_id
         .ok_or_else(|| Diagnostic::SourceEndpointMissing.into_error())?;
@@ -160,7 +159,7 @@ pub(crate) async fn call(
     let client = crate::mcp::transport::proxy::client_for_builtin(
         endpoint.proxy_url.as_deref(),
         host,
-        server.timeout_ms,
+        db::MCP_TIMEOUT_MS,
     )
     .map_err(|message| {
         tracing::warn!(server_name = %server.name, "{message}");

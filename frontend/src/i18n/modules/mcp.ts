@@ -164,11 +164,6 @@ export const mcpMessages = {
     mcpProviderUsageErrorConfiguration: '代理或服务配置无效',
     mcpProviderUsageErrorRequest: '用量请求失败',
     mcpProviderUsageSlotRetryHint: '可重试',
-    mcpTimeout: '请求超时',
-    mcpTimeoutHint:
-      '单次请求超时（毫秒，100–300000）。Firecrawl 默认 300000，其他预设默认 30000；编辑已保存服务时保留原值，除非显式修改。',
-    mcpTimeoutUnit: '毫秒',
-    mcpTimeoutInvalid: '超时必须是 100 到 300000 之间的整数毫秒。',
   },
   'en-US': {
     allowedTools: 'Allowed tools',
@@ -344,10 +339,5 @@ export const mcpMessages = {
     mcpProviderUsageErrorConfiguration: 'Invalid proxy or server configuration',
     mcpProviderUsageErrorRequest: 'Usage request failed',
     mcpProviderUsageSlotRetryHint: 'Retryable',
-    mcpTimeout: 'Request timeout',
-    mcpTimeoutHint:
-      'Per-request timeout in milliseconds (100–300000). Firecrawl defaults to 300000 and other presets to 30000; editing a saved server keeps its existing value unless you change it.',
-    mcpTimeoutUnit: 'ms',
-    mcpTimeoutInvalid: 'Timeout must be a whole number of milliseconds from 100 to 300000.',
   },
 } as const
