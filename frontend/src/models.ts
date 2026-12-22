@@ -159,7 +159,6 @@ export type McpForm = {
   scope: 'admin' | 'user'
   owner_user_id: number | null
   name: string
-  aggregate_naming_mode: 'qualified_only' | 'passthrough_preferred'
   transport: 'http' | 'stdio' | 'builtin_minimax' | 'builtin_deepseek'
   provider_kind: string
   url: string

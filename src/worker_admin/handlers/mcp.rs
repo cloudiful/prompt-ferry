@@ -227,6 +227,7 @@ pub(super) async fn test_mcp_server(
     // network request is made; admin status never borrows another owner's
     // grant.
     if server.auth_mode == db::MCP_AUTH_MODE_OAUTH
+        && !db::oauth_shared_matches(&server)
         && !db::oauth_owner_matches(&server, user.user_id)
     {
         return error(
@@ -359,6 +360,7 @@ pub(super) async fn get_mcp_catalog(
         return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found");
     };
     if server.auth_mode == db::MCP_AUTH_MODE_OAUTH
+        && !db::oauth_shared_matches(&server)
         && !db::oauth_owner_matches(&server, user.user_id)
     {
         return error(
@@ -440,6 +442,7 @@ pub(super) async fn refresh_mcp_catalog(
         return error(StatusCode::NOT_FOUND, "not_found", "mcp server not found");
     };
     if server.auth_mode == db::MCP_AUTH_MODE_OAUTH
+        && !db::oauth_shared_matches(&server)
         && !db::oauth_owner_matches(&server, user.user_id)
     {
         return error(

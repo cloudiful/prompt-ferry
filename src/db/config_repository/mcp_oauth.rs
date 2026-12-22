@@ -10,9 +10,9 @@ use chrono::{Duration, Utc};
 use uuid::Uuid;
 
 use crate::db::{
-    McpOAuthConsumedState, McpOAuthCredential, McpOAuthCredentialSecrets, McpOAuthGrant,
-    McpOAuthLease, McpOAuthRefreshFence, McpOAuthStateBinding, McpOAuthStateInput,
-    McpOAuthStoredCredentials, authorize_mcp_oauth_server,
+    McpOAuthCredential, McpOAuthCredentialSecrets, McpOAuthGrant, McpOAuthLease,
+    McpOAuthRefreshFence, McpOAuthStateBinding, McpOAuthStateInput, McpOAuthStoredCredentials,
+    authorize_mcp_oauth_server, oauth_shared_matches,
 };
 use crate::relay_secrets::RelaySecretManager;
 
@@ -26,7 +26,14 @@ impl super::ConfigRepository {
             .get_mcp_server(server_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("mcp server not found"))?;
-        authorize_mcp_oauth_server(&server, owner_user_id)
+        let fingerprint = authorize_mcp_oauth_server(&server, owner_user_id)?;
+        if oauth_shared_matches(&server) {
+            anyhow::ensure!(
+                crate::db::mcp_oauth::is_active_admin(self.pool(), owner_user_id).await?,
+                "shared MCP OAuth requires an active administrator grantor"
+            );
+        }
+        Ok(fingerprint)
     }
 
     async fn require_mcp_oauth_owner(&self, server_id: Uuid, owner_user_id: i64) -> Result<()> {
@@ -34,6 +41,13 @@ impl super::ConfigRepository {
             .get_mcp_server(server_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("mcp server not found"))?;
+        if oauth_shared_matches(&server) {
+            anyhow::ensure!(
+                crate::db::mcp_oauth::is_active_admin(self.pool(), owner_user_id).await?,
+                "shared MCP OAuth requires an active administrator"
+            );
+            return Ok(());
+        }
         anyhow::ensure!(
             server.scope == crate::db::MCP_OAUTH_SUPPORTED_SCOPE,
             "personal MCP OAuth requires a user-scoped server"
@@ -43,6 +57,23 @@ impl super::ConfigRepository {
             "personal MCP OAuth requires the server owner"
         );
         Ok(())
+    }
+
+    pub async fn resolve_shared_mcp_oauth_grantor(&self, server_id: Uuid) -> Result<Option<i64>> {
+        crate::db::mcp_oauth::resolve_shared_grantor(self.pool(), server_id).await
+    }
+
+    pub async fn has_active_mcp_oauth_state_for_server(
+        &self,
+        server_id: Uuid,
+        config_fingerprint: &str,
+    ) -> Result<bool> {
+        crate::db::mcp_oauth::has_active_state_for_server(
+            self.pool(),
+            server_id,
+            config_fingerprint,
+        )
+        .await
     }
 
     /// Load the decryptable credential bundle for the current server config.
@@ -102,6 +133,33 @@ impl super::ConfigRepository {
         }
     }
 
+    pub async fn install_mcp_oauth_grant_from_state(
+        &self,
+        manager: &RelaySecretManager,
+        server_id: Uuid,
+        owner_user_id: i64,
+        state_key_hash: &str,
+        session_binding_hash: &str,
+        expected_connection_id: Uuid,
+        grant: &McpOAuthGrant,
+    ) -> Result<McpOAuthCredential> {
+        let fingerprint = self
+            .require_mcp_oauth_fingerprint(server_id, owner_user_id)
+            .await?;
+        crate::db::mcp_oauth::install_grant_with_state(
+            self.pool(),
+            manager,
+            server_id,
+            owner_user_id,
+            state_key_hash,
+            session_binding_hash,
+            expected_connection_id,
+            &fingerprint,
+            grant,
+        )
+        .await
+    }
+
     /// Save a refresh result through a live lease fence.
     pub async fn save_mcp_oauth_refresh(
         &self,
@@ -133,10 +191,36 @@ impl super::ConfigRepository {
         &self,
         server_id: Uuid,
         owner_user_id: i64,
+        expected_fingerprint: &str,
     ) -> Result<bool> {
         self.require_mcp_oauth_owner(server_id, owner_user_id)
             .await?;
-        crate::db::mcp_oauth::clear_credential(self.pool(), server_id, owner_user_id).await
+        crate::db::mcp_oauth::clear_credential(
+            self.pool(),
+            server_id,
+            owner_user_id,
+            expected_fingerprint,
+        )
+        .await
+    }
+
+    pub async fn clear_mcp_oauth_credential_if_current(
+        &self,
+        server_id: Uuid,
+        owner_user_id: i64,
+        connection_id: Uuid,
+        generation: i64,
+    ) -> Result<bool> {
+        self.require_mcp_oauth_owner(server_id, owner_user_id)
+            .await?;
+        crate::db::mcp_oauth::clear_credential_fenced(
+            self.pool(),
+            server_id,
+            owner_user_id,
+            connection_id,
+            generation,
+        )
+        .await
     }
 
     /// Store one single-use authorization state for the current config.
@@ -216,40 +300,50 @@ impl super::ConfigRepository {
         }
     }
 
-    /// Atomically consume one state row when owner, session, config and expiry match.
-    pub async fn consume_mcp_oauth_state(
+    pub async fn claim_mcp_oauth_authorization(
         &self,
         manager: &RelaySecretManager,
         state_key_hash: &str,
+        server_id: Uuid,
         owner_user_id: i64,
         session_binding_hash: &str,
-    ) -> Result<Option<McpOAuthConsumedState>> {
-        let Some(binding) = self.peek_mcp_oauth_state(state_key_hash).await? else {
-            return Ok(None);
-        };
-        if binding.owner_user_id != owner_user_id {
-            return Ok(None);
-        }
-        let Ok(fingerprint) = self
-            .require_mcp_oauth_fingerprint(binding.server_id, owner_user_id)
-            .await
-        else {
-            return Ok(None);
-        };
-        if binding.config_fingerprint != fingerprint {
-            return Ok(None);
-        }
-        {
-            crate::db::mcp_oauth::consume_state(
-                self.pool(),
-                manager,
-                state_key_hash,
-                owner_user_id,
-                session_binding_hash,
-                &fingerprint,
-            )
-            .await
-        }
+        claim_key: &str,
+    ) -> Result<Option<crate::db::mcp_oauth::PendingAuthorizationState>> {
+        let fingerprint = self
+            .require_mcp_oauth_fingerprint(server_id, owner_user_id)
+            .await?;
+        crate::db::mcp_oauth::claim_authorization_state(
+            self.pool(),
+            manager,
+            state_key_hash,
+            server_id,
+            owner_user_id,
+            session_binding_hash,
+            &fingerprint,
+            claim_key,
+        )
+        .await
+    }
+
+    pub async fn discard_mcp_oauth_claim(
+        &self,
+        claim_key: &str,
+        server_id: Uuid,
+        owner_user_id: i64,
+        session_binding_hash: &str,
+        connection_id: Uuid,
+        config_fingerprint: &str,
+    ) -> Result<bool> {
+        crate::db::mcp_oauth::delete_claimed_state(
+            self.pool(),
+            claim_key,
+            server_id,
+            owner_user_id,
+            session_binding_hash,
+            connection_id,
+            config_fingerprint,
+        )
+        .await
     }
 
     /// Claim the short refresh lease for the stored epoch/generation.

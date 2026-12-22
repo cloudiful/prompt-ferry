@@ -290,8 +290,19 @@ impl CredentialStore for OAuthCredentialStore {
     }
 
     async fn clear(&self) -> std::result::Result<(), rmcp::transport::auth::AuthError> {
+        if !matches!(self.mode(), CredentialStoreMode::Refresh) {
+            return Ok(());
+        }
+        let Ok(fence) = self.current_fence() else {
+            return Ok(());
+        };
         self.repository()
-            .clear_mcp_oauth_credential(self.server_id(), self.owner_user_id())
+            .clear_mcp_oauth_credential_if_current(
+                self.server_id(),
+                self.owner_user_id(),
+                fence.connection_id,
+                fence.generation,
+            )
             .await
             .map_err(store_error)?;
         Ok(())
@@ -569,10 +580,9 @@ impl StateStore for OAuthPendingStateStore {
 
 /// One-shot state store handed to a rebuilt manager for the callback exchange.
 ///
-/// The database row was already consumed atomically (with owner, session,
-/// fingerprint and expiry checks) before this store is built, so the exchange
-/// can only ever run once and there is no load/delete race between concurrent
-/// callbacks.
+/// The pending row was validated and claimed before the exchange and is
+/// consumed atomically together with installing the new grant, so a disconnect
+/// or replacement in between rejects the stale callback.
 pub(crate) struct OAuthConsumedStateStore {
     state: Mutex<Option<StoredAuthorizationState>>,
 }

@@ -267,7 +267,13 @@ fn validate_endpoint_api_key_ids(snapshot: &ConfigSnapshot) -> Result<(), Import
 /// would either fail on the foreign key or attach a personal credential to
 /// the wrong account. The archive is refused before any destructive write.
 fn validate_grant_parents(snapshot: &ConfigSnapshot) -> Result<(), ImportError> {
+    let mut seen_servers = std::collections::BTreeSet::new();
     for grant in &snapshot.domains.mcp_oauth {
+        if !seen_servers.insert(grant.server_id) {
+            return Err(ImportError::InvalidArchive(
+                "duplicate MCP OAuth grant for one server",
+            ));
+        }
         let Some(server) = snapshot
             .domains
             .mcp_servers
@@ -275,22 +281,55 @@ fn validate_grant_parents(snapshot: &ConfigSnapshot) -> Result<(), ImportError> 
             .find(|server| server.server_id == grant.server_id)
         else {
             return Err(ImportError::InvalidArchive(
-                "a personal MCP OAuth grant has no server in the archive",
+                "an MCP OAuth grant has no server in the archive",
             ));
         };
-        if server.owner_user_id != Some(grant.owner_user_id) {
+        let personal = server.scope == "user" && server.owner_user_id == Some(grant.owner_user_id);
+        let shared = server.scope == "admin" && server.owner_user_id.is_none();
+        if personal {
+            if !snapshot
+                .domains
+                .users
+                .iter()
+                .any(|user| user.user_id == grant.owner_user_id)
+            {
+                return Err(ImportError::InvalidArchive(
+                    "a personal MCP OAuth grant has no owner in the archive",
+                ));
+            }
+        } else if shared {
+            let Some(user) = snapshot
+                .domains
+                .users
+                .iter()
+                .find(|user| user.user_id == grant.owner_user_id)
+            else {
+                return Err(ImportError::InvalidArchive(
+                    "a shared MCP OAuth grant has no grantor in the archive",
+                ));
+            };
+            if !user.is_admin || !user.is_active {
+                return Err(ImportError::InvalidArchive(
+                    "a shared MCP OAuth grant requires an active administrator grantor",
+                ));
+            }
+            let fingerprint = crate::db::config_fingerprint_parts(
+                server.url.as_deref(),
+                server.auth_mode.as_str(),
+                server.scope.as_str(),
+                server.transport.as_str(),
+                server.proxy_url.as_deref(),
+                server.owner_user_id,
+                server.provider_kind.as_deref(),
+            );
+            if grant.config_fingerprint != fingerprint {
+                return Err(ImportError::InvalidArchive(
+                    "a shared MCP OAuth grant does not match its archived server configuration",
+                ));
+            }
+        } else {
             return Err(ImportError::InvalidArchive(
-                "a personal MCP OAuth grant does not belong to the archived server owner",
-            ));
-        }
-        if !snapshot
-            .domains
-            .users
-            .iter()
-            .any(|user| user.user_id == grant.owner_user_id)
-        {
-            return Err(ImportError::InvalidArchive(
-                "a personal MCP OAuth grant has no owner in the archive",
+                "an MCP OAuth grant does not match the archived server scope and owner",
             ));
         }
     }

@@ -24,8 +24,8 @@ use super::store::{
     grant, validate_scope_values,
 };
 use crate::db::{
-    ConfigRepository, MCP_OAUTH_SUPPORTED_TRANSPORT, McpOAuthCredential, McpServer, UserStore,
-    authorize_mcp_oauth_server,
+    ConfigRepository, MCP_AUTH_MODE_OAUTH, MCP_OAUTH_SHARED_SCOPE, MCP_OAUTH_SUPPORTED_TRANSPORT,
+    McpOAuthCredential, McpServer, UserStore, authorize_mcp_oauth_server, oauth_shared_matches,
 };
 use crate::keys::hash_client_key;
 use crate::relay_secrets::RelaySecretManager;
@@ -180,12 +180,10 @@ impl McpOAuthService {
         server: &McpServer,
         owner_user_id: i64,
     ) -> Result<Settings, McpOAuthError> {
-        // Ownership is a hard authorization boundary: another user (admin
-        // included) is forbidden, while a server that simply is not a personal
-        // OAuth server is reported as disabled.
-        if server.scope != crate::db::MCP_OAUTH_SUPPORTED_SCOPE
-            || server.owner_user_id != Some(owner_user_id)
-        {
+        let personal = server.scope == crate::db::MCP_OAUTH_SUPPORTED_SCOPE
+            && server.owner_user_id == Some(owner_user_id);
+        let shared_scope = server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none();
+        if !personal && !shared_scope {
             return Err(McpOAuthError::Forbidden);
         }
         let fingerprint = authorize_mcp_oauth_server(server, owner_user_id)
@@ -246,8 +244,9 @@ impl McpOAuthService {
             .get_active_user(owner_user_id)
             .await
             .map_err(|error| McpOAuthError::Upstream(format!("owner lookup failed: {error}")))?;
-        if active.is_none() {
-            return Err(McpOAuthError::Forbidden);
+        match active {
+            Some(user) if !shared_scope || user.is_admin => {}
+            _ => return Err(McpOAuthError::Forbidden),
         }
         Ok(Settings {
             secrets,
@@ -256,6 +255,25 @@ impl McpOAuthService {
             fingerprint,
             policy,
         })
+    }
+
+    async fn resolve_grant_owner(&self, server: &McpServer) -> Result<i64, McpOAuthError> {
+        if server.scope == crate::db::MCP_OAUTH_SUPPORTED_SCOPE
+            && server.auth_mode == MCP_AUTH_MODE_OAUTH
+            && server.transport == MCP_OAUTH_SUPPORTED_TRANSPORT
+            && let Some(owner_user_id) = server.owner_user_id
+        {
+            return Ok(owner_user_id);
+        }
+        if oauth_shared_matches(server) {
+            return self
+                .repository
+                .resolve_shared_mcp_oauth_grantor(server.server_id)
+                .await
+                .map_err(|error| McpOAuthError::Upstream(error.to_string()))?
+                .ok_or(McpOAuthError::AuthorizationRequired);
+        }
+        Err(McpOAuthError::Forbidden)
     }
 
     /// Validate an authorization-server browser destination before it is used
@@ -522,84 +540,116 @@ impl McpOAuthService {
             iss,
         )?;
 
-        // Atomic single use: the row is deleted only when the owner, session
-        // binding, config fingerprint and expiry all still match. Only the
-        // winner of this consume may exchange the code, so a concurrent
-        // callback that lost the race never reaches the token endpoint.
-        let consumed = self
+        let claim_key = format!("claim:{}", Uuid::new_v4());
+        let claimed = self
             .repository
-            .consume_mcp_oauth_state(
+            .claim_mcp_oauth_authorization(
                 &settings.secrets,
                 &state_key_hash,
+                server.server_id,
                 owner_user_id,
                 session_binding_hash,
+                &claim_key,
             )
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?
             .ok_or(McpOAuthError::InvalidState)?;
-        if consumed.binding.server_id != server.server_id {
-            return Err(McpOAuthError::InvalidState);
-        }
-        let authorization = decode_authorization(&consumed.authorization)
-            .map_err(|_| McpOAuthError::InvalidState)?;
-        let pending = consumed
-            .pending_client
-            .as_ref()
-            .ok_or(McpOAuthError::InvalidState)?;
-        let registration = RegistrationSnapshot::from_registration(pending)
-            .map_err(|_| McpOAuthError::InvalidState)?;
-        verify_auth_method(&registration)?;
-        settings
-            .policy
-            .validate_registration(&registration.resource, &registration.metadata)
-            .map_err(|_| McpOAuthError::InvalidState)?;
+        let expected_connection_id = claimed.binding.connection_id;
         // Re-validate the consumed snapshot: the preflight and the consume must
         // agree on the same authorization material.
-        validate_callback_issuer(&authorization, registration.issuer.as_deref(), iss)?;
+        if claimed.binding != pending.binding
+            || claimed.authorization != pending.authorization
+            || claimed.pending_client != pending.pending_client
+        {
+            let _ = self
+                .repository
+                .discard_mcp_oauth_claim(
+                    &claim_key,
+                    server.server_id,
+                    owner_user_id,
+                    session_binding_hash,
+                    expected_connection_id,
+                    &settings.fingerprint,
+                )
+                .await;
+            return Err(McpOAuthError::InvalidState);
+        }
 
-        let http: Arc<dyn OAuthHttpClient> = self.http_client();
+        let authorization = pending_authorization;
+        let registration = pending_registration;
         // The manager is rebuilt from the encrypted registration and metadata,
         // with no network discovery; using the stored resource keeps the
         // RFC 8707 indicator identical to the one sent at authorization time.
-        let mut manager =
-            AuthorizationManager::new_with_oauth_http_client(registration.resource.clone(), http)
-                .await
-                .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
-        manager.set_metadata(registration.metadata.clone());
-        let scopes = settings.policy.requested_scope_owned();
-        manager
-            .configure_client(client_config(&registration, &scopes))
+        let result: Result<(), McpOAuthError> = async {
+            let http: Arc<dyn OAuthHttpClient> = self.http_client();
+            let mut manager = AuthorizationManager::new_with_oauth_http_client(
+                registration.resource.clone(),
+                http,
+            )
+            .await
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
-        manager.set_state_store(OAuthConsumedStateStore::new(authorization));
-        let credential_store = OAuthCredentialStore::new(
-            self.repository.clone(),
-            settings.secrets.clone(),
-            server.server_id,
-            owner_user_id,
-            CredentialStoreMode::Capture,
-            scopes,
-        );
-        manager.set_credential_store(credential_store.clone());
+            manager.set_metadata(registration.metadata.clone());
+            let scopes = settings.policy.requested_scope_owned();
+            manager
+                .configure_client(client_config(&registration, &scopes))
+                .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
+            manager.set_state_store(OAuthConsumedStateStore::new(authorization));
+            let credential_store = OAuthCredentialStore::new(
+                self.repository.clone(),
+                settings.secrets.clone(),
+                server.server_id,
+                owner_user_id,
+                CredentialStoreMode::Capture,
+                scopes,
+            );
+            manager.set_credential_store(credential_store.clone());
 
-        manager
-            .exchange_code_for_token_with_issuer(code, state, iss)
-            .await
-            .map_err(|error| match error {
-                AuthError::AuthorizationServerMismatch { .. }
-                | AuthError::AuthorizationServerMissingIssuer { .. } => McpOAuthError::InvalidState,
-                other => McpOAuthError::Upstream(describe(&other)),
+            manager
+                .exchange_code_for_token_with_issuer(code, state, iss)
+                .await
+                .map_err(|error| match error {
+                    AuthError::AuthorizationServerMismatch { .. }
+                    | AuthError::AuthorizationServerMissingIssuer { .. } => {
+                        McpOAuthError::InvalidState
+                    }
+                    other => McpOAuthError::Upstream(describe(&other)),
+                })?;
+
+            let captured = credential_store.take_captured().ok_or_else(|| {
+                McpOAuthError::Upstream("token exchange produced no credentials".into())
             })?;
-
-        let captured = credential_store.take_captured().ok_or_else(|| {
-            McpOAuthError::Upstream("token exchange produced no credentials".into())
-        })?;
-        validate_granted_scopes(&captured, settings.policy)?;
-        let grant = grant(&registration, &captured)
-            .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
-        self.repository
-            .install_mcp_oauth_grant(&settings.secrets, server.server_id, owner_user_id, &grant)
-            .await
-            .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
+            validate_granted_scopes(&captured, settings.policy)?;
+            let grant = grant(&registration, &captured)
+                .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
+            self.repository
+                .install_mcp_oauth_grant_from_state(
+                    &settings.secrets,
+                    server.server_id,
+                    owner_user_id,
+                    &claim_key,
+                    session_binding_hash,
+                    expected_connection_id,
+                    &grant,
+                )
+                .await
+                .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            let _ = self
+                .repository
+                .discard_mcp_oauth_claim(
+                    &claim_key,
+                    server.server_id,
+                    owner_user_id,
+                    session_binding_hash,
+                    expected_connection_id,
+                    &settings.fingerprint,
+                )
+                .await;
+        }
+        result?;
         tracing::info!(
             category = "mcp_oauth",
             event = "authorization_completed",
@@ -614,16 +664,14 @@ impl McpOAuthService {
     pub(crate) async fn refresh(
         &self,
         server: &McpServer,
-        owner_user_id: i64,
     ) -> Result<McpOAuthCredential, McpOAuthError> {
+        let owner_user_id = self.resolve_grant_owner(server).await?;
         tokio::time::timeout(
             self.operation_budget(),
             self.refresh_inner(server, owner_user_id),
         )
         .await
-        .map_err(|_| {
-            McpOAuthError::Upstream("personal MCP OAuth token refresh timed out".to_string())
-        })?
+        .map_err(|_| McpOAuthError::Upstream("MCP OAuth token refresh timed out".to_string()))?
     }
 
     async fn refresh_inner(
@@ -748,7 +796,7 @@ impl McpOAuthService {
         if let Some(token) = usable_token(&loaded.credentials, loaded.credential.expires_at) {
             return Ok(token);
         }
-        self.refresh(server, owner_user_id).await?;
+        self.refresh_inner(server, owner_user_id).await?;
         let reloaded = self
             .repository
             .load_mcp_oauth_credential(&settings.secrets, server.server_id, owner_user_id)
@@ -776,8 +824,8 @@ impl McpOAuthService {
     pub(crate) async fn send_context(
         &self,
         server: &McpServer,
-        owner_user_id: i64,
     ) -> Result<(Uuid, String, String), McpOAuthError> {
+        let owner_user_id = self.resolve_grant_owner(server).await?;
         let settings = self.settings(server, owner_user_id).await?;
         let loaded = self
             .repository
@@ -804,42 +852,32 @@ impl McpOAuthService {
     pub(crate) async fn send_token(
         &self,
         server_id: Uuid,
-        owner_user_id: i64,
         connection_id: Uuid,
         config_fingerprint: &str,
         url: &str,
     ) -> Result<String, McpOAuthError> {
-        let server = self
-            .current_send_server(
-                server_id,
-                owner_user_id,
-                connection_id,
-                config_fingerprint,
-                url,
-            )
+        let (server, owner_user_id) = self
+            .current_send_server(server_id, connection_id, config_fingerprint, url)
             .await?;
         let token = self.access_token(&server, owner_user_id).await?;
         // The token path may have awaited a refresh; the row, owner and epoch
         // must still be the ones this transport was authorized for.
-        self.current_send_server(
-            server_id,
-            owner_user_id,
-            connection_id,
-            config_fingerprint,
-            url,
-        )
-        .await?;
+        let (_, current_owner_user_id) = self
+            .current_send_server(server_id, connection_id, config_fingerprint, url)
+            .await?;
+        if current_owner_user_id != owner_user_id {
+            return Err(McpOAuthError::AuthorizationRequired);
+        }
         Ok(token)
     }
 
     async fn current_send_server(
         &self,
         server_id: Uuid,
-        owner_user_id: i64,
         connection_id: Uuid,
         config_fingerprint: &str,
         url: &str,
-    ) -> Result<McpServer, McpOAuthError> {
+    ) -> Result<(McpServer, i64), McpOAuthError> {
         let server = self
             .repository
             .get_mcp_server(server_id)
@@ -849,6 +887,13 @@ impl McpOAuthService {
         if !server.enabled {
             return Err(McpOAuthError::AuthorizationRequired);
         }
+        let owner_user_id = match self.resolve_grant_owner(&server).await {
+            Ok(owner_user_id) => owner_user_id,
+            Err(McpOAuthError::Forbidden | McpOAuthError::AuthorizationRequired) => {
+                return Err(McpOAuthError::AuthorizationRequired);
+            }
+            Err(error) => return Err(error),
+        };
         let fingerprint = authorize_mcp_oauth_server(&server, owner_user_id)
             .map_err(|_| McpOAuthError::AuthorizationRequired)?;
         if fingerprint != config_fingerprint
@@ -863,25 +908,40 @@ impl McpOAuthService {
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
         match loaded {
-            Some(loaded) if loaded.credential.connection_id == connection_id => Ok(server),
+            Some(loaded) if loaded.credential.connection_id == connection_id => {
+                Ok((server, owner_user_id))
+            }
             _ => Err(McpOAuthError::AuthorizationRequired),
         }
     }
 
-    /// Forget the stored grant, pending states and leases for the owner.
+    /// Forget the stored grant, pending states and leases for the server.
     pub(crate) async fn disconnect(
         &self,
         server: &McpServer,
         owner_user_id: i64,
     ) -> Result<bool, McpOAuthError> {
-        if server.scope != crate::db::MCP_OAUTH_SUPPORTED_SCOPE
+        let shared_scope = server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none();
+        if shared_scope {
+            let active = self
+                .user_store
+                .get_active_user(owner_user_id)
+                .await
+                .map_err(|error| {
+                    McpOAuthError::Upstream(format!("owner lookup failed: {error}"))
+                })?;
+            if !active.is_some_and(|user| user.is_admin) {
+                return Err(McpOAuthError::Forbidden);
+            }
+        } else if server.scope != crate::db::MCP_OAUTH_SUPPORTED_SCOPE
             || server.owner_user_id != Some(owner_user_id)
         {
             return Err(McpOAuthError::Forbidden);
         }
+        let expected_fingerprint = crate::db::config_fingerprint(server);
         let removed = self
             .repository
-            .clear_mcp_oauth_credential(server.server_id, owner_user_id)
+            .clear_mcp_oauth_credential(server.server_id, owner_user_id, &expected_fingerprint)
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
         tracing::info!(
@@ -889,7 +949,7 @@ impl McpOAuthService {
             event = "disconnected",
             server_id = %server.server_id,
             owner_user_id,
-            "personal MCP OAuth grant cleared"
+            "MCP OAuth grant cleared"
         );
         Ok(removed)
     }
@@ -899,54 +959,65 @@ impl McpOAuthService {
     pub(crate) async fn status(
         &self,
         server: &McpServer,
-        owner_user_id: i64,
+        viewer_user_id: i64,
     ) -> Result<McpOAuthStatus, McpOAuthError> {
-        if server.scope != crate::db::MCP_OAUTH_SUPPORTED_SCOPE
-            || server.owner_user_id != Some(owner_user_id)
-        {
+        let personal = server.scope == crate::db::MCP_OAUTH_SUPPORTED_SCOPE
+            && server.owner_user_id == Some(viewer_user_id);
+        let shared_scope = server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none();
+        if !personal && !shared_scope {
             return Err(McpOAuthError::Forbidden);
         }
-        let authorizing = match crate::db::authorize_mcp_oauth_server(server, owner_user_id) {
+        let disabled_reason = match self.settings(server, viewer_user_id).await {
+            Ok(_) => None,
+            Err(McpOAuthError::Forbidden) => return Err(McpOAuthError::Forbidden),
+            Err(error) => Some(error.message()),
+        };
+        let authorizing = match crate::db::authorize_mcp_oauth_server(server, viewer_user_id) {
+            Ok(fingerprint) if shared_scope => self
+                .repository
+                .has_active_mcp_oauth_state_for_server(server.server_id, &fingerprint)
+                .await
+                .map_err(|error| McpOAuthError::Upstream(error.to_string()))?,
             Ok(fingerprint) => self
                 .repository
-                .has_active_mcp_oauth_state(server.server_id, owner_user_id, &fingerprint)
+                .has_active_mcp_oauth_state(server.server_id, viewer_user_id, &fingerprint)
                 .await
                 .map_err(|error| McpOAuthError::Upstream(error.to_string()))?,
             Err(_) => false,
         };
-        let disabled_reason = self
-            .settings(server, owner_user_id)
-            .await
-            .err()
-            .map(|error| error.message());
+        let empty = |authorizing: bool, reason: Option<String>| McpOAuthStatus {
+            state: if authorizing {
+                McpOAuthState::Authorizing
+            } else {
+                McpOAuthState::Disconnected
+            },
+            scopes: Vec::new(),
+            expires_at: None,
+            reason,
+        };
         let Some(secrets) = self.secrets.clone() else {
-            return Ok(McpOAuthStatus {
-                state: if authorizing {
-                    McpOAuthState::Authorizing
-                } else {
-                    McpOAuthState::Disconnected
-                },
-                scopes: Vec::new(),
-                expires_at: None,
-                reason: disabled_reason,
-            });
+            return Ok(empty(authorizing, disabled_reason));
+        };
+        let grantor_user_id = if shared_scope {
+            match self
+                .repository
+                .resolve_shared_mcp_oauth_grantor(server.server_id)
+                .await
+                .map_err(|error| McpOAuthError::Upstream(error.to_string()))?
+            {
+                Some(grantor_user_id) => grantor_user_id,
+                None => return Ok(empty(authorizing, disabled_reason)),
+            }
+        } else {
+            viewer_user_id
         };
         let loaded = self
             .repository
-            .load_mcp_oauth_credential(&secrets, server.server_id, owner_user_id)
+            .load_mcp_oauth_credential(&secrets, server.server_id, grantor_user_id)
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
         let Some(loaded) = loaded else {
-            return Ok(McpOAuthStatus {
-                state: if authorizing {
-                    McpOAuthState::Authorizing
-                } else {
-                    McpOAuthState::Disconnected
-                },
-                scopes: Vec::new(),
-                expires_at: None,
-                reason: disabled_reason,
-            });
+            return Ok(empty(authorizing, disabled_reason));
         };
         let scopes = loaded.credential.scopes.clone();
         let expires_at = loaded.credential.expires_at;

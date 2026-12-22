@@ -41,6 +41,12 @@ export function mcpProviderUsageSupported(
   )
 }
 
+export function isMcpSharedServer(
+  server: Pick<McpServer, 'scope' | 'owner_user_id'>,
+): boolean {
+  return server.scope === 'admin' && (server.owner_user_id ?? null) === null
+}
+
 export const MCP_PROTOCOL_VERSION_AUTO = 'auto'
 export const MCP_PROTOCOL_VERSIONS = [
   '2026-07-28',

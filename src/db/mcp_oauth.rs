@@ -14,10 +14,11 @@ use uuid::Uuid;
 use crate::relay_secrets::{EncryptedSecretEnvelope, RelaySecretManager};
 
 use crate::db::{
-    McpOAuthAuthorizationState, McpOAuthConsumedState, McpOAuthCredential,
-    McpOAuthCredentialSecrets, McpOAuthGrant, McpOAuthLease, McpOAuthRefreshFence,
-    McpOAuthRegistration, McpOAuthStateBinding, McpOAuthStateInput, McpOAuthStoredCredentials,
-    join_scopes, parse_scopes,
+    MCP_OAUTH_INITIAL_GENERATION, MCP_OAUTH_SHARED_SCOPE, MCP_OAUTH_SUPPORTED_SCOPE,
+    McpOAuthAuthorizationState, McpOAuthCredential, McpOAuthCredentialSecrets, McpOAuthGrant,
+    McpOAuthLease, McpOAuthRefreshFence, McpOAuthRegistration, McpOAuthStateBinding,
+    McpOAuthStateInput, McpOAuthStoredCredentials, authorize_mcp_oauth_fields,
+    config_fingerprint_parts, join_scopes, parse_scopes,
 };
 
 #[derive(Debug, sqlx::FromRow)]
@@ -125,6 +126,62 @@ struct LeaseRow {
     expires_at: DateTime<Utc>,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct ServerOAuthRow {
+    scope: String,
+    owner_user_id: Option<i64>,
+    auth_mode: String,
+    transport: String,
+    url: Option<String>,
+    proxy_url: Option<String>,
+    provider_kind: Option<String>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct SharedGrantorRow {
+    owner_user_id: i64,
+    active_admin: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CredentialClearScope {
+    Private,
+    Shared,
+}
+
+pub(crate) fn authorized_credential_clear(
+    scope: &str,
+    server_owner_user_id: Option<i64>,
+    auth_mode: &str,
+    transport: &str,
+    url: Option<&str>,
+    proxy_url: Option<&str>,
+    provider_kind: Option<&str>,
+    caller_user_id: i64,
+    expected_fingerprint: &str,
+    active_admin: bool,
+) -> Option<CredentialClearScope> {
+    let fingerprint = config_fingerprint_parts(
+        url,
+        auth_mode,
+        scope,
+        transport,
+        proxy_url,
+        server_owner_user_id,
+        provider_kind,
+    );
+    if fingerprint != expected_fingerprint {
+        return None;
+    }
+    if scope == MCP_OAUTH_SUPPORTED_SCOPE && server_owner_user_id == Some(caller_user_id) {
+        Some(CredentialClearScope::Private)
+    } else if scope == MCP_OAUTH_SHARED_SCOPE && server_owner_user_id.is_none() && active_admin {
+        Some(CredentialClearScope::Shared)
+    } else {
+        None
+    }
+}
+
 impl LeaseRow {
     fn lease(self) -> McpOAuthLease {
         McpOAuthLease {
@@ -222,6 +279,70 @@ pub async fn load_credential_status(
     .map(|row| row.status()))
 }
 
+pub async fn load_credential_by_server(
+    pool: &PgPool,
+    manager: &RelaySecretManager,
+    server_id: Uuid,
+) -> Result<Option<McpOAuthCredentialSecrets>> {
+    let rows = sqlx::query_file_as!(
+        CredentialRow,
+        "src/sql/mcp_oauth/load_credentials_by_server.sql",
+        server_id,
+    )
+    .fetch_all(pool)
+    .await?;
+    let Some(row) = (match rows.len() {
+        0 => None,
+        1 => rows.into_iter().next(),
+        _ => anyhow::bail!("ambiguous shared MCP OAuth credential"),
+    }) else {
+        return Ok(None);
+    };
+    Ok(Some(McpOAuthCredentialSecrets {
+        credential: row.status(),
+        registration: open(manager, &row.registration())?,
+        credentials: open(manager, &row.credentials())?,
+    }))
+}
+
+pub async fn resolve_shared_grantor(pool: &PgPool, server_id: Uuid) -> Result<Option<i64>> {
+    let rows = sqlx::query_file_as!(
+        SharedGrantorRow,
+        "src/sql/mcp_oauth/resolve_shared_grantor.sql",
+        server_id,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(match rows.as_slice() {
+        [row] if row.active_admin == Some(true) => Some(row.owner_user_id),
+        _ => None,
+    })
+}
+
+pub async fn is_active_admin(pool: &PgPool, user_id: i64) -> Result<bool> {
+    Ok(
+        sqlx::query_file_scalar!("src/sql/mcp_oauth/is_active_admin.sql", user_id)
+            .fetch_one(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
+pub async fn has_active_state_for_server(
+    pool: &PgPool,
+    server_id: Uuid,
+    config_fingerprint: &str,
+) -> Result<bool> {
+    Ok(sqlx::query_file_scalar!(
+        "src/sql/mcp_oauth/has_active_state_for_server.sql",
+        server_id,
+        config_fingerprint,
+    )
+    .fetch_one(pool)
+    .await?
+    .unwrap_or(false))
+}
+
 /// Install a fresh callback grant, replacing any previous epoch.
 ///
 /// Pending states and leases belong to the previous epoch and are cleared in
@@ -261,26 +382,153 @@ pub async fn install_grant_in_transaction(
     config_fingerprint: &str,
     grant: &McpOAuthGrant,
 ) -> Result<McpOAuthCredential> {
+    install_grant_locked(
+        conn,
+        manager,
+        server_id,
+        owner_user_id,
+        config_fingerprint,
+        grant,
+        None,
+    )
+    .await
+}
+
+pub async fn install_grant_with_state(
+    pool: &PgPool,
+    manager: &RelaySecretManager,
+    server_id: Uuid,
+    owner_user_id: i64,
+    state_key_hash: &str,
+    session_binding_hash: &str,
+    expected_connection_id: Uuid,
+    config_fingerprint: &str,
+    grant: &McpOAuthGrant,
+) -> Result<McpOAuthCredential> {
+    let mut tx = pool.begin().await?;
+    let credential = install_grant_locked(
+        &mut tx,
+        manager,
+        server_id,
+        owner_user_id,
+        config_fingerprint,
+        grant,
+        Some((state_key_hash, session_binding_hash, expected_connection_id)),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(credential)
+}
+
+async fn install_grant_locked(
+    conn: &mut PgConnection,
+    manager: &RelaySecretManager,
+    server_id: Uuid,
+    owner_user_id: i64,
+    config_fingerprint: &str,
+    grant: &McpOAuthGrant,
+    state_fence: Option<(&str, &str, Uuid)>,
+) -> Result<McpOAuthCredential> {
     let registration = seal(manager, &grant.registration)?;
     let credentials = seal(manager, &grant.credentials)?;
     let connection_id = Uuid::new_v4();
-    let generation = crate::db::MCP_OAUTH_INITIAL_GENERATION;
+    let generation = MCP_OAUTH_INITIAL_GENERATION;
     let scopes = join_scopes(&grant.credentials.scopes);
 
-    sqlx::query_file!(
-        "src/sql/mcp_oauth/delete_states_for_owner.sql",
+    let Some(server) = sqlx::query_file_as!(
+        ServerOAuthRow,
+        "src/sql/mcp_oauth/lock_server_for_oauth.sql",
         server_id,
-        owner_user_id,
     )
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query_file!(
-        "src/sql/mcp_oauth/delete_leases_for_owner.sql",
-        server_id,
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        anyhow::bail!("mcp server not found");
+    };
+    let shared = server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none();
+    let current_fingerprint = config_fingerprint_parts(
+        server.url.as_deref(),
+        server.auth_mode.as_str(),
+        server.scope.as_str(),
+        server.transport.as_str(),
+        server.proxy_url.as_deref(),
+        server.owner_user_id,
+        server.provider_kind.as_deref(),
+    );
+    anyhow::ensure!(
+        current_fingerprint == config_fingerprint,
+        "MCP OAuth grant was created for a stale server configuration"
+    );
+    authorize_mcp_oauth_fields(
+        server.scope.as_str(),
+        server.owner_user_id,
+        server.auth_mode.as_str(),
+        server.transport.as_str(),
+        server.url.as_deref(),
+        server.provider_kind.as_deref(),
         owner_user_id,
-    )
-    .execute(&mut *conn)
-    .await?;
+    )?;
+    if shared {
+        let active_admin =
+            sqlx::query_file_scalar!("src/sql/mcp_oauth/is_active_admin.sql", owner_user_id,)
+                .fetch_one(&mut *conn)
+                .await?
+                .unwrap_or(false);
+        anyhow::ensure!(
+            active_admin,
+            "shared MCP OAuth requires an active administrator grantor"
+        );
+    }
+    if let Some((state_key_hash, session_binding_hash, expected_connection_id)) = state_fence {
+        let consumed = sqlx::query_file_as!(
+            ConsumedStateRow,
+            "src/sql/mcp_oauth/consume_state.sql",
+            state_key_hash,
+            server_id,
+            owner_user_id,
+            session_binding_hash,
+            expected_connection_id,
+            config_fingerprint,
+        )
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(consumed) = consumed else {
+            anyhow::bail!("MCP OAuth authorization state is invalid or expired");
+        };
+        anyhow::ensure!(
+            consumed.server_id == server_id && consumed.connection_id == expected_connection_id,
+            "MCP OAuth authorization state is stale"
+        );
+    }
+    if shared {
+        sqlx::query_file!("src/sql/mcp_oauth/delete_states_for_server.sql", server_id,)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query_file!("src/sql/mcp_oauth/delete_leases_for_server.sql", server_id,)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_credentials_for_server.sql",
+            server_id,
+        )
+        .execute(&mut *conn)
+        .await?;
+    } else {
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_states_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_leases_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
     let row = sqlx::query_file_as!(
         CredentialRow,
         "src/sql/mcp_oauth/upsert_credentials.sql",
@@ -341,32 +589,162 @@ pub async fn save_refresh(
     .map(|row| row.status()))
 }
 
-/// Clear the stored credential and every pending state/lease for the owner.
-pub async fn clear_credential(pool: &PgPool, server_id: Uuid, owner_user_id: i64) -> Result<bool> {
+pub async fn clear_credential_fenced(
+    pool: &PgPool,
+    server_id: Uuid,
+    owner_user_id: i64,
+    connection_id: Uuid,
+    generation: i64,
+) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    sqlx::query_file!(
-        "src/sql/mcp_oauth/delete_states_for_owner.sql",
+    let Some(server) = sqlx::query_file_as!(
+        ServerOAuthRow,
+        "src/sql/mcp_oauth/lock_server_for_oauth.sql",
         server_id,
-        owner_user_id,
     )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query_file!(
-        "src/sql/mcp_oauth/delete_leases_for_owner.sql",
-        server_id,
-        owner_user_id,
-    )
-    .execute(&mut *tx)
-    .await?;
-    let removed = sqlx::query_file!(
-        "src/sql/mcp_oauth/delete_credentials.sql",
-        server_id,
-        owner_user_id,
-    )
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?
-    .rows_affected()
-        > 0;
+    else {
+        return Ok(false);
+    };
+    let shared = server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none();
+    let current = sqlx::query_file_scalar!(
+        "src/sql/mcp_oauth/credential_matches_fence.sql",
+        server_id,
+        owner_user_id,
+        connection_id,
+        generation,
+    )
+    .fetch_one(&mut *tx)
+    .await?
+    .unwrap_or(false);
+    if !current {
+        return Ok(false);
+    }
+    if shared {
+        sqlx::query_file!("src/sql/mcp_oauth/delete_states_for_server.sql", server_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query_file!("src/sql/mcp_oauth/delete_leases_for_server.sql", server_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_credentials_for_server.sql",
+            server_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_states_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_leases_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_credentials.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Clear the stored credential and every pending state/lease for the owner.
+pub async fn clear_credential(
+    pool: &PgPool,
+    server_id: Uuid,
+    owner_user_id: i64,
+    expected_fingerprint: &str,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let Some(server) = sqlx::query_file_as!(
+        ServerOAuthRow,
+        "src/sql/mcp_oauth/lock_server_for_oauth.sql",
+        server_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(false);
+    };
+    let active_admin = if server.scope == MCP_OAUTH_SHARED_SCOPE && server.owner_user_id.is_none() {
+        sqlx::query_file_scalar!("src/sql/mcp_oauth/is_active_admin.sql", owner_user_id)
+            .fetch_one(&mut *tx)
+            .await?
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    let Some(clear_scope) = authorized_credential_clear(
+        server.scope.as_str(),
+        server.owner_user_id,
+        server.auth_mode.as_str(),
+        server.transport.as_str(),
+        server.url.as_deref(),
+        server.proxy_url.as_deref(),
+        server.provider_kind.as_deref(),
+        owner_user_id,
+        expected_fingerprint,
+        active_admin,
+    ) else {
+        return Ok(false);
+    };
+    let shared = clear_scope == CredentialClearScope::Shared;
+    if shared {
+        sqlx::query_file!("src/sql/mcp_oauth/delete_states_for_server.sql", server_id,)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query_file!("src/sql/mcp_oauth/delete_leases_for_server.sql", server_id,)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_states_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_leases_for_owner.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    let removed = if shared {
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_credentials_for_server.sql",
+            server_id,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0
+    } else {
+        sqlx::query_file!(
+            "src/sql/mcp_oauth/delete_credentials.sql",
+            server_id,
+            owner_user_id,
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0
+    };
     tx.commit().await?;
     Ok(removed)
 }
@@ -455,6 +833,41 @@ pub struct PendingAuthorizationState {
     pub pending_client: Option<McpOAuthRegistration>,
 }
 
+fn pending_authorization_from_row(
+    manager: &RelaySecretManager,
+    row: ConsumedStateRow,
+) -> Result<PendingAuthorizationState> {
+    let authorization = open(
+        manager,
+        &EncryptedSecretEnvelope {
+            ciphertext: row.authorization_ciphertext,
+            nonce: row.authorization_nonce,
+            key_version: row.authorization_key_version,
+        },
+    )?;
+    let pending_client = pending_client_envelope(
+        row.pending_client_ciphertext,
+        row.pending_client_nonce,
+        row.pending_client_key_version,
+    )?
+    .as_ref()
+    .map(|envelope| open::<McpOAuthRegistration>(manager, envelope))
+    .transpose()?;
+    Ok(PendingAuthorizationState {
+        binding: McpOAuthStateBinding {
+            server_id: row.server_id,
+            owner_user_id: row.owner_user_id,
+            session_binding_hash: row.session_binding_hash,
+            connection_id: row.connection_id,
+            config_fingerprint: row.config_fingerprint,
+            redirect_uri: row.redirect_uri,
+            expires_at: row.expires_at,
+        },
+        authorization,
+        pending_client,
+    })
+}
+
 /// Read one unexpired pending authorization without consuming it.
 ///
 /// Every predicate the atomic consume requires (exact state digest, server,
@@ -484,88 +897,59 @@ pub async fn peek_authorization_state(
     else {
         return Ok(None);
     };
-    let authorization = open(
-        manager,
-        &EncryptedSecretEnvelope {
-            ciphertext: row.authorization_ciphertext,
-            nonce: row.authorization_nonce,
-            key_version: row.authorization_key_version,
-        },
-    )?;
-    let pending_client = pending_client_envelope(
-        row.pending_client_ciphertext,
-        row.pending_client_nonce,
-        row.pending_client_key_version,
-    )?
-    .as_ref()
-    .map(|envelope| open::<McpOAuthRegistration>(manager, envelope))
-    .transpose()?;
-    Ok(Some(PendingAuthorizationState {
-        binding: McpOAuthStateBinding {
-            server_id: row.server_id,
-            owner_user_id: row.owner_user_id,
-            session_binding_hash: row.session_binding_hash,
-            connection_id: row.connection_id,
-            config_fingerprint: row.config_fingerprint,
-            redirect_uri: row.redirect_uri,
-            expires_at: row.expires_at,
-        },
-        authorization,
-        pending_client,
-    }))
+    pending_authorization_from_row(manager, row).map(Some)
 }
 
-/// Atomically consume one state row when everything still matches.
-pub async fn consume_state(
+pub async fn claim_authorization_state(
     pool: &PgPool,
     manager: &RelaySecretManager,
     state_key_hash: &str,
+    server_id: Uuid,
     owner_user_id: i64,
     session_binding_hash: &str,
     config_fingerprint: &str,
-) -> Result<Option<McpOAuthConsumedState>> {
+    claim_key: &str,
+) -> Result<Option<PendingAuthorizationState>> {
     let Some(row) = sqlx::query_file_as!(
         ConsumedStateRow,
-        "src/sql/mcp_oauth/consume_state.sql",
+        "src/sql/mcp_oauth/claim_state.sql",
         state_key_hash,
+        server_id,
         owner_user_id,
         session_binding_hash,
         config_fingerprint,
+        claim_key,
     )
     .fetch_optional(pool)
     .await?
     else {
         return Ok(None);
     };
-    let authorization = open(
-        manager,
-        &EncryptedSecretEnvelope {
-            ciphertext: row.authorization_ciphertext,
-            nonce: row.authorization_nonce,
-            key_version: row.authorization_key_version,
-        },
-    )?;
-    let pending_client = pending_client_envelope(
-        row.pending_client_ciphertext,
-        row.pending_client_nonce,
-        row.pending_client_key_version,
-    )?
-    .as_ref()
-    .map(|envelope| open::<McpOAuthRegistration>(manager, envelope))
-    .transpose()?;
-    Ok(Some(McpOAuthConsumedState {
-        binding: McpOAuthStateBinding {
-            server_id: row.server_id,
-            owner_user_id: row.owner_user_id,
-            session_binding_hash: row.session_binding_hash,
-            connection_id: row.connection_id,
-            config_fingerprint: row.config_fingerprint,
-            redirect_uri: row.redirect_uri,
-            expires_at: row.expires_at,
-        },
-        authorization,
-        pending_client,
-    }))
+    pending_authorization_from_row(manager, row).map(Some)
+}
+
+pub async fn delete_claimed_state(
+    pool: &PgPool,
+    claim_key: &str,
+    server_id: Uuid,
+    owner_user_id: i64,
+    session_binding_hash: &str,
+    connection_id: Uuid,
+    config_fingerprint: &str,
+) -> Result<bool> {
+    Ok(sqlx::query_file!(
+        "src/sql/mcp_oauth/delete_claimed_state.sql",
+        claim_key,
+        server_id,
+        owner_user_id,
+        session_binding_hash,
+        connection_id,
+        config_fingerprint,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 /// Claim the short refresh lease for one epoch/generation.

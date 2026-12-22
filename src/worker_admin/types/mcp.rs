@@ -556,11 +556,13 @@ impl McpServerRequest {
             } else {
                 ("user".to_string(), Some(user.user_id))
             };
-            if scope != "user" || owner_user_id != Some(user.user_id) {
+            let personal = scope == "user" && owner_user_id == Some(user.user_id);
+            let shared = scope == "admin" && owner_user_id.is_none() && user.is_admin;
+            if !personal && !shared {
                 return Err(ApiError::new(
                     StatusCode::BAD_REQUEST,
                     "invalid_auth_mode",
-                    "personal MCP OAuth requires a user-scoped server owned by the caller",
+                    "MCP OAuth requires a user-scoped server owned by the caller or an admin-scoped server without an owner",
                 ));
             }
             if self.transport != "http" {

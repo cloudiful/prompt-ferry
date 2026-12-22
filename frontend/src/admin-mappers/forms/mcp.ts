@@ -73,7 +73,6 @@ export function createEmptyMcpForm(): McpForm {
     scope: 'admin',
     owner_user_id: null,
     name: '',
-    aggregate_naming_mode: 'passthrough_preferred',
     transport: 'http',
     provider_kind: 'generic',
     url: '',
@@ -114,10 +113,6 @@ export function mcpServerToForm(server: McpServer): McpForm {
     scope: source.scope === 'user' ? 'user' : 'admin',
     owner_user_id: source.owner_user_id ?? null,
     name: source.name ?? '',
-    aggregate_naming_mode:
-      source.aggregate_naming_mode === 'qualified_only'
-        ? 'qualified_only'
-        : 'passthrough_preferred',
     transport:
       source.transport === 'builtin_minimax'
         ? 'builtin_minimax'
@@ -250,7 +245,7 @@ export function mcpFormToRequest(form: McpForm): McpServerRequest {
     name: form.name.trim(),
     owner_user_id: form.scope === 'user' ? form.owner_user_id : null,
     scope: form.scope,
-    aggregate_naming_mode: form.aggregate_naming_mode,
+    aggregate_naming_mode: 'passthrough_preferred',
     provider_kind:
       form.transport === 'http' ? form.provider_kind || 'generic' : null,
     timeout_ms: form.timeout_ms,

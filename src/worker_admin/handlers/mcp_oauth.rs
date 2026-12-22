@@ -1,5 +1,5 @@
 use super::*;
-use crate::db::{MCP_AUTH_MODE_OAUTH, McpServer, oauth_owner_matches};
+use crate::db::{MCP_AUTH_MODE_OAUTH, McpServer, oauth_owner_matches, oauth_shared_matches};
 use crate::keys::hash_client_key;
 use crate::mcp::oauth::{McpOAuthError, McpOAuthService, McpOAuthState};
 use crate::worker_admin_types::{
@@ -70,7 +70,15 @@ async fn load_owned_server(
         ));
     };
     if server.auth_mode == MCP_AUTH_MODE_OAUTH {
-        if !oauth_owner_matches(&server, user.user_id) {
+        if oauth_shared_matches(&server) {
+            if !user.is_admin {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "only an administrator may manage shared MCP OAuth",
+                ));
+            }
+        } else if !oauth_owner_matches(&server, user.user_id) {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "forbidden",
@@ -284,7 +292,7 @@ pub(super) async fn refresh_mcp_oauth(
         Ok(service) => service,
         Err(response) => return response.into_response(),
     };
-    match service.refresh(&server, user.user_id).await {
+    match service.refresh(&server).await {
         Ok(status) => Json(McpOAuthRefreshResponse {
             status: McpOAuthState::Connected.as_str().to_string(),
             scopes: status.scopes,
