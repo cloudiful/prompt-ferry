@@ -1,6 +1,7 @@
 use axum::body::Body;
 use http::header::HeaderName;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::super::{protocol::DEFAULT_PROTOCOL_VERSION_STR, server::RequestScope};
 
@@ -15,7 +16,7 @@ pub(super) fn build_rmcp_request(
     path: &str,
     headers: &[(String, String)],
     body: &[u8],
-    scope: RequestScope,
+    mut scope: RequestScope,
 ) -> anyhow::Result<http::Request<Body>> {
     let uri = format!("http://prompt-ferry.internal{path}");
     let normalized_body = if method.eq_ignore_ascii_case("POST") {
@@ -59,6 +60,21 @@ pub(super) fn build_rmcp_request(
         request.headers_mut().insert(
             http::header::CONTENT_TYPE,
             http::HeaderValue::from_static("application/json"),
+        );
+    }
+    if scope.client_key_hash.is_some() || scope.grant.is_some() {
+        scope.storage.session_scope = Some(
+            Sha256::digest(serde_json::to_vec(&(
+                scope.user_id,
+                &scope.client_key_hash,
+                scope.grant.as_ref().map(|g| g.grant_id),
+                &scope.server_name,
+                request
+                    .headers()
+                    .get("mcp-session-id")
+                    .map(|v| v.as_bytes()),
+            ))?)
+            .into(),
         );
     }
     request.extensions_mut().insert(scope);

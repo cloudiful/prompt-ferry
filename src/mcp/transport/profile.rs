@@ -29,6 +29,7 @@ enum Phase {
     Initialized,
     Dispatch,
     Close,
+    InitWait,
 }
 
 struct Profile {
@@ -38,7 +39,8 @@ struct Profile {
     started: Instant,
     since: Instant,
     phase: Phase,
-    times: [Duration; 7],
+    times: [Duration; 8],
+    reused: Option<bool>,
     attempts: usize,
     dispatch_failed: bool,
     outcome: &'static str,
@@ -72,6 +74,8 @@ impl Drop for Profile {
             method = self.method,
             inflight_at_start = self.active,
             attempts = self.attempts,
+            session_reused = self.reused,
+            init_wait_ms = ms(Phase::InitWait),
             dispatch_failed = self.dispatch_failed,
             last_phase = ?self.phase,
             outcome = self.outcome,
@@ -115,7 +119,8 @@ pub(super) async fn measure(
         started,
         since: started,
         phase: Phase::Prepare,
-        times: [Duration::ZERO; 7],
+        times: [Duration::ZERO; 8],
+        reused: None,
         attempts: 0,
         dispatch_failed: false,
         outcome: "cancelled",
@@ -148,8 +153,21 @@ fn update(f: impl FnOnce(&mut Profile)) {
 pub(super) fn attempt() {
     update(|p| {
         p.attempts += 1;
+        p.reused = None;
         p.advance(Phase::Connect);
     });
+}
+
+pub(super) fn waiting() {
+    update(|p| p.advance(Phase::InitWait));
+}
+
+pub(super) fn connecting() {
+    update(|p| p.advance(Phase::Connect));
+}
+
+pub(super) fn session(reused: bool) {
+    update(|p| p.reused = Some(reused));
 }
 
 pub(super) fn dispatch() {

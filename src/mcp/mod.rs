@@ -46,6 +46,8 @@ pub(crate) use transport::with_tracked_credits;
 /// task reach the settlement of the same request (issue #1179 P2).
 #[derive(Clone)]
 pub(crate) struct McpRuntimeStorage {
+    sessions: transport::pool::SessionPool,
+    session_scope: Option<[u8; 32]>,
     repository: crate::db::ConfigRepository,
     tracker: McpCallTracker,
     /// The shared quota cache of the worker. It is a clone of the worker
@@ -65,6 +67,8 @@ impl McpRuntimeStorage {
     pub(crate) fn postgres(pool: sqlx::PgPool) -> Self {
         Self {
             repository: crate::db::ConfigRepository::postgres(&pool),
+            sessions: Default::default(),
+            session_scope: None,
             tracker: McpCallTracker::new(),
             quota: None,
             builtin_transport: None,
@@ -75,6 +79,8 @@ impl McpRuntimeStorage {
     pub(crate) fn from_repository(repository: crate::db::ConfigRepository) -> Self {
         Self {
             repository,
+            sessions: Default::default(),
+            session_scope: None,
             tracker: McpCallTracker::new(),
             quota: None,
             builtin_transport: None,
