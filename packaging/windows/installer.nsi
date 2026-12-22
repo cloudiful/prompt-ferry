@@ -44,16 +44,17 @@ Var PathState
 Var ServiceExisted
 Var ServiceWasRunning
 Var ServiceConfigured
-Var ServiceStarted
 Var ServiceStartFailed
 Var ServiceCreated
 Var ServiceStartType
 Var ServiceState
 Var OperationError
+Var FinishText
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TEXT "$FinishText"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -372,9 +373,7 @@ Function StartPromptFerryService
   nsExec::ExecToStack '"$SYSDIR\sc.exe" start PromptFerry'
   Pop $0
   Pop $1
-  ${If} $0 == 0
-    StrCpy $ServiceStarted 1
-  ${Else}
+  ${If} $0 != 0
     StrCpy $ServiceStartFailed 1
   ${EndIf}
 FunctionEnd
@@ -401,12 +400,12 @@ Function .onInit
   StrCpy $ServiceExisted 0
   StrCpy $ServiceWasRunning 0
   StrCpy $ServiceConfigured 0
-  StrCpy $ServiceStarted 0
   StrCpy $ServiceStartFailed 0
   StrCpy $ServiceCreated 0
   StrCpy $ServiceStartType 0
   StrCpy $ServiceState -1
   StrCpy $OperationError 0
+  StrCpy $FinishText "$(MUI_TEXT_FINISH_INFO_TEXT)"
   Call ValidateExistingService
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\PromptFerry" "ImagePath"
   ${If} $0 != ""
@@ -418,18 +417,8 @@ Function .onInstSuccess
   ${If} ${Silent}
     Return
   ${EndIf}
-  ${If} ${SectionIsSelected} ${SEC_SERVICE}
-    StrCpy $0 "Prompt Ferry service configuration:$\r$\n  Config file: $ConfigFile$\r$\n  Data directory: $LocalDir$\r$\n  Program directory: $INSTDIR$\r$\n$\r$\nCreate the configuration file with master_secret set to the standard Base64 encoding of exactly 32 random bytes. Leave database_url empty to run as a passive edge node; PostgreSQL is optional. For an existing cluster, reuse the same master_secret as the other nodes. The service runs as the dedicated low-privilege virtual account NT SERVICE\PromptFerry, can read the configuration and program files, and can write only the data directory.$\r$\n"
-    ${If} $ServiceStartFailed != 0
-      StrCpy $0 "$0$\r$\nThe service was not started. Verify the configuration defines a non-empty master_secret, then start it manually with: sc.exe start PromptFerry"
-    ${ElseIf} $ServiceStarted != 0
-      StrCpy $0 "$0$\r$\nThe service was started."
-    ${ElseIf} $ServiceConfigured == 0
-      StrCpy $0 "$0$\r$\nThe service is installed but is currently stopped. Before the first manual start, create the configuration file with master_secret, then run: sc.exe start PromptFerry"
-    ${Else}
-      StrCpy $0 "$0$\r$\nThe service remains stopped, preserving the previous stopped state and startup configuration. Start it manually when ready with: sc.exe start PromptFerry"
-    ${EndIf}
-    MessageBox MB_ICONINFORMATION|MB_OK "$0"
+  ${If} $ServiceStartFailed != 0
+    MessageBox MB_ICONSTOP "Prompt Ferry was installed, but the Windows service could not be started. Verify that $ConfigFile defines a non-empty master_secret, then run: sc.exe start PromptFerry"
   ${EndIf}
 FunctionEnd
 
@@ -491,8 +480,15 @@ Section /o "Prompt Ferry Windows service (automatic startup)"
     ${AndIf} $ServiceStartType != 4
       Call StartPromptFerryService
     ${EndIf}
+  ${Else}
+    StrCpy $FinishText "Create $ConfigFile with master_secret set, then run: sc.exe start PromptFerry. Without a config file, the service remains stopped."
   ${EndIf}
 SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Prompt Ferry program files. Ordinary per-user runs read %APPDATA%\prompt-ferry\config.toml, not the service config. Machine data under Data is preserved on uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Register the Prompt Ferry Windows service (automatic startup without login). The service uses machine config at $INSTDIR\Data\Roaming\prompt-ferry\config.toml, not %APPDATA%; if missing, create it with master_secret before first start (sc.exe start PromptFerry)."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function un.GetServiceState
   StrCpy $ServiceState -1
@@ -592,7 +588,4 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PromptFerry"
-  ${IfNot} ${Silent}
-    MessageBox MB_ICONINFORMATION|MB_OK "Prompt Ferry was uninstalled. Configuration and data under $INSTDIR\Data were preserved."
-  ${EndIf}
 SectionEnd
