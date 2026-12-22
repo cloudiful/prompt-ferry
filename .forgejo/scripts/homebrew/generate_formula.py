@@ -71,14 +71,18 @@ def plain_version(version: tuple[int, int, int]) -> str:
     return ".".join(str(part) for part in version)
 
 
+ARCHIVE_SUFFIX = ".tar.zst"
+
+
 def asset_name(tag: str, target: str) -> str:
     return f"prompt-ferry-{tag}-{target}"
 
 
-def expected_download_url(tag: str, target: str) -> str:
+def expected_download_url(tag: str, target: str, archive: bool = False) -> str:
+    suffix = ARCHIVE_SUFFIX if archive else ""
     return (
         f"https://github.com/{REPO}/releases/download/"
-        f"{tag}/{asset_name(tag, target)}"
+        f"{tag}/{asset_name(tag, target)}{suffix}"
     )
 
 
@@ -117,11 +121,23 @@ def validate_release(
         by_name[name] = asset
 
     values: dict[str, str] = {}
+    kinds: set[bool] = set()
     for target, prefix in ASSET_TARGETS.items():
-        name = asset_name(str(release_tag), target)
-        asset = by_name.get(name)
-        if asset is None:
-            raise FormulaError(f"missing release asset: {name}")
+        raw_name = asset_name(str(release_tag), target)
+        archive_name = raw_name + ARCHIVE_SUFFIX
+        raw_asset = by_name.get(raw_name)
+        archive_asset = by_name.get(archive_name)
+        if raw_asset is not None and archive_asset is not None:
+            raise FormulaError(
+                f"release mixes raw and archive assets for target {target}: "
+                f"{raw_name} and {archive_name}"
+            )
+        if raw_asset is None and archive_asset is None:
+            raise FormulaError(f"missing release asset: {raw_name}")
+        archive = archive_asset is not None
+        kinds.add(archive)
+        asset = archive_asset if archive_asset is not None else raw_asset
+        name = archive_name if archive else raw_name
         if asset.get("state") != "uploaded":
             raise FormulaError(
                 f"release asset {name} is not uploaded: {asset.get('state')!r}"
@@ -134,7 +150,7 @@ def validate_release(
                 f"release asset {name} has no sha256 digest: {digest!r}"
             )
 
-        expected = expected_download_url(str(release_tag), target)
+        expected = expected_download_url(str(release_tag), target, archive)
         if asset.get("browser_download_url") != expected:
             raise FormulaError(
                 f"release asset {name} has unexpected download URL: "
@@ -143,6 +159,15 @@ def validate_release(
 
         values[f"{prefix}_URL"] = expected
         values[f"{prefix}_SHA256"] = digest_match.group(1)
+
+    if len(kinds) > 1:
+        raise FormulaError("release mixes raw and tar.zst formula assets")
+    if kinds == {True}:
+        values["INSTALL_LINE"] = 'bin.install "prompt-ferry"'
+    else:
+        values["INSTALL_LINE"] = (
+            'bin.install Dir["prompt-ferry-*"].first => "prompt-ferry"'
+        )
 
     return version, values
 
@@ -246,15 +271,22 @@ def render_formula(
 def existing_version(text: str) -> tuple[int, int, int]:
     versions: set[tuple[int, int, int]] = set()
     targets: list[str] = []
+    kinds: set[bool] = set()
     for match in FORMULA_URL.finditer(text):
         tag = match.group("tag")
         url_version = parse_version(tag)
         asset = match.group("asset")
         versions.add(url_version)
+        archive = asset.endswith(ARCHIVE_SUFFIX)
+        kinds.add(archive)
+        if archive:
+            asset = asset[: -len(ARCHIVE_SUFFIX)]
         targets.append(asset.removeprefix(asset_name(tag, "")))
 
     if not versions:
         raise FormulaError("existing formula has no canonical release download URL")
+    if len(kinds) > 1:
+        raise FormulaError("existing formula mixes raw and tar.zst download URLs")
     if len(versions) > 1:
         listed = ", ".join(sorted(format_version(item) for item in versions))
         raise FormulaError(
