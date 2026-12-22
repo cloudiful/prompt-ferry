@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Button, Checkbox } from '@cloudiful/ui/controls'
+import { PermissionOption } from '@cloudiful/ui/auth'
 import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react'
 import { useLocale } from '@/lib/i18n'
 
@@ -184,21 +185,18 @@ export function GrantServiceRow({
                 <legend className="sr-only">{t('grantSpecificTools')}</legend>
                 <div className="grid min-w-0 gap-0.5">
                   {catalog.tools.map((tool) => (
-                    <label
-                      className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 py-1"
+                    <PermissionOption
                       key={tool}
+                      checked={whole || selectedTools.includes(tool)}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        toggleTool(tool, event.target.checked)
+                      }
                     >
-                      <Checkbox
-                        checked={whole || selectedTools.includes(tool)}
-                        disabled={disabled}
-                        onChange={(event) =>
-                          toggleTool(tool, event.target.checked)
-                        }
-                      />
                       <span className="min-w-0 break-all font-mono text-sm">
                         {tool}
                       </span>
-                    </label>
+                    </PermissionOption>
                   ))}
                 </div>
               </fieldset>

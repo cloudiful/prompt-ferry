@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useMutation } from '@tanstack/react-query'
 import { Badge, Button } from '@cloudiful/ui/controls'
+import { ConsentPage as ConsentView, PermissionList } from '@cloudiful/ui/auth'
 import type {
   ConsentDetails,
   GrantPolicy,
@@ -30,16 +31,11 @@ export function ConsentPage() {
       ? (requests[0] ?? '')
       : ''
   const { t } = useLocale()
+  if (request) return <Consent key={request} request={request} />
   return (
-    <main className="mx-auto grid max-w-xl scroll-pb-28 gap-3 px-5 pt-5 pb-28 sm:py-8">
-      {request ? (
-        <Consent key={request} request={request} />
-      ) : (
-        <>
-          <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
-          <p role="alert">{t('grantExpired')}</p>
-        </>
-      )}
+    <main className="mx-auto grid max-w-xl gap-3 px-5 py-8">
+      <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
+      <p role="alert">{t('grantExpired')}</p>
     </main>
   )
 }
@@ -218,27 +214,27 @@ function Consent({ request }: { request: string }) {
         !(Date.parse(data.grant.expires_at) > Date.now())))
   )
     return (
-      <>
+      <main className="mx-auto grid max-w-xl gap-3 px-5 py-8">
         <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
         <p role="alert">{t('grantExpired')}</p>
-      </>
+      </main>
     )
   if (error)
     return (
-      <>
+      <main className="mx-auto grid max-w-xl gap-3 px-5 py-8">
         <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
         <p role="alert">{t('grantError')}</p>
         <Button onClick={() => mutate({ body: { request } })} type="button">
           {t('retry')}
         </Button>
-      </>
+      </main>
     )
   if (!data)
     return (
-      <>
+      <main className="mx-auto grid max-w-xl gap-3 px-5 py-8">
         <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
         <p role="status">{t('loading')}</p>
-      </>
+      </main>
     )
 
   const policy = buildPolicy(data)
@@ -270,70 +266,15 @@ function Consent({ request }: { request: string }) {
   )
   const expiringSoon = remainingSeconds > 0 && remainingSeconds <= 120
 
-  const actionBar = (
-    <div className="fixed inset-x-0 bottom-0 z-10 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:border-0 sm:bg-transparent sm:p-0 sm:pb-0">
-      <div className="mx-auto flex max-w-xl items-center justify-between gap-3 sm:max-w-none">
-        <span className="text-sm text-muted-foreground" role="status">
-          {selectedCount === 1
-            ? t('grantSelectedCountOne')
-            : t('grantSelectedCount', { count: selectedCount })}
-        </span>
-        <div className="flex justify-end gap-3">
-          <Button
-            variant="outline"
-            disabled={!!pending}
-            loading={pending === 'deny'}
-            onClick={() => decide(false)}
-            type="button"
-          >
-            {t('grantDeny')}
-          </Button>
-          <Button
-            disabled={!!pending || policyEmpty || overLimit}
-            loading={pending === 'approve'}
-            onClick={() => decide(true)}
-            type="button"
-          >
-            {t('grantApprove')}
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
-
-  return (
+  const permissions = (
     <>
-      <h1 className="min-w-0 text-xl font-semibold break-words">
-        {t('grantTitleForClient', { name: data.grant.client_name })}
-      </h1>
-      <div className="grid min-w-0 gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {sourceHost && (
-            <span className="min-w-0 break-all font-medium" dir="ltr">
-              {sourceHost}
-            </span>
-          )}
-          <Badge tone="neutral">{t('grantUnverified')}</Badge>
-        </div>
-        <p className="text-sm">
-          {t('grantAccount')}: <bdi>{data.login_name}</bdi> ·{' '}
-          {t('grantValidity', { days })}
-        </p>
-        <p className="text-sm break-all">
-          {t('grantCallback')}: <span dir="ltr">{data.grant.redirect_uri}</span>
-        </p>
-        <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
-          {t('grantResource')}: <bdi>{conciseResource}</bdi>
-        </p>
-      </div>
       {expiringSoon && (
         <p className="font-medium text-destructive" role="alert">
           {t('grantExpiringSoon', { seconds: remainingSeconds })}
         </p>
       )}
 
-      <section className="grid min-w-0 gap-2">
-        <h2 className="font-medium">{t('grantSelectServices')}</h2>
+      <PermissionList legend={t('grantSelectServices')}>
         {data.selection.services.length > 0 && (
           <p className="text-sm text-muted-foreground">
             {t('grantWholeServiceHint')}
@@ -404,24 +345,59 @@ function Consent({ request }: { request: string }) {
             })}
           </ul>
         )}
-      </section>
-
-      {decision.isError && <p role="alert">{t('grantError')}</p>}
-      {actionBar}
-
-      <details className="grid gap-1 text-sm">
-        <summary className="cursor-pointer font-medium">
-          {t('grantDetailsTechnical')}
-        </summary>
-        <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
-          <dt className="font-medium">{t('grantResource')}</dt>
-          <dd dir="ltr">{data.grant.resource}</dd>
-          <dt className="mt-1 font-medium">{t('grantRequestedScope')}</dt>
-          <dd dir="ltr">{data.requested_scope}</dd>
-          <dt className="mt-1 font-medium">{t('grantDeadline')}</dt>
-          <dd>{new Date(data.grant.expires_at).toLocaleString(locale)}</dd>
-        </dl>
-      </details>
+      </PermissionList>
     </>
+  )
+  return (
+    <ConsentView
+      heading={t('grantTitle')}
+      client={{
+        name: data.grant.client_name,
+        host: sourceHost ?? undefined,
+        badge: <Badge tone="warning">{t('grantUnverified')}</Badge>,
+      }}
+      account={
+        <>
+          {t('grantAccount')}: <bdi>{data.login_name}</bdi> ·{' '}
+          {t('grantValidity', { days })}
+        </>
+      }
+      redirectLabel={`${t('grantCallback')}:`}
+      redirectUri={data.grant.redirect_uri}
+      notice={
+        <>
+          {t('grantResource')}: <bdi>{conciseResource}</bdi>
+        </>
+      }
+      status={
+        selectedCount === 1
+          ? t('grantSelectedCountOne')
+          : t('grantSelectedCount', { count: selectedCount })
+      }
+      pending={pending ? (pending === 'deny' ? 'deny' : 'approve') : null}
+      approveLabel={t('grantApprove')}
+      denyLabel={t('grantDeny')}
+      approveDisabled={policyEmpty || overLimit}
+      onDeny={() => decide(false)}
+      onApprove={() => decide(true)}
+      error={decision.isError ? t('grantError') : null}
+      details={
+        <details className="grid gap-1 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {t('grantDetailsTechnical')}
+          </summary>
+          <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
+            <dt className="font-medium">{t('grantResource')}</dt>
+            <dd dir="ltr">{data.grant.resource}</dd>
+            <dt className="mt-1 font-medium">{t('grantRequestedScope')}</dt>
+            <dd dir="ltr">{data.requested_scope}</dd>
+            <dt className="mt-1 font-medium">{t('grantDeadline')}</dt>
+            <dd>{new Date(data.grant.expires_at).toLocaleString(locale)}</dd>
+          </dl>
+        </details>
+      }
+    >
+      {permissions}
+    </ConsentView>
   )
 }
