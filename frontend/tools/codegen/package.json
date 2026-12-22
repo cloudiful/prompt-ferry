@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "node node_modules/@hey-api/openapi-ts/bin/run.js -f openapi-ts.config.ts"
+    "generate": "bun node_modules/@hey-api/openapi-ts/bin/run.js -f openapi-ts.config.ts"
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "0.99.0",
