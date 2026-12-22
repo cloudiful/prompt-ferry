@@ -722,7 +722,7 @@ export function McpDialog({
                       </Field>
                     </div>
                   ) : null}
-                  <div className="grid min-w-0 gap-1.5 md:col-span-3">
+                  <div className="grid min-w-0 gap-1.5 md:col-span-2">
                     <Field label={t('mcpTimeout')} hint={t('mcpTimeoutHint')}>
                       <div className="flex min-w-0 items-center gap-2">
                         <form.Field name="timeout_ms">
