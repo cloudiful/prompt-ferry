@@ -21,7 +21,7 @@ use super::{
         QuotaFailoverSignal, ResponseForwardContext, ResponseLoggingContext,
         ThinkingEchoRetrySignal, forward_upstream_response, respond_upstream_error,
     },
-    proxy,
+    images, proxy,
     quota_feedback::AttemptFeedbackFactory,
     request_logging::log_prepared_upstream_summary,
     request_support::{
@@ -125,6 +125,7 @@ pub(super) async fn forward_route_request_with_probe(
     } = input;
     let mut route = route.clone();
     let transcription = crate::audio_transcriptions::is_path(&request.path);
+    let images_request = images::is_images_request(&request.path);
     let mut feedback_factory = AttemptFeedbackFactory::new(
         services.admin_state().map(|state| &state.token_plan_quota),
         &route,
@@ -253,6 +254,7 @@ pub(super) async fn forward_route_request_with_probe(
     // target that never opted in keeps the pre-#556 single attempt.
     let thinking_downgrade_bypassed = thinking_downgrade::thinking_downgrade_bypassed();
     let thinking_downgrade_enabled = !transcription
+        && !images_request
         && !thinking_downgrade_bypassed
         && thinking_downgrade::thinking_downgrade_enabled_for(&route);
     // The downgraded copy is only materialized when a downgrade is actually
@@ -272,6 +274,16 @@ pub(super) async fn forward_route_request_with_probe(
     let mut quota_failovers = 0usize;
     loop {
         let attempt_number = attempt + 1;
+        if images_request {
+            if let Err(err) = images::ensure_subscription_route(&route) {
+                return Ok(ForwardOutcome::CompatError(err));
+            }
+            if chatgpt_auth.is_none() {
+                return Ok(ForwardOutcome::CompatError(
+                    images::subscription_auth_required(),
+                ));
+            }
+        }
         // Issue #368 Phase D: per-route proxy client. Direct routes clone
         // the shared client unchanged; proxy routes use the pooled client.
         // Invalid proxy fails closed without echoing userinfo.

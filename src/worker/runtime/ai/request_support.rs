@@ -7,7 +7,9 @@ use crate::{
     openai_compat::CompatError,
     redact,
     redact_upstream::{UpstreamRedactionSession, current_policy_version, decrypt_upstream_session},
-    upstream_adapter::{PreparedUpstreamRequest, prepare_upstream_request_for_provider},
+    upstream_adapter::{
+        PreparedRequestBody, PreparedUpstreamRequest, prepare_upstream_request_for_provider,
+    },
     worker_admin::AdminState,
     worker_usage::UsageLog,
 };
@@ -141,6 +143,9 @@ pub(super) async fn prepare_upstream_request_for_route(
 ) -> Result<PreparedRouteRequest, CompatError> {
     if crate::audio_transcriptions::is_path(&request.path) {
         return prepare_transcription_request(admin_state, route, request, conversation_id).await;
+    }
+    if super::images::is_images_request(&request.path) {
+        return prepare_images_request(admin_state, route, request, conversation_id).await;
     }
     // Issue #1032: the embeddings protocol has its own preparation path. It
     // is never redacted (a redacted input changes the embedding and there is
@@ -315,6 +320,71 @@ fn effective_request_body(route: &db::RouteConfig, request_body: &[u8]) -> Vec<u
         }
         _ => body,
     }
+}
+
+async fn prepare_images_request(
+    admin_state: Option<&AdminState>,
+    route: &db::RouteConfig,
+    request: &BufferedBridgeRequest,
+    conversation_id: Option<uuid::Uuid>,
+) -> Result<PreparedRouteRequest, CompatError> {
+    super::images::ensure_subscription_route(route)?;
+    crate::upstream_adapter::validate_images_request_body(&request.body)?;
+    let effective_request_body = effective_request_body(route, request.body.as_slice());
+    let mut prepared = prepare_upstream_request_for_provider(
+        &request.path,
+        &effective_request_body,
+        route.native_api,
+        Some(route.provider),
+        route.dev_system_normalize,
+        None,
+        crate::db::CompactMode::Passthrough,
+    )?;
+    let redaction_enabled =
+        redact::redaction_enabled_for_user(request.user_id.filter(|id| *id > 0));
+    let prior_session = if redaction_enabled {
+        load_prior_session(admin_state, conversation_id).await?
+    } else {
+        None
+    };
+    let had_prior_session = prior_session.is_some();
+    let synthesized_body = match &prepared.body {
+        PreparedRequestBody::PassthroughStream(bytes)
+        | PreparedRequestBody::BufferedBytes(bytes) => bytes.clone(),
+    };
+    let redacted_request = if redaction_enabled {
+        Some(
+            redact_ai_request_json_blocking(
+                "/v1/responses".to_string(),
+                synthesized_body,
+                request.user_id.filter(|id| *id > 0),
+                conversation_id,
+                prior_session,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    if let Some(redacted) = redacted_request.as_ref() {
+        prepared.body = PreparedRequestBody::BufferedBytes(redacted.body.clone());
+    }
+    prepared.upstream_redacted_request_json = redacted_request
+        .as_ref()
+        .and_then(|value| value.redacted_request_json.clone());
+    prepared.upstream_restore_session = redacted_request
+        .as_ref()
+        .and_then(|value| value.restore_session.clone());
+    let redaction = route_redaction_state(
+        redaction_enabled,
+        had_prior_session,
+        prepared.upstream_restore_session.clone(),
+        prepared.upstream_redacted_request_json.clone(),
+    );
+    Ok(PreparedRouteRequest {
+        prepared,
+        redaction,
+    })
 }
 
 async fn prepare_transcription_request(

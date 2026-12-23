@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::{
     errors::{respond_with_affinity_error, respond_with_client_error, respond_with_local_error},
+    images,
     models::{ModelsRequestContext, process_models_request},
     request_attempts::{ForwardOutcome, RouteForwardRequest, forward_route_request_with_probe},
     request_init::initialize_request,
@@ -21,10 +22,22 @@ use crate::{
 use http::StatusCode;
 
 pub(in crate::worker::runtime) async fn process_request(
-    request: BufferedBridgeRequest,
+    mut request: BufferedBridgeRequest,
     config: &WorkerConfig,
     services: &RuntimeServices,
 ) -> anyhow::Result<()> {
+    match images::admit_bridge_request(&request) {
+        Ok(Some((path, body))) => {
+            request.path = path;
+            request.method = http::Method::POST.as_str().to_string();
+            request.body = body;
+        }
+        Ok(None) => {}
+        Err(rejection) => {
+            return images::respond_bridge_rejection(services, &request.request_id, rejection)
+                .await;
+        }
+    }
     if !request.path.starts_with("/v1/") {
         return process_admin_request(request, services).await;
     }
@@ -41,6 +54,21 @@ pub(in crate::worker::runtime) async fn process_request(
         request_ctx.created_at,
     );
     let mut json_transcription = false;
+    if images::is_images_request(&request.path) && method != http::Method::POST {
+        return Box::pin(respond_with_local_error(
+            services,
+            &request,
+            &request_ctx,
+            FailurePayload {
+                status: StatusCode::METHOD_NOT_ALLOWED,
+                error_code: "method_not_allowed".to_string(),
+                error_message: "POST /v1/images/generations is required".to_string(),
+                upstream_error_body: None,
+                response_body: None,
+            },
+        ))
+        .await;
+    }
     if crate::audio_transcriptions::is_path(&request.path) {
         match crate::audio_transcriptions::parse(&request.headers, &request.body) {
             Ok(parsed) => {
@@ -301,13 +329,15 @@ pub(super) fn resolve_auto_protocol(
         "/v1/chat/completions" => NativeApi::Chat,
         "/v1/embeddings" => NativeApi::Embeddings,
         "/v1/audio/transcriptions" => NativeApi::Chat,
-        "/v1/responses" | "/v1/responses/compact" => NativeApi::Responses,
+        "/v1/responses" | "/v1/responses/compact" | "/v1/images/generations" => {
+            NativeApi::Responses
+        }
         "/v1/messages" => NativeApi::AnthropicMessages,
         _ => {
             return Err(CompatError::new(
                 StatusCode::BAD_REQUEST,
                 "unsupported_auto_protocol",
-                "automatic endpoints support only /v1/chat/completions, /v1/embeddings, /v1/audio/transcriptions, /v1/responses, /v1/responses/compact, and /v1/messages",
+                "automatic endpoints support only /v1/chat/completions, /v1/embeddings, /v1/audio/transcriptions, /v1/responses, /v1/responses/compact, /v1/images/generations, and /v1/messages",
             ));
         }
     };
