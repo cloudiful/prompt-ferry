@@ -28,6 +28,11 @@ pub(super) async fn proxy_admin_ui(
     method: Method,
     body: Body,
 ) -> Response {
+    if uri.path() == crate::upstream_adapter::IMAGES_BRIDGE_PATH
+        || uri.path().starts_with("/_pf_internal/")
+    {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
     if let Err(err) = enforce_public_ip_policy(&state, peer_addr.0.ip(), &headers).await {
         return err.into_response();
     }

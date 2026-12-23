@@ -210,6 +210,34 @@ pub(super) async fn proxy_embeddings(
     .await
 }
 
+pub(super) async fn proxy_images(
+    State(state): State<AppState>,
+    ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
+    Extension(compression): Extension<HttpRequestCompressionContext>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let prefixed = Body::from_stream(async_stream::stream! {
+        yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+            crate::upstream_adapter::IMAGES_BRIDGE_PREFIX,
+        ));
+        let mut body_stream = body.into_data_stream();
+        while let Some(chunk) = body_stream.next().await {
+            yield chunk.map_err(std::io::Error::other);
+        }
+    });
+    proxy_request(
+        state,
+        peer_addr.0.ip(),
+        headers,
+        compression,
+        Method::POST,
+        crate::upstream_adapter::IMAGES_BRIDGE_PATH,
+        prefixed,
+    )
+    .await
+}
+
 pub(super) async fn proxy_transcriptions(
     State(state): State<AppState>,
     ConnectInfo(peer_addr): ConnectInfo<RemoteAddr>,
@@ -498,9 +526,14 @@ async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
+    let bridge_method = if path == crate::upstream_adapter::IMAGES_BRIDGE_PATH {
+        crate::upstream_adapter::IMAGES_BRIDGE_METHOD
+    } else {
+        method.as_str()
+    };
     let bridge_request = BridgeRequestStart {
         request_id: request_id.clone(),
-        method: method.to_string(),
+        method: bridge_method.to_string(),
         path: path.to_string(),
         headers: forwarded_ai_request_headers(&headers),
         request_deadline_unix_ms: request_deadline_unix_ms(&state.config),

@@ -12,9 +12,28 @@ pub fn normalize_prompt_request(path: &str, body: &[u8]) -> Option<NormalizedPro
     match path {
         "/v1/chat/completions" => normalize_chat_request(&value),
         "/v1/responses" | "/v1/responses/compact" => normalize_responses_request(&value),
+        "/v1/images/generations" => normalize_images_request(&value),
         "/v1/messages" => normalize_anthropic_request(&value),
         _ => None,
     }
+}
+
+fn normalize_images_request(value: &Value) -> Option<NormalizedPromptRequest> {
+    let prompt = value.get("prompt")?.as_str()?;
+    if prompt.trim().is_empty() {
+        return None;
+    }
+    let content_json = canonicalize_value(&serde_json::json!({
+        "role": "user",
+        "content": prompt,
+    }));
+    let preview_text = prompt_preview_text("user", &content_json);
+    let items = vec![PromptBlockSeed {
+        role: "user".to_string(),
+        content_json,
+        preview_text,
+    }];
+    normalized_request(items, None, None)
 }
 
 fn normalize_chat_request(value: &Value) -> Option<NormalizedPromptRequest> {

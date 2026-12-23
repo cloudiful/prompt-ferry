@@ -18,10 +18,160 @@ pub enum ResponseAdapter {
     ChatToResponses,
     ResponsesToChat,
     AnthropicMessagesToResponses,
+    ImagesGeneration,
     /// Issue #502 Task 4: `/v1/responses/compact` on a non-Responses target
     /// with `compact_mode=self_summarize`. No upstream compact call is made;
     /// the worker runs the ferry-side prune + LLM handoff flow instead.
     SelfSummarizeLocal,
+}
+
+pub const IMAGES_PATH: &str = "/v1/images/generations";
+pub const IMAGES_BRIDGE_PATH: &str = "/_pf_internal/images/generations";
+pub const IMAGES_BRIDGE_PREFIX: &[u8] = b"prompt-ferry-images-v1\n";
+pub const IMAGES_BRIDGE_METHOD: &str = "PF IMAGES GENERATIONS/v1";
+pub const MAX_IMAGE_PROMPT_CHARS: usize = 32_000;
+
+const MAX_IMAGE_EDGE: u64 = 3840;
+const MIN_IMAGE_PIXELS: u64 = 655_360;
+const MAX_IMAGE_PIXELS: u64 = 8_294_400;
+
+fn parse_canonical_dimension(dimension: &str) -> Option<u64> {
+    if dimension.is_empty()
+        || dimension.starts_with('0')
+        || !dimension.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    dimension.parse::<u64>().ok()
+}
+
+fn valid_image_size(size: &str) -> bool {
+    if size == "auto" {
+        return true;
+    }
+    let Some((width, height)) = size.split_once('x') else {
+        return false;
+    };
+    if width.contains('x') || height.contains('x') {
+        return false;
+    }
+    let (Some(width), Some(height)) = (
+        parse_canonical_dimension(width),
+        parse_canonical_dimension(height),
+    ) else {
+        return false;
+    };
+    if width % 16 != 0 || height % 16 != 0 || width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
+        return false;
+    }
+    let Some(pixels) = width.checked_mul(height) else {
+        return false;
+    };
+    if !(MIN_IMAGE_PIXELS..=MAX_IMAGE_PIXELS).contains(&pixels) {
+        return false;
+    }
+    let short = width.min(height);
+    let long = width.max(height);
+    short
+        .checked_mul(3)
+        .is_some_and(|max_long| long <= max_long)
+}
+
+pub fn is_images_path(path: &str) -> bool {
+    path == IMAGES_PATH
+}
+
+struct ParsedImagesRequest {
+    model: String,
+    prompt: String,
+    size: Option<String>,
+}
+
+fn parse_images_request(request_body: &[u8]) -> Result<ParsedImagesRequest, CompatError> {
+    let invalid = |message: &str| {
+        CompatError::new(StatusCode::BAD_REQUEST, "invalid_images_request", message)
+    };
+    let value: serde_json::Value = serde_json::from_slice(request_body)
+        .map_err(|_| invalid("images request body must be a JSON object"))?;
+    let Some(object) = value.as_object() else {
+        return Err(invalid("images request body must be a JSON object"));
+    };
+    for key in object.keys() {
+        if !matches!(
+            key.as_str(),
+            "model" | "prompt" | "n" | "size" | "response_format"
+        ) {
+            return Err(invalid("unsupported field in images request"));
+        }
+    }
+    let model = object
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .filter(|model| !model.trim().is_empty())
+        .ok_or_else(|| invalid("`model` is required and must be a non-empty string"))?;
+    let prompt = object
+        .get("prompt")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid("`prompt` is required and must be a string"))?;
+    if prompt.trim().is_empty() {
+        return Err(invalid("`prompt` must not be empty"));
+    }
+    if prompt.chars().count() > MAX_IMAGE_PROMPT_CHARS {
+        return Err(invalid("`prompt` is too long"));
+    }
+    if let Some(n) = object.get("n")
+        && n.as_i64() != Some(1)
+    {
+        return Err(invalid("`n` must be 1 when present"));
+    }
+    let size = match object.get("size") {
+        None => None,
+        Some(serde_json::Value::String(size)) if valid_image_size(size) => Some(size.clone()),
+        Some(_) => {
+            return Err(invalid(
+                "`size` must be auto or canonical WIDTHxHEIGHT with multiples of 16, edges at most 3840, total pixels 655360..8294400, and aspect at most 3:1",
+            ));
+        }
+    };
+    match object.get("response_format") {
+        None => {}
+        Some(serde_json::Value::String(format)) if format == "b64_json" => {}
+        Some(_) => {
+            return Err(invalid("`response_format` must be b64_json when present"));
+        }
+    }
+    Ok(ParsedImagesRequest {
+        model: model.to_string(),
+        prompt: prompt.to_string(),
+        size,
+    })
+}
+
+pub fn validate_images_request_body(request_body: &[u8]) -> Result<(), CompatError> {
+    parse_images_request(request_body).map(|_| ())
+}
+
+pub fn synthesize_images_responses_body(
+    model: &str,
+    prompt: &str,
+    size: Option<&str>,
+) -> serde_json::Value {
+    let tool = match size {
+        Some(size) => serde_json::json!({"type": "image_generation", "size": size}),
+        None => serde_json::json!({"type": "image_generation"}),
+    };
+    serde_json::json!({
+        "model": model,
+        "instructions": "Create exactly one image for the user's prompt.",
+        "input": [{
+            "role": "user",
+            "content": [{"type": "input_text", "text": prompt}]
+        }],
+        "tools": [tool],
+        "tool_choice": {"type": "image_generation"},
+        "stream": true,
+        "store": false
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -423,6 +573,36 @@ fn prepare_upstream_request_inner(
             StatusCode::BAD_REQUEST,
             "unsupported_upstream",
             "legacy /v1/chat/completions cannot be routed to an anthropic-native endpoint; use /v1/responses",
+        )),
+        ("/v1/images/generations", NativeApi::Responses) => {
+            let parsed = parse_images_request(request_body)?;
+            let synthesized = synthesize_images_responses_body(
+                &parsed.model,
+                &parsed.prompt,
+                parsed.size.as_deref(),
+            );
+            let bytes = serde_json::to_vec(&synthesized).map_err(|err| {
+                CompatError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "images_request_encoding_failed",
+                    format!("failed to encode synthesized images request: {err}"),
+                )
+            })?;
+            Ok(PreparedUpstreamRequest {
+                path: NativeApi::Responses.path().to_string(),
+                body: PreparedRequestBody::BufferedBytes(upstream_body(
+                    NativeApi::Responses.path(),
+                    &bytes,
+                )),
+                response_adapter: ResponseAdapter::ImagesGeneration,
+                upstream_redacted_request_json: None,
+                upstream_restore_session: None,
+            })
+        }
+        ("/v1/images/generations", _) => Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "images_requires_responses",
+            "POST /v1/images/generations requires a responses-native ChatGPT subscription endpoint",
         )),
         // Issue #1032: the embeddings protocol is its own non-streaming,
         // non-translated pipeline. A chat/responses/messages request must

@@ -83,6 +83,11 @@ pub fn extract_request_prompt(path: &str, body: &[u8]) -> Option<String> {
             })
             .unwrap_or_default(),
         "/v1/responses" | "/v1/responses/compact" => text::value_text(value.get("input")?),
+        "/v1/images/generations" => value
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default(),
         "/v1/messages" => {
             let system = value
                 .get("system")

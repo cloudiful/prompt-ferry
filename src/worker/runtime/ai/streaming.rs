@@ -199,6 +199,7 @@ fn response_adapter_name(adapter: ResponseAdapter) -> &'static str {
         ResponseAdapter::ChatToResponses => "chat_to_responses",
         ResponseAdapter::ResponsesToChat => "responses_to_chat",
         ResponseAdapter::AnthropicMessagesToResponses => "anthropic_messages_to_responses",
+        ResponseAdapter::ImagesGeneration => "images_generation",
         ResponseAdapter::SelfSummarizeLocal => "self_summarize_local",
     }
 }

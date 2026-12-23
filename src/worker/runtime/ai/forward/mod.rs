@@ -1,3 +1,4 @@
+mod images;
 mod invalid_continuation;
 mod non_stream;
 mod response_kind;
@@ -215,6 +216,7 @@ pub(super) async fn forward_upstream_response(
         // the switch off surfaces the rejection unchanged.
         if is_thinking_echo_rejection(status.as_u16(), &body_text)
             && route.thinking_downgrade_enabled
+            && !crate::upstream_adapter::is_images_path(&request.path)
         {
             return Err(anyhow::Error::new(ThinkingEchoRetrySignal {
                 status,
@@ -229,6 +231,10 @@ pub(super) async fn forward_upstream_response(
             upstream_response_headers,
         ))
         .await;
+    }
+
+    if crate::upstream_adapter::is_images_path(&request.path) {
+        return Box::pin(images::forward_images_response(response, context)).await;
     }
 
     // Issue #599 R2f.3: a Responses upstream can stream `data:`/`event:`

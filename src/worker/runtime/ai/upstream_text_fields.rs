@@ -9,6 +9,10 @@ pub(super) fn should_process_ai_string_field(
         "/v1/responses" | "/v1/responses/compact" => {
             should_process_responses_string_field(json_path, object_type, key)
         }
+        "/v1/images/generations" => {
+            (key == "prompt" && json_path == "/prompt")
+                || should_process_responses_string_field(json_path, object_type, key)
+        }
         "/v1/messages" => should_process_anthropic_string_field(json_path, object_type, key),
         _ => false,
     }
