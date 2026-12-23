@@ -170,17 +170,21 @@ async fn read_mcp_oauth_grants(
     };
     let mut grants = Vec::new();
     for server in servers {
-        // A personal grant belongs to the owner of its server, so a server
-        // without an owner cannot hold one.
-        let Some(owner_user_id) = server.owner_user_id else {
-            continue;
-        };
-        let Some(secrets) =
+        let loaded = if server.scope == "user" {
+            // A personal grant belongs to the owner of its server, so a server
+            // without an owner cannot hold one.
+            let Some(owner_user_id) = server.owner_user_id else {
+                continue;
+            };
             db::mcp_oauth::load_credential(pool, manager, server.server_id, owner_user_id).await?
-        else {
+        } else if server.scope == "admin" && server.owner_user_id.is_none() {
+            db::mcp_oauth::load_credential_by_server(pool, manager, server.server_id).await?
+        } else {
             continue;
         };
-        grants.push(snapshot_pg_map::convert_mcp_oauth_grant(secrets));
+        if let Some(secrets) = loaded {
+            grants.push(snapshot_pg_map::convert_mcp_oauth_grant(secrets));
+        }
     }
     Ok(grants)
 }

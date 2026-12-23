@@ -11,6 +11,7 @@ import type { McpServer } from '@/generated/admin-api'
 import { getMcpOauthStatusOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { Button } from '@cloudiful/ui/controls'
 import { useLocale } from '@/lib/i18n'
+import { isMcpSharedServer } from '@/lib/mcp'
 import { useSessionStore } from '@/lib/session'
 
 type McpOAuthPanelProps = {
@@ -37,9 +38,12 @@ export function McpOAuthPanel({
 }: McpOAuthPanelProps) {
   const { t } = useLocale()
   const me = useSessionStore((state) => state.me)
+  const isShared = isMcpSharedServer(server)
   const ownedByCurrentUser =
     server.scope === 'user' && me != null && server.owner_user_id === me.user_id
-  const queryEnabled = server.auth_mode === 'oauth' && server.server_id !== ''
+  const canManage = isShared ? me?.is_admin === true : ownedByCurrentUser
+  const queryEnabled =
+    canManage && server.auth_mode === 'oauth' && server.server_id !== ''
   const statusQuery = useQuery({
     ...getMcpOauthStatusOptions({
       path: { server_id: server.server_id },
@@ -73,7 +77,7 @@ export function McpOAuthPanel({
             : t('oauthStatusDisconnected')
   const canConnect =
     queryEnabled &&
-    ownedByCurrentUser &&
+    canManage &&
     !pending &&
     !missing &&
     !isLoading &&
@@ -87,10 +91,12 @@ export function McpOAuthPanel({
         : (PROVIDER_SCOPES[server.provider_kind ?? 'generic'] ?? ['read-mcp'])
   const canDisconnect =
     queryEnabled &&
-    ownedByCurrentUser &&
+    canManage &&
     !pending &&
     !missing &&
     (statusQuery.isError || (status != null && value !== 'disconnected'))
+
+  if (!canManage) return null
 
   return (
     <section
@@ -110,11 +116,8 @@ export function McpOAuthPanel({
           />
         ) : null}
       </div>
-      {me?.is_admin && (
-        <p className="text-xs text-muted-foreground">{t('oauthHint')}</p>
-      )}
-      {!ownedByCurrentUser ? (
-        <p className="text-xs text-muted-foreground">{t('oauthOwnerOnly')}</p>
+      {isShared ? (
+        <Alert density="compact">{t('oauthSharedWarning')}</Alert>
       ) : null}
       {missing ? (
         <Alert tone="danger" density="compact">

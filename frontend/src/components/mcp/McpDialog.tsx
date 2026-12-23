@@ -136,13 +136,9 @@ export function McpDialog({
     selectedProvider.auth === 'bearer',
   )
   const hostedOAuthAvailable = Boolean(
-    hostedPreset &&
-    selectedProvider?.oauth_url != null &&
-    values.scope === 'user',
+    hostedPreset && selectedProvider?.oauth_url != null,
   )
-  const oauthAvailable = hostedPreset
-    ? hostedOAuthAvailable
-    : values.scope === 'user'
+  const oauthAvailable = hostedPreset ? hostedOAuthAvailable : true
 
   const httpProviderOptions = useMemo(
     () =>
@@ -163,7 +159,6 @@ export function McpDialog({
     values.tool_filter_mode === 'whitelist'
       ? t('allowedToolsPlaceholder')
       : t('disabledToolsPlaceholder')
-  const sourceBoundAdmin = isAdmin && values.source_endpoint_id !== null
   const proxyInvalid = !isProxyUrlValid(values.proxy_url)
   const timeoutInvalid = !isValidMcpTimeout(values.timeout_ms)
   const proxyConfigured = values.proxy_url.trim() !== ''
@@ -205,7 +200,6 @@ export function McpDialog({
     selectedProvider?.oauth_url,
     values.auth_mode,
     values.provider_kind,
-    values.scope,
     values.url,
   ])
 
@@ -255,7 +249,6 @@ export function McpDialog({
   }
 
   const ids = {
-    aggregate: `${idPrefix}-aggregate`,
     auth: `${idPrefix}-auth`,
     basic: `${idPrefix}-basic`,
     command: `${idPrefix}-command`,
@@ -289,7 +282,6 @@ export function McpDialog({
               onConnect={onOAuthConnect}
               onDisconnect={onOAuthDisconnect}
               pending={oauthPending}
-              scopes={oauthServer ? undefined : selectedProvider?.oauth_scopes}
               server={oauthServer}
             />
           </DialogContent>
@@ -331,8 +323,15 @@ export function McpDialog({
                 <h3 className="text-sm font-medium" id={ids.basic}>
                   {t('mcpBasicInfo')}
                 </h3>
-                <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                  <Field className="md:col-span-2" label={t('name')}>
+                <div className="grid min-w-0 gap-3 md:grid-cols-3">
+                  <Field
+                    className={
+                      isAdmin && values.scope === 'user'
+                        ? undefined
+                        : 'md:col-span-2'
+                    }
+                    label={t('name')}
+                  >
                     <form.Field name="name">
                       {(field) => (
                         <Input
@@ -384,41 +383,8 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : null}
-                  <Field label={t('aggregateNamingMode')}>
-                    <form.Field name="aggregate_naming_mode">
-                      {(field) => (
-                        <Select
-                          onValueChange={(value) =>
-                            field.handleChange(
-                              value === 'qualified_only'
-                                ? 'qualified_only'
-                                : 'passthrough_preferred',
-                            )
-                          }
-                          value={field.state.value}
-                        >
-                          <SelectTrigger
-                            aria-label={t('aggregateNamingMode')}
-                            className="w-full"
-                            disabled={sourceBoundAdmin}
-                            id={ids.aggregate}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="passthrough_preferred">
-                              {t('aggregateNamingModePassthroughPreferred')}
-                            </SelectItem>
-                            <SelectItem value="qualified_only">
-                              {t('aggregateNamingModeQualifiedOnly')}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </form.Field>
-                  </Field>
                   {isAdmin && values.scope === 'user' ? (
-                    <Field className="md:col-span-2" label={t('owner')}>
+                    <Field label={t('owner')}>
                       <form.Field name="owner_user_id">
                         {(field) => (
                           <Select
@@ -463,10 +429,10 @@ export function McpDialog({
                 <h3 className="text-sm font-medium" id={ids.connection}>
                   {t('mcpConnection')}
                 </h3>
-                <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                <div className="grid min-w-0 gap-3 md:grid-cols-3">
                   <Field
                     className={
-                      values.transport === 'http' ? undefined : 'md:col-span-2'
+                      values.transport === 'http' ? undefined : 'md:col-span-3'
                     }
                     label={t('mcpTransport')}
                   >
@@ -552,88 +518,8 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : null}
-                  {values.transport === 'http' && !hostedPreset ? (
-                    <Field
-                      className="md:col-span-2"
-                      label={t('mcpUpstreamUrl')}
-                    >
-                      <div className="flex min-w-0 items-center gap-1">
-                        <form.Field name="url">
-                          {(field) => (
-                            <Input
-                              className="w-full md:text-sm"
-                              aria-label={t('mcpUpstreamUrl')}
-                              autoComplete="off"
-                              id={ids.url}
-                              onChange={(event) =>
-                                field.handleChange(event.currentTarget.value)
-                              }
-                              placeholder="http://127.0.0.1:3000/mcp"
-                              type={urlVisible ? 'text' : 'password'}
-                              value={field.state.value}
-                            />
-                          )}
-                        </form.Field>
-                        <Button
-                          aria-controls={ids.url}
-                          aria-label={
-                            urlVisible ? t('mcpHideUrl') : t('mcpShowUrl')
-                          }
-                          aria-pressed={urlVisible}
-                          className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
-                          onClick={() => setUrlVisible((visible) => !visible)}
-                          type="button"
-                          variant="ghost"
-                        >
-                          {urlVisible ? (
-                            <EyeOff aria-hidden="true" />
-                          ) : (
-                            <Eye aria-hidden="true" />
-                          )}
-                        </Button>
-                      </div>
-                    </Field>
-                  ) : values.transport === 'stdio' ? (
-                    <Field
-                      className="md:col-span-2"
-                      hint={t('stdioCommandHint')}
-                      label={t('mcpStdioCommand')}
-                    >
-                      <form.Field name="command_argv_text">
-                        {(field) => (
-                          <Input
-                            className="w-full md:text-sm"
-                            aria-label={t('mcpStdioCommand')}
-                            autoComplete="off"
-                            id={ids.command}
-                            onChange={(event) =>
-                              field.handleChange(event.currentTarget.value)
-                            }
-                            placeholder='["uvx", "minimax-coding-plan-mcp", "-y"]'
-                            value={field.state.value}
-                          />
-                        )}
-                      </form.Field>
-                    </Field>
-                  ) : values.transport === 'builtin_minimax' ? (
-                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
-                      <Info
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0"
-                      />
-                      <span>{t('minimaxManagedHint')}</span>
-                    </p>
-                  ) : values.transport === 'builtin_deepseek' ? (
-                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
-                      <Info
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0"
-                      />
-                      <span>{t('deepseekManagedHint')}</span>
-                    </p>
-                  ) : null}
                   {values.transport === 'http' ? (
-                    <Field className="md:col-span-2" label={t('authMode')}>
+                    <Field label={t('authMode')}>
                       <form.Field name="auth_mode">
                         {(field) => (
                           <Select
@@ -678,10 +564,98 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : null}
+                  {values.transport === 'http' && !hostedPreset ? (
+                    <Field
+                      className="md:col-span-3"
+                      label={t('mcpUpstreamUrl')}
+                    >
+                      <div className="flex min-w-0 items-center gap-1">
+                        <form.Field name="url">
+                          {(field) => (
+                            <Input
+                              className="w-full md:text-sm"
+                              aria-label={t('mcpUpstreamUrl')}
+                              autoComplete="off"
+                              id={ids.url}
+                              onChange={(event) =>
+                                field.handleChange(event.currentTarget.value)
+                              }
+                              placeholder="http://127.0.0.1:3000/mcp"
+                              type={urlVisible ? 'text' : 'password'}
+                              value={field.state.value}
+                            />
+                          )}
+                        </form.Field>
+                        <Button
+                          aria-controls={ids.url}
+                          aria-label={
+                            urlVisible ? t('mcpHideUrl') : t('mcpShowUrl')
+                          }
+                          aria-pressed={urlVisible}
+                          className="shrink-0 p-0 size-8 min-h-8 min-w-8 [&_svg]:size-4"
+                          onClick={() => setUrlVisible((visible) => !visible)}
+                          type="button"
+                          variant="ghost"
+                        >
+                          {urlVisible ? (
+                            <EyeOff aria-hidden="true" />
+                          ) : (
+                            <Eye aria-hidden="true" />
+                          )}
+                        </Button>
+                      </div>
+                    </Field>
+                  ) : values.transport === 'stdio' ? (
+                    <Field
+                      className="md:col-span-3"
+                      hint={t('stdioCommandHint')}
+                      label={t('mcpStdioCommand')}
+                    >
+                      <form.Field name="command_argv_text">
+                        {(field) => (
+                          <Input
+                            className="w-full md:text-sm"
+                            aria-label={t('mcpStdioCommand')}
+                            autoComplete="off"
+                            id={ids.command}
+                            onChange={(event) =>
+                              field.handleChange(event.currentTarget.value)
+                            }
+                            placeholder='["uvx", "minimax-coding-plan-mcp", "-y"]'
+                            value={field.state.value}
+                          />
+                        )}
+                      </form.Field>
+                    </Field>
+                  ) : values.transport === 'builtin_minimax' ? (
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-3">
+                      <Info
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{t('minimaxManagedHint')}</span>
+                    </p>
+                  ) : values.transport === 'builtin_deepseek' ? (
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-3">
+                      <Info
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{t('deepseekManagedHint')}</span>
+                    </p>
+                  ) : null}
+                  {values.transport === 'http' &&
+                  values.auth_mode === 'oauth' &&
+                  !oauthServer &&
+                  values.scope === 'admin' ? (
+                    <div className="md:col-span-3">
+                      <Alert density="compact">{t('oauthSharedWarning')}</Alert>
+                    </div>
+                  ) : null}
                   {values.transport === 'http' &&
                   values.auth_mode === 'oauth' &&
                   oauthServer ? (
-                    <div className="md:col-span-2">
+                    <div className="md:col-span-3">
                       <McpOAuthPanel
                         onConnect={onOAuthConnect}
                         onDisconnect={onOAuthDisconnect}
@@ -692,15 +666,8 @@ export function McpDialog({
                     </div>
                   ) : null}
                   {values.transport === 'http' &&
-                  values.auth_mode === 'oauth' &&
-                  !oauthServer ? (
-                    <p className="text-xs text-muted-foreground md:col-span-2">
-                      {t('oauthHint')}
-                    </p>
-                  ) : null}
-                  {values.transport === 'http' &&
                   values.auth_mode === 'bearer' ? (
-                    <div className="md:col-span-2">
+                    <div className="md:col-span-3">
                       <form.Field name="bearer_tokens">
                         {(field) => (
                           <McpBearerTokensEditor
@@ -715,7 +682,7 @@ export function McpDialog({
                   {values.transport === 'http' &&
                   values.auth_mode === 'basic' &&
                   !hostedPreset ? (
-                    <div className="grid min-w-0 gap-3 md:col-span-2 md:grid-cols-2">
+                    <div className="grid min-w-0 gap-3 md:col-span-3 md:grid-cols-2">
                       <Field label={t('basicUsernamePlaceholder')}>
                         <form.Field name="basic_username">
                           {(field) => (
@@ -814,8 +781,8 @@ export function McpDialog({
                 <h3 className="text-sm font-medium" id={ids.toolFilterSection}>
                   {t('mcpToolFilterSection')}
                 </h3>
-                <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                  <Field className="md:col-span-2" label={t('toolFilterMode')}>
+                <div className="grid min-w-0 gap-3 md:grid-cols-3">
+                  <Field label={t('toolFilterMode')}>
                     <form.Field name="tool_filter_mode">
                       {(field) => (
                         <Select

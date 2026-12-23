@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT credential.owner_user_id,\n    COALESCE(account.is_admin AND account.is_active, FALSE) AS active_admin\nFROM mcp_oauth_credentials AS credential\nJOIN users AS account ON account.user_id = credential.owner_user_id\nWHERE credential.server_id = $1\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "owner_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "active_admin",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "bb2e96999f0333b88006fe6013120c0c17b984bdbd201995850c4f5408ae82f1"
+}

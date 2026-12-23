@@ -139,18 +139,15 @@ async fn connect_inner(
                     .ok_or_else(|| anyhow!("personal MCP OAuth is not configured"))?
                     .clone();
                 let pinned = super::pinning::pinned_client_for_url(&url, timeout).await?;
-                let owner_user_id = server
-                    .owner_user_id
-                    .ok_or_else(|| anyhow!("personal MCP OAuth requires a server owner"))?;
-                let (connection_id, config_fingerprint, url) = service
-                    .send_context(server, owner_user_id)
-                    .await
-                    .map_err(|error| anyhow!("{}", error.message()))?;
+                let (connection_id, config_fingerprint, url) =
+                    service
+                        .send_context(server)
+                        .await
+                        .map_err(|error| anyhow!("{}", error.message()))?;
                 let guarded = GuardedOAuthStreamableClient::new(
                     pinned,
                     service,
                     server.server_id,
-                    owner_user_id,
                     connection_id,
                     config_fingerprint,
                     url,
@@ -1052,7 +1049,6 @@ pub(super) struct GuardedOAuthStreamableClient<C = reqwest::Client> {
     inner: C,
     service: Arc<McpOAuthService>,
     server_id: Uuid,
-    owner_user_id: i64,
     connection_id: Uuid,
     config_fingerprint: String,
     url: String,
@@ -1063,7 +1059,6 @@ impl<C> GuardedOAuthStreamableClient<C> {
         inner: C,
         service: Arc<McpOAuthService>,
         server_id: Uuid,
-        owner_user_id: i64,
         connection_id: Uuid,
         config_fingerprint: String,
         url: String,
@@ -1072,7 +1067,6 @@ impl<C> GuardedOAuthStreamableClient<C> {
             inner,
             service,
             server_id,
-            owner_user_id,
             connection_id,
             config_fingerprint,
             url,
@@ -1111,7 +1105,6 @@ where
         self.service
             .send_token(
                 self.server_id,
-                self.owner_user_id,
                 self.connection_id,
                 &self.config_fingerprint,
                 &self.url,

@@ -339,6 +339,13 @@ pub fn oauth_owner_matches(server: &McpServer, owner_user_id: i64) -> bool {
         && server.transport == crate::db::MCP_OAUTH_SUPPORTED_TRANSPORT
 }
 
+pub fn oauth_shared_matches(server: &McpServer) -> bool {
+    server.scope == crate::db::MCP_OAUTH_SHARED_SCOPE
+        && server.owner_user_id.is_none()
+        && server.auth_mode == MCP_AUTH_MODE_OAUTH
+        && server.transport == crate::db::MCP_OAUTH_SUPPORTED_TRANSPORT
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,6 +16,7 @@ use crate::db::McpServer;
 
 /// The only server scope that may own personal OAuth credentials.
 pub const MCP_OAUTH_SUPPORTED_SCOPE: &str = "user";
+pub const MCP_OAUTH_SHARED_SCOPE: &str = "admin";
 /// The auth mode that enables personal OAuth for a server.
 pub const MCP_OAUTH_AUTH_MODE: &str = "oauth";
 /// The only transport personal OAuth supports in the first version.
@@ -197,14 +198,6 @@ pub struct McpOAuthStateInput {
     pub pending_client: Option<McpOAuthRegistration>,
 }
 
-/// The decrypted result of atomically consuming one state row.
-#[derive(Clone, PartialEq)]
-pub struct McpOAuthConsumedState {
-    pub binding: McpOAuthStateBinding,
-    pub authorization: McpOAuthAuthorizationState,
-    pub pending_client: Option<McpOAuthRegistration>,
-}
-
 impl std::fmt::Debug for McpOAuthStateInput {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -217,17 +210,6 @@ impl std::fmt::Debug for McpOAuthStateInput {
             .field("config_fingerprint", &self.config_fingerprint)
             .field("redirect_uri", &self.redirect_uri)
             .field("expires_at", &self.expires_at)
-            .field("authorization", &"<redacted>")
-            .field("pending_client", &"<redacted>")
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for McpOAuthConsumedState {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("McpOAuthConsumedState")
-            .field("binding", &self.binding)
             .field("authorization", &"<redacted>")
             .field("pending_client", &"<redacted>")
             .finish()
@@ -252,25 +234,45 @@ pub struct McpOAuthLease {
 /// mode, scope, owner, transport and proxy. Name and timeout edits keep it
 /// stable on purpose.
 pub fn config_fingerprint(server: &McpServer) -> String {
-    let mut hasher = Sha256::new();
-    for part in [
-        server.url.as_deref().unwrap_or_default(),
+    config_fingerprint_parts(
+        server.url.as_deref(),
         server.auth_mode.as_str(),
         server.scope.as_str(),
         server.transport.as_str(),
-        server.proxy_url.as_deref().unwrap_or_default(),
+        server.proxy_url.as_deref(),
+        server.owner_user_id,
+        server.provider_kind.as_deref(),
+    )
+}
+
+pub fn config_fingerprint_parts(
+    url: Option<&str>,
+    auth_mode: &str,
+    scope: &str,
+    transport: &str,
+    proxy_url: Option<&str>,
+    owner_user_id: Option<i64>,
+    provider_kind: Option<&str>,
+) -> String {
+    let mut hasher = Sha256::new();
+    for part in [
+        url.unwrap_or_default(),
+        auth_mode,
+        scope,
+        transport,
+        proxy_url.unwrap_or_default(),
     ] {
         hasher.update((part.len() as u64).to_le_bytes());
         hasher.update(part.as_bytes());
     }
-    match server.owner_user_id {
+    match owner_user_id {
         Some(owner) => {
             hasher.update([1_u8]);
             hasher.update(owner.to_le_bytes());
         }
         None => hasher.update([0_u8]),
     }
-    let provider_kind = server.effective_provider_kind();
+    let provider_kind = super::mcp::effective_provider_kind(provider_kind);
     if provider_kind != MCP_PROVIDER_GENERIC {
         hasher.update([2_u8]);
         hasher.update((provider_kind.len() as u64).to_le_bytes());
@@ -286,37 +288,55 @@ pub fn authorize_mcp_oauth_server(
     server: &McpServer,
     owner_user_id: i64,
 ) -> anyhow::Result<String> {
+    authorize_mcp_oauth_fields(
+        server.scope.as_str(),
+        server.owner_user_id,
+        server.auth_mode.as_str(),
+        server.transport.as_str(),
+        server.url.as_deref(),
+        server.provider_kind.as_deref(),
+        owner_user_id,
+    )?;
+    Ok(config_fingerprint(server))
+}
+
+pub fn authorize_mcp_oauth_fields(
+    scope: &str,
+    server_owner_user_id: Option<i64>,
+    auth_mode: &str,
+    transport: &str,
+    url: Option<&str>,
+    provider_kind: Option<&str>,
+    owner_user_id: i64,
+) -> anyhow::Result<()> {
+    let personal =
+        scope == MCP_OAUTH_SUPPORTED_SCOPE && server_owner_user_id == Some(owner_user_id);
+    let shared = scope == MCP_OAUTH_SHARED_SCOPE && server_owner_user_id.is_none();
     anyhow::ensure!(
-        server.scope == MCP_OAUTH_SUPPORTED_SCOPE,
-        "personal MCP OAuth requires a user-scoped server"
+        personal || shared,
+        "MCP OAuth requires a user-scoped server owned by the caller or an admin-scoped server without an owner"
     );
     anyhow::ensure!(
-        server.owner_user_id == Some(owner_user_id),
-        "personal MCP OAuth requires the server owner"
+        auth_mode == MCP_OAUTH_AUTH_MODE,
+        "MCP OAuth requires oauth auth mode"
     );
     anyhow::ensure!(
-        server.auth_mode == MCP_OAUTH_AUTH_MODE,
-        "personal MCP OAuth requires oauth auth mode"
+        transport == MCP_OAUTH_SUPPORTED_TRANSPORT,
+        "MCP OAuth supports only the http transport"
     );
-    anyhow::ensure!(
-        server.transport == MCP_OAUTH_SUPPORTED_TRANSPORT,
-        "personal MCP OAuth supports only the http transport"
-    );
-    let provider_kind = server.effective_provider_kind();
+    let provider_kind = super::mcp::effective_provider_kind(provider_kind);
     if provider_kind != MCP_PROVIDER_GENERIC {
         let oauth_url = mcp_provider_info(Some(provider_kind))
             .and_then(|info| info.oauth_url)
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "personal MCP OAuth does not support provider preset {provider_kind}"
-                )
+                anyhow::anyhow!("MCP OAuth does not support provider preset {provider_kind}")
             })?;
         anyhow::ensure!(
-            server.url.as_deref().map(str::trim) == Some(oauth_url),
-            "personal MCP OAuth requires the official preset endpoint"
+            url.map(str::trim) == Some(oauth_url),
+            "MCP OAuth requires the official preset endpoint"
         );
     }
-    Ok(config_fingerprint(server))
+    Ok(())
 }
 
 /// Render a scope list for storage; the status column stays non-secret.

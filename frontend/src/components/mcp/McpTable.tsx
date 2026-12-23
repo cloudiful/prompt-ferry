@@ -49,6 +49,7 @@ import { Switch } from '@/components/ui/switch'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
+  isMcpSharedServer,
   mcpAccessAddress,
   mcpActionKey,
   mcpProviderUsageSupported,
@@ -122,6 +123,7 @@ type McpCell = CellContext<
 
 function serverAccess(server: McpServer, me: MeResponse | null) {
   const owner = me != null && server.owner_user_id === me.user_id
+  const shared = isMcpSharedServer(server)
   const callable =
     me != null &&
     server.enabled &&
@@ -133,7 +135,10 @@ function serverAccess(server: McpServer, me: MeResponse | null) {
   return {
     callable,
     configure: me?.is_admin === true && (server.owner_user_id == null || owner),
-    oauth: owner && server.scope === 'user' && server.auth_mode === 'oauth',
+    oauth:
+      server.auth_mode === 'oauth' &&
+      server.transport === 'http' &&
+      (shared ? me?.is_admin === true : owner && server.scope === 'user'),
     usage: canManageCredentials && mcpProviderUsageSupported(server),
   }
 }

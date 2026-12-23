@@ -389,11 +389,14 @@ pub async fn load_visible_server(
     // path fail closed even if that predicate ever widens.
     if let Some(server) = &server
         && server.effective_auth_mode() == crate::db::MCP_AUTH_MODE_OAUTH
-        && !user_id
-            .map(|user_id| crate::db::oauth_owner_matches(server, user_id))
-            .unwrap_or(false)
     {
-        return Ok(None);
+        let allowed = user_id.is_some_and(|user_id| {
+            crate::db::oauth_shared_matches(server)
+                || crate::db::oauth_owner_matches(server, user_id)
+        });
+        if !allowed {
+            return Ok(None);
+        }
     }
     Ok(server)
 }

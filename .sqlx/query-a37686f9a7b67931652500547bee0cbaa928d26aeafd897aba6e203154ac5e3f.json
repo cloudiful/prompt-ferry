@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM mcp_oauth_states\nWHERE state_key_hash = $1\n  AND owner_user_id = $2\n  AND session_binding_hash = $3\n  AND config_fingerprint = $4\n  AND expires_at > NOW()\nRETURNING server_id,\n    owner_user_id,\n    session_binding_hash,\n    connection_id,\n    config_fingerprint,\n    redirect_uri,\n    expires_at,\n    authorization_ciphertext,\n    authorization_nonce,\n    authorization_key_version,\n    pending_client_ciphertext,\n    pending_client_nonce,\n    pending_client_key_version\n",
+  "query": "UPDATE mcp_oauth_states\nSET state_key_hash = $6\nWHERE state_key_hash = $1\n  AND server_id = $2\n  AND owner_user_id = $3\n  AND session_binding_hash = $4\n  AND config_fingerprint = $5\n  AND expires_at > NOW()\nRETURNING server_id,\n    owner_user_id,\n    session_binding_hash,\n    connection_id,\n    config_fingerprint,\n    redirect_uri,\n    expires_at,\n    authorization_ciphertext,\n    authorization_nonce,\n    authorization_key_version,\n    pending_client_ciphertext,\n    pending_client_nonce,\n    pending_client_key_version\n",
   "describe": {
     "columns": [
       {
@@ -150,7 +150,9 @@
     "parameters": {
       "Left": [
         "Text",
+        "Uuid",
         "Int8",
+        "Text",
         "Text",
         "Text"
       ]
@@ -171,5 +173,5 @@
       true
     ]
   },
-  "hash": "f8d3e4624cc17040cfead8d838518c50e5bda5f27b8649331409492a1397dd3e"
+  "hash": "a37686f9a7b67931652500547bee0cbaa928d26aeafd897aba6e203154ac5e3f"
 }

@@ -93,17 +93,17 @@ fn active_model(input: McpServerInput) -> mcp_servers::ActiveModel {
 }
 
 fn visible_to(user_id: Option<i64>) -> Condition {
-    Condition::any()
-        .add(
-            Expr::col(mcp_servers::Column::Scope)
-                .eq("admin")
-                .and(Expr::col(mcp_servers::Column::OwnerUserId).is_null()),
-        )
-        .add(
-            Expr::col(mcp_servers::Column::Scope)
-                .eq("user")
-                .and(Expr::col(mcp_servers::Column::OwnerUserId).eq(user_id)),
-        )
+    let mut admin_visible = Expr::col(mcp_servers::Column::Scope)
+        .eq("admin")
+        .and(Expr::col(mcp_servers::Column::OwnerUserId).is_null());
+    if user_id.is_none() {
+        admin_visible = admin_visible.and(Expr::col(mcp_servers::Column::AuthMode).ne("oauth"));
+    }
+    Condition::any().add(admin_visible).add(
+        Expr::col(mcp_servers::Column::Scope)
+            .eq("user")
+            .and(Expr::col(mcp_servers::Column::OwnerUserId).eq(user_id)),
+    )
 }
 
 pub async fn list_mcp_servers(pool: &PgPool) -> Result<Vec<McpServer>> {

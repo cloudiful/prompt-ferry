@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mcp_oauth_states\nWHERE state_key_hash = $1\n  AND server_id = $2\n  AND owner_user_id = $3\n  AND session_binding_hash = $4\n  AND connection_id = $5\n  AND config_fingerprint = $6\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63b830338c4ee7c611d75c4d27797bcacad68f036d3496db0e2cb77d1ee891c1"
+}
