@@ -46,6 +46,7 @@ import {
 } from '@/components/shared/TestResultPopover'
 import { TablePagination } from '@/components/shared/TablePagination'
 import { Switch } from '@/components/ui/switch'
+import { McpUsageCell } from '@/components/mcp/McpUsageCell'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
@@ -453,6 +454,22 @@ function McpNameCell({ cell }: { cell: McpCell }) {
   return <McpNameContent item={cell.row.original} />
 }
 
+function McpUsageField({ item }: { item: McpServerListItemView }) {
+  const menu = useMcpMenu()
+  const access = useServerAccess(item.server)
+  if (!access.usage) return null
+  return (
+    <McpUsageCell
+      onOpen={(server, trigger) => menu.onUsage?.(server, trigger)}
+      server={item.server}
+    />
+  )
+}
+
+function McpUsageTableCell({ cell }: { cell: McpCell }) {
+  return <McpUsageField item={cell.row.original} />
+}
+
 function McpStatusCell({ cell }: { cell: McpCell }) {
   return <McpStatusField item={cell.row.original} surface="desktop" />
 }
@@ -487,6 +504,17 @@ function McpCard({ item }: { item: McpServerListItemView }) {
             <McpMenuTrigger item={item} surface="mobile" />
           ) : null}
         </div>
+        {access.usage ? (
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="shrink-0 text-muted-foreground">
+              {menu.t('mcpProviderUsageColumn')}
+            </span>
+            <McpUsageCell
+              onOpen={(server, trigger) => menu.onUsage?.(server, trigger)}
+              server={item.server}
+            />
+          </div>
+        ) : null}
         {menu.isAdmin ? (
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground">{menu.t('status')}</span>
@@ -510,6 +538,7 @@ function mcpColumns(
   t: Translate,
   isAdmin: boolean,
   showActions: boolean,
+  showUsage: boolean,
 ): Array<DataTableColumnDef<McpServerListItemView>> {
   const columns: Array<DataTableColumnDef<McpServerListItemView>> = [
     {
@@ -518,6 +547,13 @@ function mcpColumns(
       cell: (cell) => <McpNameCell cell={cell} />,
     },
   ]
+  if (showUsage) {
+    columns.push({
+      id: 'usage',
+      header: t('mcpProviderUsageColumn'),
+      cell: (cell) => <McpUsageTableCell cell={cell} />,
+    })
+  }
   if (isAdmin) {
     columns.push({
       id: 'status',
@@ -590,6 +626,7 @@ export function McpTable({
     const access = serverAccess(item.server, me)
     return access.callable || access.configure || access.oauth || access.usage
   })
+  const showUsage = items.some((item) => serverAccess(item.server, me).usage)
 
   const menuValue: McpMenuValue = {
     getTrigger,
@@ -609,8 +646,8 @@ export function McpTable({
     t,
   }
   const columns = useMemo(
-    () => mcpColumns(t, isAdmin, showActions),
-    [isAdmin, showActions, t],
+    () => mcpColumns(t, isAdmin, showActions, showUsage),
+    [isAdmin, showActions, showUsage, t],
   )
 
   return (

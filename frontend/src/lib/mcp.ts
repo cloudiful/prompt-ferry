@@ -1,12 +1,17 @@
 import type { QueryClient } from '@tanstack/react-query'
+import type { Locale } from '@/i18n'
+import type { Translate } from '@/lib/i18n'
+import { formatNumber } from '@/format/datetime-core'
 import type {
   McpCatalogResponse,
   McpServer,
   McpServerPageResponse,
   McpTestResponse,
 } from '@/generated/admin-api'
+import { getMcpProviderUsage } from '@/generated/admin-api'
 import {
   getMcpOauthStatusQueryKey,
+  getMcpProviderUsageQueryKey,
   listMcpServersOptions,
   listMcpServersQueryKey,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
@@ -14,12 +19,104 @@ import { recordActionKey } from '@/stores/record-action-types'
 
 export const MCP_KEY_PREFIX = 'mcp'
 export const MCP_TEST_KEY_PREFIX = 'mcptest'
+export const MCP_PROVIDER_USAGE_STALE_MS = 30_000
+export const MCP_PROVIDER_USAGE_GC_MS = 5 * 60_000
+
+export type McpProviderUsageIdentity = {
+  isAdmin: boolean
+  userId: number
+}
+
+export type McpProviderUsageTarget = Pick<
+  McpServer,
+  'auth_mode' | 'provider_kind' | 'server_id' | 'updated_at'
+>
+
+export function mcpProviderUsageIdentity(
+  me: { is_admin: boolean; user_id: number } | null,
+): McpProviderUsageIdentity | null {
+  return me ? { isAdmin: me.is_admin, userId: me.user_id } : null
+}
+
+export function mcpProviderUsageQueryKey(
+  target: McpProviderUsageTarget | null,
+  identity: McpProviderUsageIdentity | null,
+) {
+  return [
+    ...getMcpProviderUsageQueryKey({
+      path: { server_id: target?.server_id ?? '' },
+    }),
+    target?.updated_at ?? '',
+    target?.provider_kind ?? '',
+    target?.auth_mode ?? '',
+    identity?.userId ?? null,
+    identity?.isAdmin ?? false,
+  ] as const
+}
+
+export function mcpProviderUsageQueryOptions(
+  target: McpProviderUsageTarget | null,
+  identity: McpProviderUsageIdentity | null,
+) {
+  const serverId = target?.server_id ?? ''
+  return {
+    queryKey: mcpProviderUsageQueryKey(target, identity),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      getMcpProviderUsage({
+        path: { server_id: serverId },
+        signal,
+        throwOnError: true,
+      }),
+    enabled: target !== null && serverId !== '' && identity !== null,
+    retry: false,
+    retryOnMount: false,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: false as const,
+    staleTime: MCP_PROVIDER_USAGE_STALE_MS,
+    gcTime: MCP_PROVIDER_USAGE_GC_MS,
+  }
+}
+
 export function mcpProviderUsageSupported(
   server: Pick<McpServer, 'provider_kind'>,
 ): boolean {
   return (
-    server.provider_kind === 'firecrawl' || server.provider_kind === 'context7'
+    server.provider_kind === 'firecrawl' ||
+    server.provider_kind === 'context7' ||
+    server.provider_kind === 'parallel'
   )
+}
+
+export function mcpProviderUsageValue(
+  value: number | null | undefined,
+  locale: Locale,
+): string {
+  if (value == null || !Number.isFinite(value)) return '-'
+  return formatNumber(value, locale, { maximumFractionDigits: 2 })
+}
+
+export function mcpProviderUsageErrorLabel(
+  code: string | null | undefined,
+  t: Translate,
+): string {
+  switch (code) {
+    case 'timeout':
+      return t('mcpProviderUsageErrorTimeout')
+    case 'unauthorized':
+      return t('mcpProviderUsageErrorUnauthorized')
+    case 'rate_limited':
+      return t('mcpProviderUsageErrorRateLimited')
+    case 'upstream_error':
+      return t('mcpProviderUsageErrorUpstream')
+    case 'invalid_response':
+    case 'provider_rejected':
+      return t('mcpProviderUsageErrorInvalid')
+    case 'configuration_error':
+      return t('mcpProviderUsageErrorConfiguration')
+    default:
+      return t('mcpProviderUsageErrorRequest')
+  }
 }
 
 export function isMcpSharedServer(
