@@ -4261,7 +4261,10 @@ components:
       type: object
       required:
       - services
+      - all_services_allowed
       properties:
+        all_services_allowed:
+          type: boolean
         services:
           type: array
           items:
@@ -5100,6 +5103,8 @@ components:
       required:
       - servers
       properties:
+        all_services:
+          type: boolean
         servers:
           type: array
           items:

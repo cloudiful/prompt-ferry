@@ -27,13 +27,37 @@ impl GrantServerSelection {
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct GrantPolicy {
     pub servers: Vec<GrantServerSelection>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schema(required = false)]
+    pub all_services: bool,
 }
 
 impl GrantPolicy {
+    pub fn all_services() -> Self {
+        Self {
+            servers: Vec::new(),
+            all_services: true,
+        }
+    }
+
+    pub fn is_all_services(&self) -> bool {
+        self.all_services
+    }
+
     pub fn validated(mut self) -> Result<Self> {
+        if self.all_services {
+            if !self.servers.is_empty() {
+                bail!("all-services grant cannot select individual services");
+            }
+            return Ok(self);
+        }
         if self.servers.is_empty() {
             bail!("grant policy must select at least one service");
         }
@@ -79,28 +103,39 @@ impl GrantPolicy {
     }
 
     pub fn allows_server(&self, server_id: Uuid) -> bool {
-        self.servers
-            .iter()
-            .any(|selection| selection.server_id() == server_id)
+        self.all_services
+            || self
+                .servers
+                .iter()
+                .any(|selection| selection.server_id() == server_id)
     }
 
     pub fn allows_service_items(&self, server_id: Uuid) -> bool {
-        self.servers
-            .iter()
-            .any(|selection| matches!(selection, GrantServerSelection::Service { server_id: id } if *id == server_id))
+        self.all_services
+            || self
+                .servers
+                .iter()
+                .any(|selection| matches!(selection, GrantServerSelection::Service { server_id: id } if *id == server_id))
     }
 
     pub fn allows_tool(&self, server_id: Uuid, tool: &str) -> bool {
-        self.servers.iter().any(|selection| match selection {
-            GrantServerSelection::Service { server_id: id } => *id == server_id,
-            GrantServerSelection::Tools {
-                server_id: id,
-                tools,
-            } => *id == server_id && tools.iter().any(|name| name == tool),
-        })
+        self.all_services
+            || self.servers.iter().any(|selection| match selection {
+                GrantServerSelection::Service { server_id: id } => *id == server_id,
+                GrantServerSelection::Tools {
+                    server_id: id,
+                    tools,
+                } => *id == server_id && tools.iter().any(|name| name == tool),
+            })
     }
 
     pub fn is_subset_of(&self, other: &Self) -> bool {
+        if self.all_services {
+            return other.all_services;
+        }
+        if other.all_services {
+            return true;
+        }
         self.servers.iter().all(|selection| match selection {
             GrantServerSelection::Service { server_id } => other
                 .servers
@@ -170,6 +205,10 @@ impl ScopeSpec {
         tokens.join(" ")
     }
 
+    pub fn is_unrestricted_mcp(&self) -> bool {
+        self.mcp && self.servers.is_empty()
+    }
+
     pub fn with_server(&self, server_id: Uuid) -> Self {
         let mut servers = self.servers.clone();
         if !servers.contains(&server_id) {
@@ -200,6 +239,9 @@ impl ScopeSpec {
     }
 
     pub fn actual_for(&self, policy: &GrantPolicy) -> Option<String> {
+        if policy.all_services {
+            return self.mcp.then(|| MCP_SCOPE.to_string());
+        }
         let mut tokens = Vec::new();
         if self.mcp {
             tokens.push(MCP_SCOPE.to_string());
@@ -290,39 +332,66 @@ struct ServerNameRow {
     name: String,
 }
 
-pub async fn populate_services(pool: &PgPool, grants: &mut [DownstreamGrant]) -> Result<()> {
+pub async fn populate_services(
+    pool: &PgPool,
+    user_id: Option<i64>,
+    grants: &mut [DownstreamGrant],
+) -> Result<()> {
+    let has_all_services = grants.iter().any(|grant| {
+        grant
+            .policy
+            .as_ref()
+            .is_some_and(GrantPolicy::is_all_services)
+    });
+    let visible = if has_all_services {
+        Some(crate::db::list_visible_mcp_servers(pool, user_id).await?)
+    } else {
+        None
+    };
     let ids: Vec<Uuid> = grants
         .iter()
         .filter_map(|grant| grant.policy.as_ref())
+        .filter(|policy| !policy.is_all_services())
         .flat_map(|policy| policy.servers.iter().map(GrantServerSelection::server_id))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let rows = sqlx::query_file_as!(ServerNameRow, "src/sql/downstream/server_names.sql", &ids)
-        .fetch_all(pool)
-        .await?;
-    let names: HashMap<Uuid, String> = rows
-        .into_iter()
-        .map(|row| (row.server_id, row.name))
-        .collect();
+    let names: HashMap<Uuid, String> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query_file_as!(ServerNameRow, "src/sql/downstream/server_names.sql", &ids)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|row| (row.server_id, row.name))
+            .collect()
+    };
     for grant in grants {
         let Some(policy) = grant.policy.as_ref() else {
             continue;
         };
-        grant.services = policy
-            .servers
-            .iter()
-            .map(|selection| GrantService {
-                server_id: selection.server_id(),
-                name: names
-                    .get(&selection.server_id())
-                    .cloned()
-                    .unwrap_or_else(|| selection.server_id().to_string()),
-            })
-            .collect();
+        grant.services = if policy.is_all_services() {
+            visible
+                .iter()
+                .flatten()
+                .map(|server| GrantService {
+                    server_id: server.server_id,
+                    name: server.name.clone(),
+                })
+                .collect()
+        } else {
+            policy
+                .servers
+                .iter()
+                .map(|selection| GrantService {
+                    server_id: selection.server_id(),
+                    name: names
+                        .get(&selection.server_id())
+                        .cloned()
+                        .unwrap_or_else(|| selection.server_id().to_string()),
+                })
+                .collect()
+        };
     }
     Ok(())
 }

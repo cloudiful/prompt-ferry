@@ -17,6 +17,7 @@ import { useLocale } from '@/lib/i18n'
 import { useSessionStore } from '@/lib/session'
 import { useAsyncAction } from '@/lib/use-async-action'
 import {
+  GrantAllServicesRow,
   GrantServiceRow,
   idleCatalog,
   type CatalogState,
@@ -80,6 +81,9 @@ function Consent({ request }: { request: string }) {
   const [choices, setChoices] = useState<Record<string, ServiceChoice | null>>(
     {},
   )
+  const [allServices, setAllServices] = useState(false)
+  const [initializedGrant, setInitializedGrant] = useState<string | null>(null)
+  const [allExpanded, setAllExpanded] = useState(false)
   const [catalogs, setCatalogs] = useState<Record<string, CatalogState>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const catalogTokens = useRef(new Map<string, number>())
@@ -98,6 +102,25 @@ function Consent({ request }: { request: string }) {
       window.clearInterval(ticker)
     }
   }, [data])
+  useEffect(() => {
+    if (!data || initializedGrant === data.grant.id) return
+    if (data.selection.all_services_allowed) {
+      setAllServices(true)
+      setChoices({})
+    } else {
+      setAllServices(false)
+      setChoices(
+        Object.fromEntries(
+          data.selection.services.map((service) => [
+            service.server_id,
+            { mode: 'service' as const },
+          ]),
+        ),
+      )
+    }
+    setAllExpanded(false)
+    setInitializedGrant(data.grant.id)
+  }, [data, initializedGrant])
   useEffect(
     () => () => {
       for (const [serverId, token] of catalogTokens.current) {
@@ -108,6 +131,9 @@ function Consent({ request }: { request: string }) {
   )
 
   function buildPolicy(details: ConsentDetails): GrantPolicy {
+    if (allServices) {
+      return { servers: [], all_services: true }
+    }
     const servers: GrantServerSelection[] = []
     for (const service of details.selection.services) {
       const choice = choices[service.server_id]
@@ -122,7 +148,30 @@ function Consent({ request }: { request: string }) {
         })
       }
     }
-    return { servers }
+    return { servers, all_services: false }
+  }
+
+  function updateChoice(serverId: string, choice: ServiceChoice | null) {
+    if (!data) return
+    if (allServices) {
+      setAllServices(false)
+      setChoices(() => {
+        const next: Record<string, ServiceChoice | null> = {}
+        for (const service of data.selection.services) {
+          next[service.server_id] = { mode: 'service' }
+        }
+        next[serverId] = choice
+        return next
+      })
+      return
+    }
+    setChoices((state) => ({ ...state, [serverId]: choice }))
+  }
+
+  function toggleAll(active: boolean) {
+    setAllServices(active)
+    setChoices({})
+    setAllExpanded(!active)
   }
 
   async function loadTools(serverId: string) {
@@ -182,7 +231,11 @@ function Consent({ request }: { request: string }) {
   function decide(approve: boolean) {
     if (!data) return
     const policy = approve ? buildPolicy(data) : undefined
-    if (approve && (!policy || policy.servers.length === 0)) return
+    if (
+      approve &&
+      (!policy || (!policy.all_services && policy.servers.length === 0))
+    )
+      return
     const body = approve ? { request, approve, policy } : { request, approve }
     void action
       .run(
@@ -229,7 +282,7 @@ function Consent({ request }: { request: string }) {
         </Button>
       </main>
     )
-  if (!data)
+  if (!data || initializedGrant !== data.grant.id)
     return (
       <main className="mx-auto grid max-w-xl gap-3 px-5 py-8">
         <h1 className="text-xl font-semibold">{t('grantTitle')}</h1>
@@ -238,10 +291,14 @@ function Consent({ request }: { request: string }) {
     )
 
   const policy = buildPolicy(data)
-  const policyEmpty = policy.servers.length === 0
+  const allServicesAllowed = data.selection.all_services_allowed
+  const policyEmpty = !allServices && policy.servers.length === 0
   const selectedCount = policy.servers.length
-  const overLimit = selectedCount > 41
+  const overLimit = !allServices && selectedCount > 41
   const candidatesOverLimit = data.selection.services.length > 41
+  const existingAll = data.existing_grants.some(
+    (grant) => grant.policy?.all_services === true,
+  )
   const existingByServer = new Map<
     string,
     { whole: boolean; tools: Set<string> }
@@ -266,6 +323,51 @@ function Consent({ request }: { request: string }) {
   )
   const expiringSoon = remainingSeconds > 0 && remainingSeconds <= 120
 
+  const serviceRows = data.selection.services.map((service) => {
+    const existing = existingByServer.get(service.server_id)
+    const prior =
+      existing ??
+      (existingAll ? { whole: true, tools: new Set<string>() } : undefined)
+    const choice = allServices
+      ? { mode: 'service' as const }
+      : (choices[service.server_id] ?? null)
+    return (
+      <GrantServiceRow
+        catalog={catalogs[service.server_id] ?? idleCatalog}
+        choice={choice}
+        disabled={pending !== null}
+        expanded={expanded[service.server_id] ?? false}
+        history={
+          data.existing_grants.length > 0 ? (
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
+              {prior ? (
+                <>
+                  <Badge tone="neutral">{t('grantAlreadyAuthorized')}</Badge>
+                  <span className="min-w-0 break-words text-xs text-muted-foreground">
+                    {prior.whole
+                      ? t('grantWholeService')
+                      : prior.tools.size === 1
+                        ? t('grantToolCountOne')
+                        : t('grantToolCount', {
+                            count: prior.tools.size,
+                          })}
+                  </span>
+                </>
+              ) : (
+                <Badge tone="success">{t('grantNewService')}</Badge>
+              )}
+            </span>
+          ) : undefined
+        }
+        key={service.server_id}
+        onChange={(next) => updateChoice(service.server_id, next)}
+        onLoadTools={() => void loadTools(service.server_id)}
+        onToggleExpanded={() => toggleExpanded(service.server_id)}
+        service={service}
+      />
+    )
+  })
+
   const permissions = (
     <>
       {expiringSoon && (
@@ -275,10 +377,26 @@ function Consent({ request }: { request: string }) {
       )}
 
       <PermissionList legend={t('grantSelectServices')}>
-        {data.selection.services.length > 0 && (
-          <p className="text-sm text-muted-foreground">
-            {t('grantWholeServiceHint')}
-          </p>
+        {(!allServicesAllowed || !allServices) &&
+          data.selection.services.length > 0 && (
+            <p className="text-sm text-muted-foreground">
+              {t('grantWholeServiceHint')}
+            </p>
+          )}
+        {allServicesAllowed && !allServices && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <p className="text-muted-foreground">
+              {t('grantExplicitSelection')}
+            </p>
+            <Button
+              disabled={pending !== null}
+              onClick={() => toggleAll(true)}
+              type="button"
+              variant="outline"
+            >
+              {t('grantReturnToAll')}
+            </Button>
+          </div>
         )}
         {candidatesOverLimit && (
           <p
@@ -292,57 +410,41 @@ function Consent({ request }: { request: string }) {
             {t('grantMaxServices')}
           </p>
         )}
-        {data.selection.services.length === 0 ? (
+        {!allServicesAllowed && data.selection.services.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {t('grantNoServices')}
           </p>
         ) : (
           <ul className="min-w-0 divide-y overflow-hidden rounded-md border">
-            {data.selection.services.map((service) => {
-              const existing = existingByServer.get(service.server_id)
-              return (
-                <GrantServiceRow
-                  catalog={catalogs[service.server_id] ?? idleCatalog}
-                  choice={choices[service.server_id] ?? null}
-                  disabled={pending !== null}
-                  expanded={expanded[service.server_id] ?? false}
-                  history={
-                    data.existing_grants.length > 0 ? (
-                      <span className="flex min-w-0 flex-wrap items-center gap-1">
-                        {existing ? (
-                          <>
-                            <Badge tone="neutral">
-                              {t('grantAlreadyAuthorized')}
-                            </Badge>
-                            <span className="min-w-0 break-words text-xs text-muted-foreground">
-                              {existing.whole
-                                ? t('grantWholeService')
-                                : existing.tools.size === 1
-                                  ? t('grantToolCountOne')
-                                  : t('grantToolCount', {
-                                      count: existing.tools.size,
-                                    })}
-                            </span>
-                          </>
-                        ) : (
-                          <Badge tone="success">{t('grantNewService')}</Badge>
-                        )}
-                      </span>
-                    ) : undefined
-                  }
-                  key={service.server_id}
-                  onChange={(choice) =>
-                    setChoices((state) => ({
-                      ...state,
-                      [service.server_id]: choice,
-                    }))
-                  }
-                  onLoadTools={() => void loadTools(service.server_id)}
-                  onToggleExpanded={() => toggleExpanded(service.server_id)}
-                  service={service}
-                />
-              )
-            })}
+            {allServicesAllowed && (
+              <GrantAllServicesRow
+                active={allServices}
+                collapseLabel={t('grantCollapseAllServices')}
+                disabled={pending !== null}
+                expandLabel={t('grantExpandAllServices')}
+                expanded={allExpanded}
+                hint={t('grantAllServicesHint')}
+                history={
+                  existingAll ? (
+                    <Badge tone="neutral">{t('grantAlreadyAuthorized')}</Badge>
+                  ) : undefined
+                }
+                label={t('grantAllServices')}
+                onChange={toggleAll}
+                onToggleExpanded={() => setAllExpanded((open) => !open)}
+              >
+                {data.selection.services.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t('grantNoCurrentServices')}
+                  </p>
+                ) : (
+                  <ul className="min-w-0 divide-y overflow-hidden rounded-md border">
+                    {serviceRows}
+                  </ul>
+                )}
+              </GrantAllServicesRow>
+            )}
+            {!allServicesAllowed && serviceRows}
           </ul>
         )}
       </PermissionList>
@@ -370,9 +472,11 @@ function Consent({ request }: { request: string }) {
         </>
       }
       status={
-        selectedCount === 1
-          ? t('grantSelectedCountOne')
-          : t('grantSelectedCount', { count: selectedCount })
+        allServices
+          ? t('grantAllServicesStatus')
+          : selectedCount === 1
+            ? t('grantSelectedCountOne')
+            : t('grantSelectedCount', { count: selectedCount })
       }
       pending={pending ? (pending === 'deny' ? 'deny' : 'approve') : null}
       approveLabel={t('grantApprove')}

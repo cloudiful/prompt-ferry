@@ -37,6 +37,7 @@ pub(crate) struct ConsentService {
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ConsentSelection {
     services: Vec<ConsentService>,
+    all_services_allowed: bool,
 }
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ConsentDetails {
@@ -112,7 +113,7 @@ async fn request_servers(
     user_id: i64,
     issuer: &str,
     grant: &DownstreamGrant,
-) -> Result<(Vec<db::McpServer>, Vec<db::McpServer>)> {
+) -> Result<(Vec<db::McpServer>, Vec<db::McpServer>, bool)> {
     let path = grant
         .resource
         .strip_prefix(issuer)
@@ -130,6 +131,8 @@ async fn request_servers(
         None
     };
     let requested = ScopeSpec::parse(&grant.requested_scope).ok_or(DENIED)?;
+    let all_services_allowed =
+        path == "/mcp" && named.is_none() && requested.mcp && requested.servers.is_empty();
     let mut allowed = visible.clone();
     if let Some(named) = named {
         allowed.retain(|server| server.server_id == named);
@@ -137,7 +140,7 @@ async fn request_servers(
     if !requested.servers.is_empty() {
         allowed.retain(|server| requested.servers.contains(&server.server_id));
     }
-    Ok((visible, allowed))
+    Ok((visible, allowed, all_services_allowed))
 }
 async fn tool_catalog(
     s: &AdminState,
@@ -173,8 +176,15 @@ async fn validate_policy(
     visible: &[db::McpServer],
     allowed: &[db::McpServer],
     policy: GrantPolicy,
+    all_services_allowed: bool,
 ) -> Result<GrantPolicy> {
     let policy = policy.validated().map_err(|_| INVALID)?;
+    if policy.is_all_services() {
+        if !all_services_allowed {
+            return Err(INVALID);
+        }
+        return Ok(policy);
+    }
     for selection in &policy.servers {
         let server_id = selection.server_id();
         if !allowed.iter().any(|server| server.server_id == server_id) {
@@ -196,10 +206,11 @@ async fn downstream_details(
     Json(r): Json<ConsentRequest>,
 ) -> Result<Json<ConsentDetails>> {
     let (i, u, _, grant) = request_grant(&s, &h, &r.request).await?;
-    let (_visible, allowed) = request_servers(&s, u.user_id, &i, &grant).await?;
+    let (_visible, allowed, all_services_allowed) =
+        request_servers(&s, u.user_id, &i, &grant).await?;
     let mut existing_grants =
         store::list_existing(&s.pool, &i, u.user_id, &grant.client_id, &grant.resource).await?;
-    store::populate_services(&s.pool, &mut existing_grants).await?;
+    store::populate_services(&s.pool, Some(u.user_id), &mut existing_grants).await?;
     let selection = ConsentSelection {
         services: allowed
             .into_iter()
@@ -208,6 +219,7 @@ async fn downstream_details(
                 name: server.name,
             })
             .collect(),
+        all_services_allowed,
     };
     Ok(Json(ConsentDetails {
         requested_scope: grant.requested_scope.clone(),
@@ -228,7 +240,7 @@ async fn downstream_catalog(
     let (server_name, tools) = match (&r.request, &r.grant_id) {
         (Some(request), None) => {
             let (i, u, _, grant) = request_grant(&s, &h, request).await?;
-            let (visible, allowed) = request_servers(&s, u.user_id, &i, &grant).await?;
+            let (visible, allowed, _) = request_servers(&s, u.user_id, &i, &grant).await?;
             if !allowed.iter().any(|server| server.server_id == r.server_id) {
                 return Err(DENIED);
             }
@@ -262,8 +274,16 @@ async fn downstream_decide(
 ) -> Result<Json<ConsentRedirect>> {
     let (i, u, session, grant) = request_grant(&s, &h, &r.request).await?;
     if r.approve {
-        let (visible, allowed) = request_servers(&s, u.user_id, &i, &grant).await?;
-        let policy = validate_policy(&s, &visible, &allowed, r.policy.ok_or(INVALID)?).await?;
+        let (visible, allowed, all_services_allowed) =
+            request_servers(&s, u.user_id, &i, &grant).await?;
+        let policy = validate_policy(
+            &s,
+            &visible,
+            &allowed,
+            r.policy.ok_or(INVALID)?,
+            all_services_allowed,
+        )
+        .await?;
         let requested = ScopeSpec::parse(&grant.requested_scope).ok_or(DENIED)?;
         let scope = requested.actual_for(&policy).ok_or(INVALID)?;
         let code = secret("pfc_");
@@ -330,21 +350,25 @@ async fn downstream_narrow(
         .ok_or(DENIED)?;
     let current = existing.policy.as_ref().ok_or(DENIED)?;
     let policy = r.policy.validated().map_err(|_| INVALID)?;
-    if !policy.is_subset_of(current) {
+    if policy.is_all_services() || !policy.is_subset_of(current) {
         return Err(Error("invalid_scope"));
     }
     let current_scope = ScopeSpec::parse(&existing.scope).ok_or(DENIED)?;
     let scope = current_scope.actual_for(&policy).ok_or(INVALID)?;
     let visible = db::list_visible_mcp_servers(&s.pool, Some(u.user_id)).await?;
-    for selection in &policy.servers {
-        if let GrantServerSelection::Tools { server_id, tools } = selection {
-            let was_service = current.servers.iter().any(|candidate| {
-                matches!(candidate, GrantServerSelection::Service { server_id: id } if id == server_id)
-            });
-            if was_service {
-                let (_, available) = tool_catalog(&s, &visible, *server_id).await?;
-                if tools.iter().any(|tool| !available.contains(tool)) {
-                    return Err(INVALID);
+    if current.is_all_services() {
+        validate_policy(&s, &visible, &visible, policy.clone(), false).await?;
+    } else {
+        for selection in &policy.servers {
+            if let GrantServerSelection::Tools { server_id, tools } = selection {
+                let was_service = current.servers.iter().any(|candidate| {
+                    matches!(candidate, GrantServerSelection::Service { server_id: id } if id == server_id)
+                });
+                if was_service {
+                    let (_, available) = tool_catalog(&s, &visible, *server_id).await?;
+                    if tools.iter().any(|tool| !available.contains(tool)) {
+                        return Err(INVALID);
+                    }
                 }
             }
         }
@@ -352,7 +376,7 @@ async fn downstream_narrow(
     let mut updated = store::narrow(&s.pool, &i, u.user_id, r.id, &policy, &scope, current)
         .await?
         .ok_or(Error("conflict"))?;
-    store::populate_services(&s.pool, std::slice::from_mut(&mut updated)).await?;
+    store::populate_services(&s.pool, Some(u.user_id), std::slice::from_mut(&mut updated)).await?;
     Ok(Json(updated))
 }
 #[derive(Serialize, ToSchema)]
@@ -367,7 +391,7 @@ async fn downstream_list(
 ) -> Result<Json<DownstreamGrants>> {
     let (i, u, _) = context(&s, &h, false).await?;
     let mut grants = store::list(&s.pool, &i, u.user_id).await?;
-    store::populate_services(&s.pool, &mut grants).await?;
+    store::populate_services(&s.pool, Some(u.user_id), &mut grants).await?;
     Ok(Json(DownstreamGrants {
         scope: "mcp".into(),
         grants,
