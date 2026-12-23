@@ -104,6 +104,20 @@ impl McpOAuthPolicy {
         self.preset
     }
 
+    pub(crate) fn prefers_public_client_none(self, metadata: &AuthorizationMetadata) -> bool {
+        self.preset
+            && self.provider.id == MCP_PROVIDER_PARALLEL
+            && metadata
+                .code_challenge_methods_supported
+                .as_deref()
+                .is_some_and(|methods| methods.iter().any(|method| method == "S256"))
+            && metadata
+                .additional_fields
+                .get("token_endpoint_auth_methods_supported")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|methods| methods.iter().any(|method| method.as_str() == Some("none")))
+    }
+
     pub(crate) fn requested_scopes(self) -> &'static [&'static str] {
         if self.preset {
             self.provider.oauth_scopes

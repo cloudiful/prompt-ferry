@@ -347,15 +347,17 @@ impl McpOAuthService {
             .resolve_metadata_from_challenge(settings.policy.discovery_challenge())
             .await
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
-        let metadata = resolution.metadata;
+        let mut metadata = resolution.metadata;
         settings
             .policy
             .validate_metadata(&metadata)
             .map_err(McpOAuthError::Disabled)?;
         self.validate_browser_endpoint(&metadata.authorization_endpoint)
             .await?;
-        let client_auth_method =
-            choose_auth_method(&metadata, settings.policy.allows_public_client())?;
+        let client_auth_method = choose_auth_method(&metadata, settings.policy)?;
+        if client_auth_method == "none" {
+            constrain_public_client_metadata(&mut metadata);
+        }
         let registration_endpoint = metadata.registration_endpoint.clone().ok_or_else(|| {
             McpOAuthError::Disabled(
                 "the authorization server does not support dynamic client registration".to_string(),
@@ -1133,13 +1135,23 @@ fn validate_redirect_base(value: &str) -> Result<(), McpOAuthError> {
     Ok(())
 }
 
+fn constrain_public_client_metadata(metadata: &mut AuthorizationMetadata) {
+    metadata.additional_fields.insert(
+        "token_endpoint_auth_methods_supported".to_string(),
+        serde_json::json!(["none"]),
+    );
+}
+
 fn choose_auth_method(
     metadata: &AuthorizationMetadata,
-    allow_public_client: bool,
+    policy: McpOAuthPolicy,
 ) -> Result<&'static str, McpOAuthError> {
     const BASIC: &str = "client_secret_basic";
     const POST: &str = "client_secret_post";
     const NONE: &str = "none";
+    if policy.prefers_public_client_none(metadata) {
+        return Ok(NONE);
+    }
     let supported = metadata
         .additional_fields
         .get("token_endpoint_auth_methods_supported")
@@ -1153,7 +1165,7 @@ fn choose_auth_method(
                 Ok(BASIC)
             } else if has(POST) {
                 Ok(POST)
-            } else if allow_public_client && has(NONE) {
+            } else if policy.allows_public_client() && has(NONE) {
                 Ok(NONE)
             } else {
                 Err(McpOAuthError::Disabled(
@@ -1238,7 +1250,14 @@ async fn register_client(
             "the authorization server rejected dynamic client registration (HTTP {status})"
         )));
     }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+    parse_registration_response(&bytes, client_auth_method)
+}
+
+fn parse_registration_response(
+    bytes: &[u8],
+    client_auth_method: &str,
+) -> Result<(String, Option<String>), McpOAuthError> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
         McpOAuthError::Disabled(
             "the authorization server returned an invalid client registration response".to_string(),
         )
@@ -1253,6 +1272,14 @@ async fn register_client(
             )
         })?;
     if client_auth_method == "none" {
+        if let Some(method) = value.get("token_endpoint_auth_method")
+            && method.as_str() != Some("none")
+        {
+            return Err(McpOAuthError::Disabled(
+                "dynamic client registration returned a conflicting client authentication method"
+                    .to_string(),
+            ));
+        }
         return Ok((client_id.to_string(), None));
     }
     let client_secret = value
