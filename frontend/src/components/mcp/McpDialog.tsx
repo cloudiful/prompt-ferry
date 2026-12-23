@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -88,6 +89,8 @@ export function McpDialog({
   const { t } = useLocale()
   const idPrefix = useId()
   const [urlVisible, setUrlVisible] = useState(false)
+  const nameEditedRef = useRef(false)
+  const suggestedNameRef = useRef<string | null>(null)
   const form = useForm<
     McpForm,
     undefined,
@@ -193,6 +196,17 @@ export function McpDialog({
     values.provider_kind,
     values.url,
   ])
+
+  useEffect(() => {
+    if (initialForm.server_id !== '' || nameEditedRef.current) return
+    if (!selectedProvider || selectedProvider.id === 'generic') return
+    const suggestion = selectedProvider.id
+    if (values.name !== '' && values.name !== suggestedNameRef.current) return
+    suggestedNameRef.current = suggestion
+    if (values.name !== suggestion) {
+      form.setFieldValue('name', suggestion)
+    }
+  }, [initialForm.server_id, selectedProvider, values.name])
 
   function setTransport(transport: McpForm['transport']): void {
     setUrlVisible(false)
@@ -303,30 +317,6 @@ export function McpDialog({
                   {t('mcpBasicInfo')}
                 </h3>
                 <div className="grid min-w-0 gap-3 md:grid-cols-3">
-                  <Field
-                    className={
-                      isAdmin && values.scope === 'user'
-                        ? undefined
-                        : 'md:col-span-2'
-                    }
-                    label={t('name')}
-                  >
-                    <form.Field name="name">
-                      {(field) => (
-                        <Input
-                          className="w-full md:text-sm"
-                          aria-label={t('name')}
-                          autoComplete="off"
-                          id={ids.name}
-                          onChange={(event) =>
-                            field.handleChange(event.currentTarget.value)
-                          }
-                          placeholder={t('name')}
-                          value={field.state.value}
-                        />
-                      )}
-                    </form.Field>
-                  </Field>
                   {isAdmin ? (
                     <Field label={t('scope')}>
                       <form.Field name="scope">
@@ -362,6 +352,70 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : null}
+                  {values.transport === 'http' ? (
+                    <Field
+                      hint={t('providerDefaultUrlHint')}
+                      label={t('type')}
+                    >
+                      <form.Field name="provider_kind">
+                        {(field) => (
+                          <Select
+                            onValueChange={(value) => {
+                              setUrlVisible(false)
+                              if (value === 'parallel') {
+                                form.setFieldValue('http_headers_text', '{}')
+                              }
+                              field.handleChange(value)
+                            }}
+                            value={field.state.value || 'generic'}
+                          >
+                            <SelectTrigger
+                              aria-label={t('type')}
+                              className="w-full"
+                              id={ids.provider}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {httpProviderOptions.map((provider) => (
+                                <SelectItem
+                                  key={provider.id}
+                                  value={provider.id}
+                                >
+                                  {provider.id === 'generic'
+                                    ? t('providerGeneric')
+                                    : provider.display_name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </form.Field>
+                    </Field>
+                  ) : null}
+                  <Field
+                    className={
+                      values.transport === 'http' ? undefined : 'md:col-span-2'
+                    }
+                    label={t('name')}
+                  >
+                    <form.Field name="name">
+                      {(field) => (
+                        <Input
+                          className="w-full md:text-sm"
+                          aria-label={t('name')}
+                          autoComplete="off"
+                          id={ids.name}
+                          onChange={(event) => {
+                            nameEditedRef.current = true
+                            field.handleChange(event.currentTarget.value)
+                          }}
+                          placeholder={t('name')}
+                          value={field.state.value}
+                        />
+                      )}
+                    </form.Field>
+                  </Field>
                   {isAdmin && values.scope === 'user' ? (
                     <Field label={t('owner')}>
                       <form.Field name="owner_user_id">
@@ -408,10 +462,10 @@ export function McpDialog({
                 <h3 className="text-sm font-medium" id={ids.connection}>
                   {t('mcpConnection')}
                 </h3>
-                <div className="grid min-w-0 gap-3 md:grid-cols-3">
+                <div className="grid min-w-0 gap-3 md:grid-cols-2">
                   <Field
                     className={
-                      values.transport === 'http' ? undefined : 'md:col-span-3'
+                      values.transport === 'http' ? undefined : 'md:col-span-2'
                     }
                     label={t('mcpTransport')}
                   >
@@ -450,47 +504,6 @@ export function McpDialog({
                       )}
                     </form.Field>
                   </Field>
-                  {values.transport === 'http' ? (
-                    <Field
-                      hint={t('providerDefaultUrlHint')}
-                      label={t('providerKind')}
-                    >
-                      <form.Field name="provider_kind">
-                        {(field) => (
-                          <Select
-                            onValueChange={(value) => {
-                              setUrlVisible(false)
-                              if (value === 'parallel') {
-                                form.setFieldValue('http_headers_text', '{}')
-                              }
-                              field.handleChange(value)
-                            }}
-                            value={field.state.value || 'generic'}
-                          >
-                            <SelectTrigger
-                              aria-label={t('providerKind')}
-                              className="w-full"
-                              id={ids.provider}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {httpProviderOptions.map((provider) => (
-                                <SelectItem
-                                  key={provider.id}
-                                  value={provider.id}
-                                >
-                                  {provider.id === 'generic'
-                                    ? t('providerGeneric')
-                                    : provider.display_name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        )}
-                      </form.Field>
-                    </Field>
-                  ) : null}
                   {values.transport === 'http' ? (
                     <Field label={t('authMode')}>
                       <form.Field name="auth_mode">
@@ -539,7 +552,7 @@ export function McpDialog({
                   ) : null}
                   {values.transport === 'http' && !hostedPreset ? (
                     <Field
-                      className="md:col-span-3"
+                      className="md:col-span-2"
                       label={t('mcpUpstreamUrl')}
                     >
                       <div className="flex min-w-0 items-center gap-1">
@@ -580,7 +593,7 @@ export function McpDialog({
                     </Field>
                   ) : values.transport === 'stdio' ? (
                     <Field
-                      className="md:col-span-3"
+                      className="md:col-span-2"
                       hint={t('stdioCommandHint')}
                       label={t('mcpStdioCommand')}
                     >
@@ -601,7 +614,7 @@ export function McpDialog({
                       </form.Field>
                     </Field>
                   ) : values.transport === 'builtin_minimax' ? (
-                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-3">
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
                       <Info
                         aria-hidden="true"
                         className="mt-0.5 size-4 shrink-0"
@@ -609,7 +622,7 @@ export function McpDialog({
                       <span>{t('minimaxManagedHint')}</span>
                     </p>
                   ) : values.transport === 'builtin_deepseek' ? (
-                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-3">
+                    <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground md:col-span-2">
                       <Info
                         aria-hidden="true"
                         className="mt-0.5 size-4 shrink-0"
@@ -619,16 +632,8 @@ export function McpDialog({
                   ) : null}
                   {values.transport === 'http' &&
                   values.auth_mode === 'oauth' &&
-                  !oauthServer &&
-                  values.scope === 'admin' ? (
-                    <div className="md:col-span-3">
-                      <Alert density="compact">{t('oauthSharedWarning')}</Alert>
-                    </div>
-                  ) : null}
-                  {values.transport === 'http' &&
-                  values.auth_mode === 'oauth' &&
                   oauthServer ? (
-                    <div className="md:col-span-3">
+                    <div className="md:col-span-2">
                       <McpOAuthPanel
                         onConnect={onOAuthConnect}
                         onDisconnect={onOAuthDisconnect}
@@ -640,7 +645,7 @@ export function McpDialog({
                   ) : null}
                   {values.transport === 'http' &&
                   values.auth_mode === 'bearer' ? (
-                    <div className="md:col-span-3">
+                    <div className="md:col-span-2">
                       <form.Field name="bearer_tokens">
                         {(field) => (
                           <McpBearerTokensEditor
@@ -655,7 +660,7 @@ export function McpDialog({
                   {values.transport === 'http' &&
                   values.auth_mode === 'basic' &&
                   !hostedPreset ? (
-                    <div className="grid min-w-0 gap-3 md:col-span-3 md:grid-cols-2">
+                    <div className="grid min-w-0 gap-3 md:col-span-2 md:grid-cols-2">
                       <Field label={t('basicUsernamePlaceholder')}>
                         <form.Field name="basic_username">
                           {(field) => (

@@ -88,12 +88,14 @@ impl RuntimeServices {
         runtime_state: WorkerRuntimeState,
         response_limits: ResponseLimits,
     ) -> Self {
+        let mcp_shutdown_signal = runtime_state.control.mcp_shutdown_signal();
         Self {
             billing: Default::default(),
             admin_state: admin_state.clone(),
-            mcp_state: admin_state
-                .as_ref()
-                .map(crate::mcp::McpRuntimeState::from_admin_state),
+            mcp_state: admin_state.as_ref().map(|state| {
+                crate::mcp::McpRuntimeState::from_admin_state(state)
+                    .with_shutdown_signal(mcp_shutdown_signal)
+            }),
             out_tx,
             client,
             runtime_state,

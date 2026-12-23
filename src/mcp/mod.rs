@@ -43,6 +43,35 @@ pub use service::{
 pub use session_store::McpSessionStore;
 pub(crate) use transport::with_tracked_credits;
 
+#[derive(Clone)]
+pub(crate) struct McpShutdownSignal {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    notify: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl McpShutdownSignal {
+    pub(crate) fn from_shared(
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        notify: std::sync::Arc<tokio::sync::Notify>,
+    ) -> Self {
+        Self { cancelled, notify }
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        let notified = self.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.is_cancelled() {
+            return;
+        }
+        notified.await;
+    }
+}
+
 /// Storage selected by the worker runtime for MCP configuration lookups.
 ///
 /// The storage also carries the tracker of the request it belongs to, so the
@@ -54,6 +83,7 @@ pub(crate) struct McpRuntimeStorage {
     session_scope: Option<[u8; 32]>,
     repository: crate::db::ConfigRepository,
     tracker: McpCallTracker,
+    shutdown_signal: Option<McpShutdownSignal>,
     /// The shared quota cache of the worker. It is a clone of the worker
     /// cache, so the cached snapshots, the feedback store and the
     /// reservations are the same shared state the AI path reads and writes
@@ -74,6 +104,7 @@ impl McpRuntimeStorage {
             sessions: Default::default(),
             session_scope: None,
             tracker: McpCallTracker::new(),
+            shutdown_signal: None,
             quota: None,
             builtin_transport: None,
             oauth: None,
@@ -86,6 +117,7 @@ impl McpRuntimeStorage {
             sessions: Default::default(),
             session_scope: None,
             tracker: McpCallTracker::new(),
+            shutdown_signal: None,
             quota: None,
             builtin_transport: None,
             oauth: None,
@@ -125,6 +157,17 @@ impl McpRuntimeStorage {
             tracker,
             ..self.clone()
         }
+    }
+
+    pub(crate) fn with_shutdown_signal(&self, signal: McpShutdownSignal) -> Self {
+        Self {
+            shutdown_signal: Some(signal),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn shutdown_signal(&self) -> Option<&McpShutdownSignal> {
+        self.shutdown_signal.as_ref()
     }
 
     /// The builtin provider transport, when one is installed.
@@ -178,6 +221,11 @@ impl McpRuntimeState {
             allowed_origins: state.mcp_allowed_origins.clone(),
             request_content_logging: state.request_content_logging.clone(),
         }
+    }
+
+    pub(crate) fn with_shutdown_signal(mut self, signal: McpShutdownSignal) -> Self {
+        self.storage = self.storage.with_shutdown_signal(signal);
+        self
     }
 }
 

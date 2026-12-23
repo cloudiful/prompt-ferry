@@ -460,132 +460,146 @@ impl ServerHandler for ProxyService {
     }
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
-        const MAX_CONSECUTIVE_FAILURES: u32 = 5;
         let scope = self.bind_scope(&context.request_context().extensions)?;
-        let sink = context.sink().clone();
-        let listed = self
-            .last_listed_tools
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let mut failures: u32 = 0;
-        let mut last = match Self::tool_list_fingerprint(&scope).await {
-            Ok(Some(lines)) => {
-                if let Some(listed) = &listed
-                    && lines != *listed
-                    && sink.notify_tool_list_changed().await.is_err()
-                {
-                    return Ok(());
-                }
-                lines
-            }
-            Ok(None) => return Ok(()),
-            Err(err) => {
-                tracing::warn!(error = %err, "mcp tools list subscription initial fingerprint failed");
-                failures += 1;
-                listed.unwrap_or_default()
-            }
-        };
-        let mut interval = std::time::Duration::from_secs(1);
-        loop {
-            tokio::select! {
-                _ = context.cancelled() => return Ok(()),
-                _ = tokio::time::sleep(interval) => {}
-            }
-            let mut effective = scope.clone();
-            let pool = scope.storage.repository().pool();
-            if let Some(grant) = &scope.grant {
-                let Some(user_id) = scope.user_id else {
-                    return Ok(());
-                };
-                match crate::db::downstream::get_active_access(
-                    pool,
-                    &grant.issuer,
-                    user_id,
-                    grant.grant_id,
-                    &grant.access_hash,
-                )
-                .await
-                {
-                    Ok(Some(active)) => {
-                        let Some(policy) = active.policy else {
-                            return Ok(());
-                        };
-                        effective.grant = Some(crate::db::downstream::DownstreamGrantScope {
-                            grant_id: active.id,
-                            policy,
-                            scope: active.scope,
-                            issuer: grant.issuer.clone(),
-                            access_hash: grant.access_hash.clone(),
-                        });
-                    }
-                    Ok(None) => return Ok(()),
-                    Err(err) => {
-                        tracing::warn!(error = %err, "mcp tools list subscription grant re-verification failed");
-                        failures += 1;
-                        if failures >= MAX_CONSECUTIVE_FAILURES {
-                            return Ok(());
-                        }
-                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
-                        continue;
-                    }
-                }
-            } else if let (Some(user_id), Some(key_hash)) =
-                (scope.user_id, scope.client_key_hash.as_deref())
-            {
-                match crate::db::client_key_active_by_hash(pool, user_id, key_hash).await {
-                    Ok(true) => {}
-                    Ok(false) => return Ok(()),
-                    Err(err) => {
-                        tracing::warn!(error = %err, "mcp tools list subscription client key re-verification failed");
-                        failures += 1;
-                        if failures >= MAX_CONSECUTIVE_FAILURES {
-                            return Ok(());
-                        }
-                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
-                        continue;
-                    }
-                }
-            } else if let Some(user_id) = scope.user_id {
-                match crate::db::get_active_user(pool, user_id).await {
-                    Ok(Some(_)) => {}
-                    Ok(None) => return Ok(()),
-                    Err(err) => {
-                        tracing::warn!(error = %err, "mcp tools list subscription user re-verification failed");
-                        failures += 1;
-                        if failures >= MAX_CONSECUTIVE_FAILURES {
-                            return Ok(());
-                        }
-                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
-                        continue;
-                    }
-                }
-            }
-            let fingerprint = match Self::tool_list_fingerprint(&effective).await {
+        let signal = scope.storage.shutdown_signal().cloned();
+        let run = async move {
+            const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+            let sink = context.sink().clone();
+            let listed = self
+                .last_listed_tools
+                .lock()
+                .ok()
+                .and_then(|guard| guard.clone());
+            let mut failures: u32 = 0;
+            let mut last = match Self::tool_list_fingerprint(&scope).await {
                 Ok(Some(lines)) => {
-                    failures = 0;
+                    if let Some(listed) = &listed
+                        && lines != *listed
+                        && sink.notify_tool_list_changed().await.is_err()
+                    {
+                        return Ok(());
+                    }
                     lines
                 }
                 Ok(None) => return Ok(()),
                 Err(err) => {
-                    tracing::warn!(error = %err, "mcp tools list subscription fingerprint failed");
+                    tracing::warn!(error = %err, "mcp tools list subscription initial fingerprint failed");
                     failures += 1;
-                    if failures >= MAX_CONSECUTIVE_FAILURES {
-                        return Ok(());
-                    }
-                    interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
-                    continue;
+                    listed.unwrap_or_default()
                 }
             };
-            if fingerprint != last {
-                last = fingerprint;
-                interval = std::time::Duration::from_secs(1);
-                if sink.notify_tool_list_changed().await.is_err() {
-                    return Ok(());
+            let mut interval = std::time::Duration::from_secs(1);
+            loop {
+                tokio::select! {
+                    _ = context.cancelled() => return Ok(()),
+                    _ = tokio::time::sleep(interval) => {}
                 }
-            } else {
-                interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                let mut effective = scope.clone();
+                let pool = scope.storage.repository().pool();
+                if let Some(grant) = &scope.grant {
+                    let Some(user_id) = scope.user_id else {
+                        return Ok(());
+                    };
+                    match crate::db::downstream::get_active_access(
+                        pool,
+                        &grant.issuer,
+                        user_id,
+                        grant.grant_id,
+                        &grant.access_hash,
+                    )
+                    .await
+                    {
+                        Ok(Some(active)) => {
+                            let Some(policy) = active.policy else {
+                                return Ok(());
+                            };
+                            effective.grant = Some(crate::db::downstream::DownstreamGrantScope {
+                                grant_id: active.id,
+                                policy,
+                                scope: active.scope,
+                                issuer: grant.issuer.clone(),
+                                access_hash: grant.access_hash.clone(),
+                            });
+                        }
+                        Ok(None) => return Ok(()),
+                        Err(err) => {
+                            tracing::warn!(error = %err, "mcp tools list subscription grant re-verification failed");
+                            failures += 1;
+                            if failures >= MAX_CONSECUTIVE_FAILURES {
+                                return Ok(());
+                            }
+                            interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                            continue;
+                        }
+                    }
+                } else if let (Some(user_id), Some(key_hash)) =
+                    (scope.user_id, scope.client_key_hash.as_deref())
+                {
+                    match crate::db::client_key_active_by_hash(pool, user_id, key_hash).await {
+                        Ok(true) => {}
+                        Ok(false) => return Ok(()),
+                        Err(err) => {
+                            tracing::warn!(error = %err, "mcp tools list subscription client key re-verification failed");
+                            failures += 1;
+                            if failures >= MAX_CONSECUTIVE_FAILURES {
+                                return Ok(());
+                            }
+                            interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                            continue;
+                        }
+                    }
+                } else if let Some(user_id) = scope.user_id {
+                    match crate::db::get_active_user(pool, user_id).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => return Ok(()),
+                        Err(err) => {
+                            tracing::warn!(error = %err, "mcp tools list subscription user re-verification failed");
+                            failures += 1;
+                            if failures >= MAX_CONSECUTIVE_FAILURES {
+                                return Ok(());
+                            }
+                            interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                            continue;
+                        }
+                    }
+                }
+                let fingerprint = match Self::tool_list_fingerprint(&effective).await {
+                    Ok(Some(lines)) => {
+                        failures = 0;
+                        lines
+                    }
+                    Ok(None) => return Ok(()),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mcp tools list subscription fingerprint failed");
+                        failures += 1;
+                        if failures >= MAX_CONSECUTIVE_FAILURES {
+                            return Ok(());
+                        }
+                        interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                        continue;
+                    }
+                };
+                if fingerprint != last {
+                    last = fingerprint;
+                    interval = std::time::Duration::from_secs(1);
+                    if sink.notify_tool_list_changed().await.is_err() {
+                        return Ok(());
+                    }
+                } else {
+                    interval = interval.mul_f64(2.0).min(std::time::Duration::from_secs(8));
+                }
             }
+        };
+        match signal {
+            Some(signal) if signal.is_cancelled() => Ok(()),
+            Some(signal) => {
+                tokio::select! {
+                    biased;
+                    _ = signal.cancelled() => Ok(()),
+                    result = run => result,
+                }
+            }
+            None => run.await,
         }
     }
 }
