@@ -882,8 +882,11 @@ async fn dispatch(
     if method == "tools/call" {
         let tool_name = request.pointer("/params/name").and_then(Value::as_str);
         let allowed = tool_name.is_some_and(|name| {
-            crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref())
-                .is_none_or(|allowlist| allowlist.contains(&name))
+            crate::db::mcp_provider_tool_allowlist(
+                server.provider_kind.as_deref(),
+                server.url.as_deref(),
+            )
+            .is_none_or(|allowlist| allowlist.contains(&name))
         });
         if !allowed {
             anyhow::bail!("tool is not allowed for this MCP provider preset");
@@ -1216,7 +1219,13 @@ fn http_transport_config(
         .ok_or_else(|| anyhow!("MCP HTTP server missing url"))?
         .to_string();
     let provider_kind = server.effective_provider_kind();
-    if let Some(info) = crate::db::mcp_provider_info(Some(provider_kind))
+    if provider_kind == crate::db::MCP_PROVIDER_PARALLEL {
+        if !crate::db::is_mcp_parallel_endpoint(Some(upstream_url.as_str())) {
+            return Err(anyhow!(
+                "parallel preset requires one of its official endpoints"
+            ));
+        }
+    } else if let Some(info) = crate::db::mcp_provider_info(Some(provider_kind))
         && info.default_url.is_some()
     {
         let expected = if server.effective_auth_mode() == crate::db::MCP_AUTH_MODE_OAUTH {

@@ -42,6 +42,7 @@ import { useLocale } from '@/lib/i18n'
 import {
   MCP_PROTOCOL_VERSION_AUTO,
   MCP_PROTOCOL_VERSIONS,
+  isMcpParallelLegacyUrl,
 } from '@/lib/mcp'
 import { isProxyUrlValid } from '@/components/shared/ProxySettingsFields'
 
@@ -134,6 +135,13 @@ export function McpDialog({
     hostedPreset && selectedProvider?.oauth_url != null,
   )
   const oauthAvailable = hostedPreset ? hostedOAuthAvailable : true
+  const parallelLegacy =
+    selectedProvider?.id === 'parallel' && isMcpParallelLegacyUrl(values.url)
+  const parallelUpgradeSelected =
+    selectedProvider?.id === 'parallel' &&
+    initialForm.provider_kind === 'parallel' &&
+    isMcpParallelLegacyUrl(initialForm.url) &&
+    !parallelLegacy
 
   const httpProviderOptions = useMemo(
     () =>
@@ -180,9 +188,11 @@ export function McpDialog({
         form.setFieldValue('auth_mode', nextAuthMode)
       }
       const nextUrl =
-        nextAuthMode === 'oauth' && selectedProvider.oauth_url != null
-          ? selectedProvider.oauth_url
-          : selectedProvider.default_url
+        selectedProvider.id === 'parallel' && isMcpParallelLegacyUrl(values.url)
+          ? values.url
+          : nextAuthMode === 'oauth' && selectedProvider.oauth_url != null
+            ? selectedProvider.oauth_url
+            : selectedProvider.default_url
       if (values.url !== nextUrl) {
         form.setFieldValue('url', nextUrl)
       }
@@ -191,6 +201,7 @@ export function McpDialog({
     hostedOAuthAvailable,
     selectedProvider?.auth,
     selectedProvider?.default_url,
+    selectedProvider?.id,
     selectedProvider?.oauth_url,
     values.auth_mode,
     values.provider_kind,
@@ -353,10 +364,7 @@ export function McpDialog({
                     </Field>
                   ) : null}
                   {values.transport === 'http' ? (
-                    <Field
-                      hint={t('providerDefaultUrlHint')}
-                      label={t('type')}
-                    >
+                    <Field hint={t('providerDefaultUrlHint')} label={t('type')}>
                       <form.Field name="provider_kind">
                         {(field) => (
                           <Select
@@ -629,6 +637,43 @@ export function McpDialog({
                       />
                       <span>{t('deepseekManagedHint')}</span>
                     </p>
+                  ) : null}
+                  {values.transport === 'http' &&
+                  selectedProvider?.id === 'parallel' &&
+                  (parallelLegacy || parallelUpgradeSelected) ? (
+                    <div className="md:col-span-2">
+                      {parallelLegacy ? (
+                        <Alert density="compact">
+                          <div className="grid min-w-0 gap-2">
+                            <p>{t('mcpParallelLegacyNote')}</p>
+                            {values.auth_mode === 'oauth' ? (
+                              <p className="text-xs text-muted-foreground">
+                                {t('mcpParallelLegacyOAuthWarning')}
+                              </p>
+                            ) : null}
+                            <div>
+                              <Button
+                                className="text-sm"
+                                onClick={() =>
+                                  form.setFieldValue(
+                                    'url',
+                                    selectedProvider.default_url ?? '',
+                                  )
+                                }
+                                type="button"
+                                variant="outline"
+                              >
+                                {t('mcpParallelLegacyUpgrade')}
+                              </Button>
+                            </div>
+                          </div>
+                        </Alert>
+                      ) : values.auth_mode === 'oauth' ? (
+                        <Alert density="compact" role="status">
+                          {t('mcpParallelUpgradeOAuthPending')}
+                        </Alert>
+                      ) : null}
+                    </div>
                   ) : null}
                   {values.transport === 'http' &&
                   values.auth_mode === 'oauth' &&

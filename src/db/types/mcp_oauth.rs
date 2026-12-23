@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::mcp::{MCP_PROVIDER_GENERIC, mcp_provider_info};
+use super::mcp::{
+    MCP_PROVIDER_GENERIC, MCP_PROVIDER_PARALLEL, is_mcp_parallel_endpoint, mcp_provider_info,
+};
 use crate::db::McpServer;
 
 /// The only server scope that may own personal OAuth credentials.
@@ -325,7 +327,12 @@ pub fn authorize_mcp_oauth_fields(
         "MCP OAuth supports only the http transport"
     );
     let provider_kind = super::mcp::effective_provider_kind(provider_kind);
-    if provider_kind != MCP_PROVIDER_GENERIC {
+    if provider_kind == MCP_PROVIDER_PARALLEL {
+        anyhow::ensure!(
+            is_mcp_parallel_endpoint(url),
+            "MCP OAuth requires an official Parallel preset endpoint"
+        );
+    } else if provider_kind != MCP_PROVIDER_GENERIC {
         let oauth_url = mcp_provider_info(Some(provider_kind))
             .and_then(|info| info.oauth_url)
             .ok_or_else(|| {

@@ -5432,6 +5432,15 @@ components:
           type:
           - string
           - 'null'
+        local_reported_cost_usd:
+          type:
+          - string
+          - 'null'
+        local_reported_request_count:
+          type:
+          - integer
+          - 'null'
+          format: int64
         local_request_count:
           type:
           - integer

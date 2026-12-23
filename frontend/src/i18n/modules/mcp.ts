@@ -138,6 +138,21 @@ export const mcpMessages = {
     mcpProviderUsageParallelLocalNote:
       '本地记录的调用次数，不代表 Parallel 官方配额；官方配额请查看控制台。',
     mcpProviderUsageLocalCalls: '本地记录的调用',
+    mcpParallelLegacyNote:
+      '此服务仍使用 Parallel 旧端点，仅开放 web_search。升级后将使用完整目录（7 个工具）。',
+    mcpParallelLegacyOAuthWarning:
+      '保存升级会更改 OAuth 资源并解除现有授权，保存后需要重新连接 OAuth。',
+    mcpParallelLegacyUpgrade: '升级到完整端点',
+    mcpParallelUpgradeOAuthPending:
+      '保存后将切换到完整端点并解除现有 OAuth 授权，需要重新连接 OAuth。',
+    mcpProviderUsageReportedCost: '报告的服务商费用',
+    mcpProviderUsageCostCoverage: '费用覆盖率（请求数）',
+    mcpProviderUsageCostMissing:
+      '本地请求均未提供服务商报告的费用，不按 $0 计。',
+    mcpProviderUsageCostPartial:
+      '费用仅覆盖 {reported} / {total} 次本地请求；缺失请求不按 $0 计。',
+    mcpProviderUsageCostComplete:
+      '全部 {total} 次本地请求均包含服务商报告的费用；仅统计本地记录。',
     mcpProviderUsageDashboard: '提供商控制台',
     mcpProviderUsageOpenDashboard: '打开控制台',
     mcpProviderUsageSlot: '密钥槽位 {label}',
@@ -316,6 +331,21 @@ export const mcpMessages = {
     mcpProviderUsageParallelLocalNote:
       'Shows calls recorded locally, not Parallel official quota; check the console for official quota.',
     mcpProviderUsageLocalCalls: 'Locally recorded calls',
+    mcpParallelLegacyNote:
+      'This server still uses the legacy Parallel endpoint, which exposes only web_search. Upgrading switches it to the full catalog of seven tools.',
+    mcpParallelLegacyOAuthWarning:
+      'Saving the upgrade changes the OAuth resource and removes the current grant; reconnect OAuth after saving.',
+    mcpParallelLegacyUpgrade: 'Upgrade to full endpoint',
+    mcpParallelUpgradeOAuthPending:
+      'Saving switches to the full endpoint and removes the current OAuth grant; reconnect OAuth after saving.',
+    mcpProviderUsageReportedCost: 'Reported provider cost',
+    mcpProviderUsageCostCoverage: 'Cost coverage (requests)',
+    mcpProviderUsageCostMissing:
+      'No provider-reported cost is available for these local requests; they are not treated as $0.',
+    mcpProviderUsageCostPartial:
+      'Reported cost covers {reported} of {total} local requests; missing requests are not treated as $0.',
+    mcpProviderUsageCostComplete:
+      'All {total} local requests include provider-reported cost; local records only.',
     mcpProviderUsageDashboard: 'Provider console',
     mcpProviderUsageOpenDashboard: 'Open console',
     mcpProviderUsageSlot: 'Key slot {label}',

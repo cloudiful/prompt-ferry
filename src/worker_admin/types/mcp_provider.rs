@@ -100,6 +100,8 @@ pub struct McpProviderUsageResponse {
     pub unit: Option<String>,
     pub slots: Vec<McpProviderUsageSlot>,
     pub local_request_count: Option<i64>,
+    pub local_reported_request_count: Option<i64>,
+    pub local_reported_cost_usd: Option<String>,
     pub dashboard_url: Option<String>,
 }
 

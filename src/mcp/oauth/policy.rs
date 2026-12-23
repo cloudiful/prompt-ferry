@@ -2,7 +2,7 @@ use rmcp::transport::auth::AuthorizationMetadata;
 
 use crate::db::{
     MCP_PROVIDER_CONTEXT7, MCP_PROVIDER_FIRECRAWL, MCP_PROVIDER_GENERIC, MCP_PROVIDER_PARALLEL,
-    McpProviderInfo, mcp_provider_info,
+    McpProviderInfo, McpServer, is_mcp_parallel_legacy_url, mcp_provider_info,
 };
 
 use super::MCP_OAUTH_SCOPE;
@@ -17,6 +17,7 @@ pub(crate) struct OAuthEndpointProfile {
 }
 
 const PARALLEL_DISCOVERY_CHALLENGE: &str = r#"Bearer resource_metadata="https://mcp.parallel.ai/.well-known/oauth-protected-resource/mcp?login&tools=web_search""#;
+const PARALLEL_FULL_DISCOVERY_CHALLENGE: &str = r#"Bearer resource_metadata="https://mcp.parallel.ai/.well-known/oauth-protected-resource/mcp?login""#;
 
 const PARALLEL_PROFILES: &[OAuthEndpointProfile] = &[OAuthEndpointProfile {
     issuer: "https://platform.parallel.ai/getServiceKeys",
@@ -53,15 +54,24 @@ const FIRECRAWL_PROFILES: &[OAuthEndpointProfile] = &[OAuthEndpointProfile {
 
 const GENERIC_SCOPES: &[&str] = &[MCP_OAUTH_SCOPE];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct McpOAuthPolicy {
     provider: &'static McpProviderInfo,
     preset: bool,
     profiles: &'static [OAuthEndpointProfile],
+    expected_resource: Option<String>,
+    parallel_legacy: bool,
 }
 
 impl McpOAuthPolicy {
-    pub(crate) fn for_provider_kind(provider_kind: &str) -> Result<Self, String> {
+    pub(crate) fn for_server(server: &McpServer) -> Result<Self, String> {
+        Self::for_provider_kind_and_url(server.effective_provider_kind(), server.url.as_deref())
+    }
+
+    pub(crate) fn for_provider_kind_and_url(
+        provider_kind: &str,
+        url: Option<&str>,
+    ) -> Result<Self, String> {
         let normalized = provider_kind.trim();
         if normalized == MCP_PROVIDER_GENERIC {
             let provider = mcp_provider_info(Some(MCP_PROVIDER_GENERIC))
@@ -70,6 +80,8 @@ impl McpOAuthPolicy {
                 provider,
                 preset: false,
                 profiles: &[],
+                expected_resource: None,
+                parallel_legacy: false,
             });
         }
         if !matches!(
@@ -88,23 +100,40 @@ impl McpOAuthPolicy {
             MCP_PROVIDER_FIRECRAWL => FIRECRAWL_PROFILES,
             _ => return Err("unsupported MCP OAuth preset".to_string()),
         };
-        if provider.oauth_url.is_none() {
+        let Some(oauth_url) = provider.oauth_url else {
             return Err(format!(
                 "personal MCP OAuth does not support provider preset {normalized}"
             ));
+        };
+        let actual_url = url
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("{normalized} OAuth requires its official endpoint"))?;
+        let parallel_legacy =
+            normalized == MCP_PROVIDER_PARALLEL && is_mcp_parallel_legacy_url(Some(actual_url));
+        if normalized == MCP_PROVIDER_PARALLEL {
+            if actual_url != crate::db::MCP_PROVIDER_PARALLEL_FULL_URL && !parallel_legacy {
+                return Err(
+                    "parallel OAuth requires the official full or legacy endpoint".to_string(),
+                );
+            }
+        } else if actual_url != oauth_url {
+            return Err(format!("{normalized} OAuth requires its official endpoint"));
         }
         Ok(Self {
             provider,
             preset: true,
             profiles,
+            expected_resource: Some(actual_url.to_string()),
+            parallel_legacy,
         })
     }
 
-    pub(crate) fn allows_public_client(self) -> bool {
+    pub(crate) fn allows_public_client(&self) -> bool {
         self.preset
     }
 
-    pub(crate) fn prefers_public_client_none(self, metadata: &AuthorizationMetadata) -> bool {
+    pub(crate) fn prefers_public_client_none(&self, metadata: &AuthorizationMetadata) -> bool {
         self.preset
             && self.provider.id == MCP_PROVIDER_PARALLEL
             && metadata
@@ -118,7 +147,7 @@ impl McpOAuthPolicy {
                 .is_some_and(|methods| methods.iter().any(|method| method.as_str() == Some("none")))
     }
 
-    pub(crate) fn requested_scopes(self) -> &'static [&'static str] {
+    pub(crate) fn requested_scopes(&self) -> &'static [&'static str] {
         if self.preset {
             self.provider.oauth_scopes
         } else {
@@ -126,31 +155,31 @@ impl McpOAuthPolicy {
         }
     }
 
-    pub(crate) fn requested_scope_string(self) -> String {
+    pub(crate) fn requested_scope_string(&self) -> String {
         self.requested_scopes().join(" ")
     }
 
-    pub(crate) fn requested_scope_owned(self) -> Vec<String> {
+    pub(crate) fn requested_scope_owned(&self) -> Vec<String> {
         self.requested_scopes()
             .iter()
             .map(|scope| (*scope).to_string())
             .collect()
     }
 
-    pub(crate) fn expected_resource(self) -> Option<&'static str> {
-        if self.preset {
-            self.provider.oauth_url
-        } else {
-            None
-        }
+    pub(crate) fn expected_resource(&self) -> Option<&str> {
+        self.expected_resource.as_deref()
     }
 
-    pub(crate) fn discovery_challenge(self) -> Option<&'static str> {
-        (self.provider.id == MCP_PROVIDER_PARALLEL).then_some(PARALLEL_DISCOVERY_CHALLENGE)
+    pub(crate) fn discovery_challenge(&self) -> Option<&'static str> {
+        (self.provider.id == MCP_PROVIDER_PARALLEL).then_some(if self.parallel_legacy {
+            PARALLEL_DISCOVERY_CHALLENGE
+        } else {
+            PARALLEL_FULL_DISCOVERY_CHALLENGE
+        })
     }
 
     pub(crate) fn resolve_resource(
-        self,
+        &self,
         authorization_resource: Option<String>,
         server_url: &str,
     ) -> Result<String, String> {
@@ -171,7 +200,7 @@ impl McpOAuthPolicy {
     }
 
     pub(crate) fn validate_registration(
-        self,
+        &self,
         resource: &str,
         metadata: &AuthorizationMetadata,
     ) -> Result<(), String> {
@@ -190,7 +219,7 @@ impl McpOAuthPolicy {
         self.validate_metadata(metadata)
     }
 
-    pub(crate) fn validate_metadata(self, metadata: &AuthorizationMetadata) -> Result<(), String> {
+    pub(crate) fn validate_metadata(&self, metadata: &AuthorizationMetadata) -> Result<(), String> {
         if !self.preset {
             return Ok(());
         }
@@ -252,7 +281,7 @@ impl McpOAuthPolicy {
         Ok(())
     }
 
-    pub(crate) fn validate_granted_scopes(self, scopes: &[String]) -> Result<(), String> {
+    pub(crate) fn validate_granted_scopes(&self, scopes: &[String]) -> Result<(), String> {
         let allowed = self.requested_scopes();
         if scopes
             .iter()

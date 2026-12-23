@@ -383,7 +383,18 @@ impl McpServerRequest {
             )
         };
         let hosted_url = hosted_preset.and_then(|info| {
-            if auth_mode == db::MCP_AUTH_MODE_OAUTH {
+            if info.id == db::MCP_PROVIDER_PARALLEL {
+                let preserve_legacy = existing_server.is_some_and(|server| {
+                    server.effective_provider_kind() == db::MCP_PROVIDER_PARALLEL
+                        && db::is_mcp_parallel_legacy_url(server.url.as_deref())
+                });
+                let requested_upgrade = db::is_mcp_parallel_full_url(self.url.as_deref());
+                Some(if preserve_legacy && !requested_upgrade {
+                    db::MCP_PROVIDER_PARALLEL_LEGACY_URL
+                } else {
+                    db::MCP_PROVIDER_PARALLEL_FULL_URL
+                })
+            } else if auth_mode == db::MCP_AUTH_MODE_OAUTH {
                 info.oauth_url.or(info.default_url)
             } else {
                 info.default_url
@@ -483,6 +494,11 @@ impl McpServerRequest {
                 .map_err(|err| ApiError::internal(state, err))?,
             None => None,
         };
+        let existing_parallel_legacy =
+            existing_server_for_identity.as_ref().is_some_and(|server| {
+                server.effective_provider_kind() == db::MCP_PROVIDER_PARALLEL
+                    && db::is_mcp_parallel_legacy_url(server.url.as_deref())
+            });
         if let Some(existing) = existing_server_for_identity.as_ref()
             && (is_builtin_transport(&existing.transport) || is_builtin_transport(&self.transport))
         {
@@ -586,16 +602,37 @@ impl McpServerRequest {
                     .as_deref()
                     .map(str::trim)
                     .filter(|url| !url.is_empty())
-                    && !urls_equivalent(url, oauth_url)
                 {
-                    return Err(ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_provider_url",
-                        format!(
-                            "{} preset personal OAuth uses the official endpoint {oauth_url}",
-                            info.id
-                        ),
-                    ));
+                    if info.id == db::MCP_PROVIDER_PARALLEL {
+                        if !db::is_mcp_parallel_endpoint(Some(url)) {
+                            return Err(ApiError::new(
+                                StatusCode::BAD_REQUEST,
+                                "invalid_provider_url",
+                                format!(
+                                    "parallel preset OAuth uses the official endpoint {oauth_url} or its preserved legacy endpoint {}",
+                                    db::MCP_PROVIDER_PARALLEL_LEGACY_URL
+                                ),
+                            ));
+                        }
+                        if db::is_mcp_parallel_legacy_url(Some(url)) && !existing_parallel_legacy {
+                            return Err(ApiError::new(
+                                StatusCode::BAD_REQUEST,
+                                "invalid_provider_url",
+                                format!(
+                                    "parallel preset uses the full endpoint {oauth_url}; the legacy endpoint is only preserved for existing installations"
+                                ),
+                            ));
+                        }
+                    } else if !urls_equivalent(url, oauth_url) {
+                        return Err(ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_provider_url",
+                            format!(
+                                "{} preset personal OAuth uses the official endpoint {oauth_url}",
+                                info.id
+                            ),
+                        ));
+                    }
                 }
             } else {
                 let url = self
@@ -723,6 +760,35 @@ impl McpServerRequest {
                         "parallel preset does not allow custom HTTP headers",
                     ));
                 }
+                if info.id == db::MCP_PROVIDER_PARALLEL
+                    && let Some(url) = self
+                        .url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|url| !url.is_empty())
+                {
+                    if !db::is_mcp_parallel_endpoint(Some(url)) {
+                        return Err(ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_provider_url",
+                            format!(
+                                "parallel preset uses the official endpoint {} or its preserved legacy endpoint {}",
+                                db::MCP_PROVIDER_PARALLEL_FULL_URL,
+                                db::MCP_PROVIDER_PARALLEL_LEGACY_URL
+                            ),
+                        ));
+                    }
+                    if db::is_mcp_parallel_legacy_url(Some(url)) && !existing_parallel_legacy {
+                        return Err(ApiError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_provider_url",
+                            format!(
+                                "parallel preset uses the full endpoint {}; the legacy endpoint is only preserved for existing installations",
+                                db::MCP_PROVIDER_PARALLEL_FULL_URL
+                            ),
+                        ));
+                    }
+                }
                 if effective_auth == db::MCP_AUTH_MODE_OAUTH {
                     let oauth_url = info.oauth_url.ok_or_else(|| {
                         ApiError::new(
@@ -731,11 +797,12 @@ impl McpServerRequest {
                             format!("{} preset only supports bearer auth", info.id),
                         )
                     })?;
-                    if let Some(url) = self
-                        .url
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|url| !url.is_empty())
+                    if info.id != db::MCP_PROVIDER_PARALLEL
+                        && let Some(url) = self
+                            .url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|url| !url.is_empty())
                         && !urls_equivalent(url, oauth_url)
                     {
                         return Err(ApiError::new(
@@ -749,11 +816,12 @@ impl McpServerRequest {
                     }
                 } else if effective_auth == db::MCP_AUTH_MODE_BEARER {
                     let default_url = info.default_url.unwrap_or_default();
-                    if let Some(url) = self
-                        .url
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|url| !url.is_empty())
+                    if info.id != db::MCP_PROVIDER_PARALLEL
+                        && let Some(url) = self
+                            .url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|url| !url.is_empty())
                         && !urls_equivalent(url, default_url)
                     {
                         return Err(ApiError::new(
