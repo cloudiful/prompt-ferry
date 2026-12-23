@@ -180,7 +180,6 @@ export type McpForm = {
   disabled_tools: string[]
   disabled_resources: string[]
   enabled: boolean
-  timeout_ms: number
   lifecycle_policy: 'auto' | 'legacy_initialize'
   lifecycle_manual_protocol_version: string | null
 }

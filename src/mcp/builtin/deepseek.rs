@@ -57,8 +57,7 @@ pub(crate) async fn call(
     request: &Value,
     conversation_id: Option<&str>,
 ) -> anyhow::Result<Value> {
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_millis(server.timeout_ms.max(1) as u64);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(db::MCP_TIMEOUT_MS as u64);
     let endpoint_id = server
         .source_endpoint_id
         .ok_or_else(|| Diagnostic::SourceEndpointMissing.into_error())?;
@@ -96,7 +95,7 @@ pub(crate) async fn call(
     let client = crate::mcp::transport::proxy::client_for_builtin_no_redirect(
         endpoint.proxy_url.as_deref(),
         crate::upstream_presets::DEEPSEEK_BASE_URL,
-        server.timeout_ms,
+        db::MCP_TIMEOUT_MS,
     )
     .map_err(|message| {
         tracing::warn!(server_name = %server.name, "{message}");

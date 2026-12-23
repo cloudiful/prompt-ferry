@@ -21,7 +21,7 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
     storage: Option<&super::super::McpRuntimeStorage>,
     server: &McpServer,
 ) -> anyhow::Result<ServerCatalogSnapshot> {
-    let timeout = Duration::from_millis(server.timeout_ms.max(100) as u64);
+    let timeout = Duration::from_millis(crate::db::MCP_TIMEOUT_MS as u64);
     let deadline = tokio::time::Instant::now() + timeout;
     tokio::time::timeout_at(deadline, async {
         if server.transport == "builtin_minimax" {

@@ -39,12 +39,8 @@ import {
 } from '@/components/ui/select'
 import { useLocale } from '@/lib/i18n'
 import {
-  defaultMcpTimeoutMs,
-  isValidMcpTimeout,
   MCP_PROTOCOL_VERSION_AUTO,
   MCP_PROTOCOL_VERSIONS,
-  MCP_TIMEOUT_MAX_MS,
-  MCP_TIMEOUT_MIN_MS,
 } from '@/lib/mcp'
 import { isProxyUrlValid } from '@/components/shared/ProxySettingsFields'
 
@@ -92,9 +88,6 @@ export function McpDialog({
   const { t } = useLocale()
   const idPrefix = useId()
   const [urlVisible, setUrlVisible] = useState(false)
-  const [timeoutTouched, setTimeoutTouched] = useState(
-    initialForm.server_id !== '',
-  )
   const form = useForm<
     McpForm,
     undefined,
@@ -116,7 +109,6 @@ export function McpDialog({
     validators: {
       onSubmit: ({ value }) => {
         if (!isProxyUrlValid(value.proxy_url)) return t('mcpProxyInvalid')
-        if (!isValidMcpTimeout(value.timeout_ms)) return t('mcpTimeoutInvalid')
         return undefined
       },
     },
@@ -160,7 +152,6 @@ export function McpDialog({
       ? t('allowedToolsPlaceholder')
       : t('disabledToolsPlaceholder')
   const proxyInvalid = !isProxyUrlValid(values.proxy_url)
-  const timeoutInvalid = !isValidMcpTimeout(values.timeout_ms)
   const proxyConfigured = values.proxy_url.trim() !== ''
   const proxySavedKept = !proxyConfigured && values.has_saved_proxy_url === true
   const advancedDirty =
@@ -206,17 +197,6 @@ export function McpDialog({
   function setTransport(transport: McpForm['transport']): void {
     setUrlVisible(false)
     form.setFieldValue('transport', transport)
-    if (!timeoutTouched) {
-      const nextProvider =
-        transport === 'builtin_deepseek'
-          ? 'deepseek'
-          : transport === 'builtin_minimax'
-            ? 'minimax'
-            : transport === 'http'
-              ? values.provider_kind
-              : null
-      form.setFieldValue('timeout_ms', defaultMcpTimeoutMs(nextProvider))
-    }
     if (
       transport !== 'builtin_minimax' &&
       transport !== 'builtin_deepseek' &&
@@ -261,7 +241,6 @@ export function McpDialog({
     scope: `${idPrefix}-scope`,
     toolFilter: `${idPrefix}-tool-filter`,
     toolFilterSection: `${idPrefix}-tool-filter-section`,
-    timeout: `${idPrefix}-timeout`,
     transport: `${idPrefix}-transport`,
     url: `${idPrefix}-url`,
   }
@@ -483,12 +462,6 @@ export function McpDialog({
                               setUrlVisible(false)
                               if (value === 'parallel') {
                                 form.setFieldValue('http_headers_text', '{}')
-                              }
-                              if (!timeoutTouched) {
-                                form.setFieldValue(
-                                  'timeout_ms',
-                                  defaultMcpTimeoutMs(value),
-                                )
                               }
                               field.handleChange(value)
                             }}
@@ -722,44 +695,6 @@ export function McpDialog({
                       </Field>
                     </div>
                   ) : null}
-                  <div className="grid min-w-0 gap-1.5 md:col-span-2">
-                    <Field label={t('mcpTimeout')} hint={t('mcpTimeoutHint')}>
-                      <div className="flex min-w-0 items-center gap-2">
-                        <form.Field name="timeout_ms">
-                          {(field) => (
-                            <Input
-                              aria-label={t('mcpTimeout')}
-                              className="w-full max-w-48 tabular-nums md:text-sm"
-                              id={ids.timeout}
-                              inputMode="numeric"
-                              max={MCP_TIMEOUT_MAX_MS}
-                              min={MCP_TIMEOUT_MIN_MS}
-                              onChange={(event) => {
-                                setTimeoutTouched(true)
-                                const raw = event.currentTarget.value
-                                field.handleChange(raw === '' ? 0 : Number(raw))
-                              }}
-                              step={1}
-                              type="number"
-                              value={
-                                Number.isFinite(field.state.value)
-                                  ? field.state.value
-                                  : ''
-                              }
-                            />
-                          )}
-                        </form.Field>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          {t('mcpTimeoutUnit')}
-                        </span>
-                      </div>
-                    </Field>
-                    {timeoutInvalid ? (
-                      <Alert density="compact" role="alert" tone="danger">
-                        {t('mcpTimeoutInvalid')}
-                      </Alert>
-                    ) : null}
-                  </div>
                 </div>
                 {values.transport === 'stdio' ? (
                   <form.Field name="environment_variables">
@@ -1047,7 +982,7 @@ export function McpDialog({
               </Button>
               <Button
                 className="text-sm [&_svg]:size-4"
-                disabled={savePending || proxyInvalid || timeoutInvalid}
+                disabled={savePending || proxyInvalid}
                 type="submit"
               >
                 {savePending ? (
