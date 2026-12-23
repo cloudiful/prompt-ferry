@@ -65,6 +65,13 @@ impl RuntimeControl {
         self.shutting_down.load(Ordering::SeqCst)
     }
 
+    pub(super) fn mcp_shutdown_signal(&self) -> crate::mcp::McpShutdownSignal {
+        crate::mcp::McpShutdownSignal::from_shared(
+            self.shutting_down.clone(),
+            self.shutdown_notify.clone(),
+        )
+    }
+
     /// Whether the worker is shutting down because it can no longer prove it
     /// owns its identity.
     ///

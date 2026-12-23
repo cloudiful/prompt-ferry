@@ -103,22 +103,24 @@ export function McpOAuthPanel({
       aria-label={t('authModeOAuth')}
       className="grid min-w-0 gap-2 rounded-md border p-3"
     >
-      <div className="flex items-center gap-2">
-        <KeyRound aria-hidden="true" className="size-4" />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <KeyRound aria-hidden="true" className="size-4 shrink-0" />
         <span className="font-medium">{t('authModeOAuth')}</span>
         {queryEnabled ? (
           <span className="text-sm text-muted-foreground">{label}</span>
         ) : null}
+        {status?.expires_at && !isUnknown ? (
+          <span className="min-w-0 break-words text-xs text-muted-foreground">
+            {t('oauthExpires')}: {new Date(status.expires_at).toLocaleString()}
+          </span>
+        ) : null}
         {statusQuery.isFetching ? (
           <LoaderCircle
             aria-label={t('loading')}
-            className="size-4 animate-spin text-muted-foreground"
+            className="size-4 shrink-0 animate-spin text-muted-foreground"
           />
         ) : null}
       </div>
-      {isShared ? (
-        <Alert density="compact">{t('oauthSharedWarning')}</Alert>
-      ) : null}
       {missing ? (
         <Alert tone="danger" density="compact">
           {t('oauthConfigMissing')}: {reason}
@@ -144,11 +146,6 @@ export function McpOAuthPanel({
             {t('oauthRetry')}
           </Button>
         </div>
-      ) : null}
-      {status?.expires_at && !isUnknown ? (
-        <p className="text-xs text-muted-foreground">
-          {t('oauthExpires')}: {new Date(status.expires_at).toLocaleString()}
-        </p>
       ) : null}
       <p className="text-xs text-muted-foreground">
         {t('oauthScopes')}: {displayScopes.join(' ')}

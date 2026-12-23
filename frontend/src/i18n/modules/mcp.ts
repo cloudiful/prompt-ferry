@@ -104,8 +104,6 @@ export const mcpMessages = {
     authModeBearer: 'Bearer',
     authModeBasic: 'Basic',
     authModeOAuth: 'OAuth',
-    oauthSharedWarning:
-      '共享授权：获准使用此服务的用户共用该上游账户的访问权限和额度。',
     oauthConnect: '连接',
     oauthReconnect: '重新连接',
     oauthDisconnect: '断开',
@@ -268,8 +266,6 @@ export const mcpMessages = {
     authModeBearer: 'Bearer',
     authModeBasic: 'Basic',
     authModeOAuth: 'OAuth',
-    oauthSharedWarning:
-      'Shared authorization: users permitted to use this service share access to this upstream account and its quota.',
     oauthConnect: 'Connect',
     oauthReconnect: 'Reconnect',
     oauthDisconnect: 'Disconnect',

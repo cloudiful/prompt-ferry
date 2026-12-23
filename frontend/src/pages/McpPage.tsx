@@ -20,6 +20,7 @@ import {
   disconnectMcpOauthMutation,
   getMcpCatalogOptions,
   getMcpCatalogQueryKey,
+  getMcpOauthStatusOptions,
   getMcpProviderUsageQueryKey,
   listMcpProvidersOptions,
   listMcpServersOptions,
@@ -43,6 +44,7 @@ import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   EMPTY_MCP_CATALOG,
+  isMcpSharedServer,
   mcpActionKey,
   mcpCatalogFromTest,
   mcpLastPageFirst,
@@ -160,16 +162,71 @@ export function McpPage() {
   })
 
   const catalogServerId = dialogServer?.server_id ?? ''
+  const dialogOAuthCanManage =
+    dialogServer != null &&
+    (isMcpSharedServer(dialogServer)
+      ? me?.is_admin === true
+      : dialogServer.scope === 'user' &&
+        me != null &&
+        dialogServer.owner_user_id === me.user_id)
+  const dialogOAuthStatusEnabled =
+    isAdmin &&
+    dialogOpen &&
+    dialogServer != null &&
+    dialogServer.auth_mode === 'oauth' &&
+    catalogServerId !== '' &&
+    dialogOAuthCanManage
+  const dialogOAuthStatusQuery = useQuery({
+    ...getMcpOauthStatusOptions({ path: { server_id: catalogServerId } }),
+    enabled: dialogOAuthStatusEnabled,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      query.state.data?.status === 'authorizing' ? 3000 : false,
+  })
+  const dialogOAuthConnected =
+    dialogOAuthStatusQuery.isSuccess &&
+    dialogOAuthStatusQuery.data != null &&
+    dialogOAuthStatusQuery.data.status === 'connected' &&
+    (dialogOAuthStatusQuery.data.reason?.trim() ?? '') === ''
+  const deferCatalogForOAuth =
+    dialogOAuthStatusEnabled &&
+    !dialogOAuthStatusQuery.isError &&
+    !dialogOAuthConnected
   const catalogEnabled =
     isAdmin &&
     dialogOpen &&
     dialogServer?.enabled === true &&
-    catalogServerId !== ''
+    catalogServerId !== '' &&
+    !deferCatalogForOAuth
   const catalogQuery = useQuery({
     ...getMcpCatalogOptions({ path: { server_id: catalogServerId } }),
     enabled: catalogEnabled,
     staleTime: Infinity,
   })
+  const oauthCatalogReady = dialogOAuthStatusEnabled && dialogOAuthConnected
+  const previousOAuthCatalogReadyRef = useRef({ serverId: '', ready: false })
+  useEffect(() => {
+    const previous = previousOAuthCatalogReadyRef.current
+    previousOAuthCatalogReadyRef.current = {
+      serverId: catalogServerId,
+      ready: oauthCatalogReady,
+    }
+    if (
+      previous.serverId !== catalogServerId ||
+      !oauthCatalogReady ||
+      previous.ready ||
+      catalogServerId === ''
+    ) {
+      return
+    }
+    const queryKey = getMcpCatalogQueryKey({
+      path: { server_id: catalogServerId },
+    })
+    if (queryClient.getQueryData(queryKey) !== undefined) {
+      void queryClient.invalidateQueries({ queryKey, exact: true })
+    }
+  }, [catalogServerId, oauthCatalogReady, queryClient])
   const toolsServerId = toolsDialogServer?.server_id ?? ''
   const toolsCatalogQuery = useQuery({
     ...getMcpCatalogOptions({ path: { server_id: toolsServerId } }),
@@ -205,8 +262,8 @@ export function McpPage() {
     if (usersQuery.error) reportApiError(usersQuery.error)
   }, [reportApiError, usersQuery.error])
   useEffect(() => {
-    if (catalogQuery.error) reportApiError(catalogQuery.error)
-  }, [catalogQuery.error, reportApiError])
+    if (catalogEnabled && catalogQuery.error) reportApiError(catalogQuery.error)
+  }, [catalogEnabled, catalogQuery.error, reportApiError])
 
   const page = serverPageQuery.data
   useEffect(() => {
