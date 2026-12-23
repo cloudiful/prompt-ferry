@@ -53,6 +53,40 @@ function clientSourceHost(clientId: string): string | null {
   return null
 }
 
+function destinationOrigin(redirectUri: string): string {
+  try {
+    const url = new URL(redirectUri)
+    if (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.origin !== 'null'
+    ) {
+      return url.origin
+    }
+  } catch {
+    return redirectUri
+  }
+  return redirectUri
+}
+
+function sameDestinationOrigin(clientId: string, redirectUri: string): boolean {
+  try {
+    const client = new URL(clientId)
+    const destination = new URL(redirectUri)
+    if (
+      client.protocol !== 'https:' ||
+      client.username ||
+      client.password ||
+      (destination.protocol !== 'http:' &&
+        destination.protocol !== 'https:')
+    ) {
+      return false
+    }
+    return client.origin !== 'null' && client.origin === destination.origin
+  } catch {
+    return false
+  }
+}
+
 function resourceName(resource: string): string | null {
   try {
     const path = new URL(resource).pathname.replace(/\/+$/, '')
@@ -316,8 +350,12 @@ function Consent({ request }: { request: string }) {
   }
   const days = Math.round(data.grant_duration_seconds / 86400)
   const sourceHost = clientSourceHost(data.grant.client_id)
-  const conciseResource =
-    resourceName(data.grant.resource) ?? t('grantAggregateResource')
+  const sourceHostRedundant = sameDestinationOrigin(
+    data.grant.client_id,
+    data.grant.redirect_uri,
+  )
+  const destination = destinationOrigin(data.grant.redirect_uri)
+  const restrictedResource = resourceName(data.grant.resource)
   const remainingSeconds = Math.floor(
     (Date.parse(data.grant.expires_at) - nowTick) / 1000,
   )
@@ -377,12 +415,11 @@ function Consent({ request }: { request: string }) {
       )}
 
       <PermissionList legend={t('grantSelectServices')}>
-        {(!allServicesAllowed || !allServices) &&
-          data.selection.services.length > 0 && (
-            <p className="text-sm text-muted-foreground">
-              {t('grantWholeServiceHint')}
-            </p>
-          )}
+        {!allServicesAllowed && data.selection.services.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {t('grantWholeServiceHint')}
+          </p>
+        )}
         {allServicesAllowed && !allServices && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <p className="text-muted-foreground">
@@ -423,7 +460,7 @@ function Consent({ request }: { request: string }) {
                 disabled={pending !== null}
                 expandLabel={t('grantExpandAllServices')}
                 expanded={allExpanded}
-                hint={t('grantAllServicesHint')}
+                hint={t('grantAllServicesConsentHint')}
                 history={
                   existingAll ? (
                     <Badge tone="neutral">{t('grantAlreadyAuthorized')}</Badge>
@@ -455,7 +492,7 @@ function Consent({ request }: { request: string }) {
       heading={t('grantTitle')}
       client={{
         name: data.grant.client_name,
-        host: sourceHost ?? undefined,
+        host: sourceHost && !sourceHostRedundant ? sourceHost : undefined,
         badge: <Badge tone="warning">{t('grantUnverified')}</Badge>,
       }}
       account={
@@ -464,16 +501,18 @@ function Consent({ request }: { request: string }) {
           {t('grantValidity', { days })}
         </>
       }
-      redirectLabel={`${t('grantCallback')}:`}
-      redirectUri={data.grant.redirect_uri}
+      redirectLabel={`${t('grantReturnTo')}:`}
+      redirectUri={destination}
       notice={
-        <>
-          {t('grantResource')}: <bdi>{conciseResource}</bdi>
-        </>
+        restrictedResource ? (
+          <>
+            {t('grantResource')}: <bdi>{restrictedResource}</bdi>
+          </>
+        ) : undefined
       }
       status={
         allServices
-          ? t('grantAllServicesStatus')
+          ? undefined
           : selectedCount === 1
             ? t('grantSelectedCountOne')
             : t('grantSelectedCount', { count: selectedCount })
@@ -488,10 +527,12 @@ function Consent({ request }: { request: string }) {
       details={
         <details className="grid gap-1 text-sm">
           <summary className="cursor-pointer font-medium">
-            {t('grantDetailsTechnical')}
+            {t('grantDetailsSummary')}
           </summary>
           <dl className="grid gap-1 whitespace-normal [overflow-wrap:anywhere]">
-            <dt className="font-medium">{t('grantResource')}</dt>
+            <dt className="font-medium">{t('grantCallback')}</dt>
+            <dd dir="ltr">{data.grant.redirect_uri}</dd>
+            <dt className="mt-1 font-medium">{t('grantResource')}</dt>
             <dd dir="ltr">{data.grant.resource}</dd>
             <dt className="mt-1 font-medium">{t('grantRequestedScope')}</dt>
             <dd dir="ltr">{data.requested_scope}</dd>

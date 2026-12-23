@@ -6,11 +6,11 @@ export const authMessages = {
     grantClient: '客户端（自报名称，未经验证）',
     grantSource: '客户端来源域',
     grantCallback: '回调地址',
+    grantReturnTo: '授权后返回',
     grantResource: '资源',
     grantTitleForClient: '{name} 请求访问 MCP',
     grantUnverified: '未验证',
     grantValidity: '有效期 {days} 天',
-    grantAggregateResource: '聚合入口',
     grantExpiringSoon: '即将到期，剩余约 {seconds} 秒。',
     grantSelectedCount: '已选 {count} 个服务',
     grantSelectedCountOne: '已选 1 个服务',
@@ -19,7 +19,7 @@ export const authMessages = {
     grantExpires: '授权到期时间',
     grantExpired: '请求已过期或无效，请从客户端重新发起授权。',
     grantError: '无法完成请求，请重试。',
-    grantApprove: '批准',
+    grantApprove: '允许',
     grantDeny: '拒绝',
     grantRevoke: '撤销授权',
     grantConfirm: '撤销后，此客户端将立即失去通过该授权访问 MCP 的权限。',
@@ -33,7 +33,7 @@ export const authMessages = {
     grantServices: '授权服务',
     grantWholeService: '整个服务',
     grantWholeServiceHint:
-      '勾选服务包含现有及未来的工具、资源和提示。工具可能读写数据。',
+      '整个服务包括现有及未来的工具。工具可能读写数据。',
     grantSpecificTools: '指定工具',
     grantToolCount: '{count} 个工具',
     grantToolCountOne: '1 个工具',
@@ -49,13 +49,13 @@ export const authMessages = {
     grantAllServices: '所有 MCP 服务',
     grantAllServicesHint:
       '包含当前及未来可访问的服务，以及其中的工具、资源和提示。工具可能读写数据。',
-    grantAllServicesStatus: '所有可访问服务（含未来新增）',
-    grantExplicitSelection: '已切换为指定服务或工具，不包含未来新增服务。',
+    grantAllServicesConsentHint:
+      '包括以后新增的服务。工具可能读写数据。',
+    grantExplicitSelection: '仅限所选服务或工具，不含未来新增。',
     grantReturnToAll: '允许所有服务',
     grantExpandAllServices: '展开当前可访问服务的选项',
     grantCollapseAllServices: '收起当前可访问服务的选项',
-    grantNoCurrentServices:
-      '当前没有可访问的服务；未来新增的可访问服务也会包含在内。',
+    grantNoCurrentServices: '当前没有可访问的服务。',
     grantAllServicesBadge: '包含未来服务',
     grantDynamicActive: '此授权覆盖所有当前及未来可访问的服务。',
     grantDynamicEditHint:
@@ -63,6 +63,7 @@ export const authMessages = {
     grantEditHint: '扩大权限需由客户端重新发起授权。',
     grantEditEmpty: '至少保留一个服务或工具。',
     grantDetailsTechnical: '技术详情',
+    grantDetailsSummary: '详情',
     grantRequestedScope: '请求范围',
     grantActualScope: '实际授权范围',
     grantRevokeSelected: '撤销所选授权',
@@ -126,11 +127,11 @@ export const authMessages = {
     grantClient: 'Client (self-reported, unverified)',
     grantSource: 'Client source domain',
     grantCallback: 'Callback URL',
+    grantReturnTo: 'Return to',
     grantResource: 'Resource',
     grantTitleForClient: '{name} requests access to MCP',
     grantUnverified: 'Unverified',
     grantValidity: 'Valid for {days} days',
-    grantAggregateResource: 'Aggregate endpoint',
     grantExpiringSoon: 'Expiring soon, about {seconds}s left.',
     grantSelectedCount: '{count} services selected',
     grantSelectedCountOne: '1 service selected',
@@ -140,7 +141,7 @@ export const authMessages = {
     grantExpired:
       'This request expired or is invalid. Start again from the client.',
     grantError: 'Could not complete the request. Please retry.',
-    grantApprove: 'Approve',
+    grantApprove: 'Allow',
     grantDeny: 'Deny',
     grantRevoke: 'Revoke access',
     grantConfirm:
@@ -155,7 +156,7 @@ export const authMessages = {
     grantServices: 'Authorized services',
     grantWholeService: 'Whole service',
     grantWholeServiceHint:
-      'Selecting a service includes its current and future tools, resources, and prompts. Tools may read or write data.',
+      'A whole service includes current and future tools. Tools may read or write data.',
     grantSpecificTools: 'Specific tools',
     grantToolCount: '{count} tools',
     grantToolCountOne: '1 tool',
@@ -172,15 +173,15 @@ export const authMessages = {
     grantAllServices: 'All MCP services',
     grantAllServicesHint:
       'Includes current and future accessible services, with their tools, resources, and prompts. Tools may read or write data.',
-    grantAllServicesStatus: 'All accessible services (including future)',
+    grantAllServicesConsentHint:
+      'Includes services added later. Tools may read or write data.',
     grantExplicitSelection:
-      'Specific services or tools are selected; future services are not included.',
+      'Limited to selected services or tools; future additions excluded.',
     grantReturnToAll: 'Allow all services',
     grantExpandAllServices: 'Expand options for currently accessible services',
     grantCollapseAllServices:
       'Collapse options for currently accessible services',
-    grantNoCurrentServices:
-      'No services are currently accessible; future accessible services will also be included.',
+    grantNoCurrentServices: 'No services are currently accessible.',
     grantAllServicesBadge: 'Includes future services',
     grantDynamicActive:
       'This grant covers all currently and future accessible services.',
@@ -190,6 +191,7 @@ export const authMessages = {
       'Expanding access requires a new authorization from the client.',
     grantEditEmpty: 'Keep at least one service or tool.',
     grantDetailsTechnical: 'Technical details',
+    grantDetailsSummary: 'Details',
     grantRequestedScope: 'Requested scope',
     grantActualScope: 'Granted scope',
     grantRevokeSelected: 'Revoke selected grants',
