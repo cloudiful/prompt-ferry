@@ -8,18 +8,27 @@ import type {
   McpProviderUsageSlot,
   McpServer,
 } from '@/generated/admin-api'
-import { getMcpProviderUsage } from '@/generated/admin-api'
-import { getMcpProviderUsageQueryKey } from '@/generated/admin-api/@tanstack/react-query.gen'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { formatNumber } from '@/format/datetime-core'
+import type { Locale } from '@/i18n'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
-import { formatUsageCount, formatUsageInstant } from '@/lib/usage-format'
+import {
+  mcpProviderUsageErrorLabel,
+  mcpProviderUsageIdentity,
+  mcpProviderUsageQueryOptions,
+  mcpProviderUsageValue,
+} from '@/lib/mcp'
+import { useSessionStore } from '@/lib/session'
+import {
+  formatUsageCount,
+  formatUsageInstant,
+  formatUsagePercent,
+} from '@/lib/usage-format'
 
 type McpProviderUsageDialogProps = {
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
@@ -28,65 +37,12 @@ type McpProviderUsageDialogProps = {
   server: McpServer | null
 }
 
-function formatProviderValue(value: number | null | undefined, locale: 'zh-CN' | 'en-US') {
-  if (value == null || !Number.isFinite(value)) return '-'
-  return formatNumber(value, locale, { maximumFractionDigits: 2 })
-}
-
-function slotErrorLabel(code: string | null | undefined, t: Translate): string {
-  switch (code) {
-    case 'timeout':
-      return t('mcpProviderUsageErrorTimeout')
-    case 'unauthorized':
-      return t('mcpProviderUsageErrorUnauthorized')
-    case 'rate_limited':
-      return t('mcpProviderUsageErrorRateLimited')
-    case 'upstream_error':
-      return t('mcpProviderUsageErrorUpstream')
-    case 'invalid_response':
-    case 'provider_rejected':
-      return t('mcpProviderUsageErrorInvalid')
-    case 'configuration_error':
-      return t('mcpProviderUsageErrorConfiguration')
-    default:
-      return t('mcpProviderUsageErrorRequest')
-  }
-}
-
 export function McpProviderUsageDialog({
   onCloseAutoFocus,
   onOpenChange,
   open,
   server,
 }: McpProviderUsageDialogProps) {
-  const { locale, t } = useLocale()
-  const timeZone = useDisplayTimeZone()
-  const serverId = server?.server_id ?? ''
-  const updatedAt = server?.updated_at ?? ''
-  const providerKind = server?.provider_kind ?? ''
-  const authMode = server?.auth_mode ?? ''
-  const enabled = open && server !== null && serverId !== ''
-  const usageQuery = useQuery({
-    queryKey: [
-      ...getMcpProviderUsageQueryKey({ path: { server_id: serverId } }),
-      updatedAt,
-      providerKind,
-      authMode,
-    ],
-    queryFn: () =>
-      getMcpProviderUsage({
-        path: { server_id: serverId },
-        throwOnError: true,
-      }),
-    enabled,
-    retry: false,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-    gcTime: 0,
-  })
-  const data = usageQuery.data
-  const fetching = enabled && usageQuery.isFetching
-
   return (
     <Dialog onOpenChange={onOpenChange} open={open && server !== null}>
       <DialogContent
@@ -94,40 +50,61 @@ export function McpProviderUsageDialog({
         className="max-h-[min(88dvh,46rem)] overflow-hidden sm:max-w-[min(calc(100vw_-_2rem),44rem)]"
         onCloseAutoFocus={onCloseAutoFocus}
       >
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle className="break-words text-base">
-            {t('mcpProviderUsageTitle')} · {server?.name}
-          </DialogTitle>
-        </DialogHeader>
-        <div
-          aria-busy={fetching}
-          className="grid min-h-0 min-w-0 gap-3 overflow-y-auto pr-1"
-        >
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <Badge className="shrink-0">{server?.provider_kind ?? 'generic'}</Badge>
-            <Button
-              className="text-sm [&_svg]:size-4"
-              disabled={!enabled || fetching}
-              onClick={() => void usageQuery.refetch()}
-              type="button"
-              variant="outline"
-            >
-              {fetching ? (
-                <LoaderCircle aria-hidden="true" className="animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              {t('mcpProviderUsageRefresh')}
-            </Button>
-          </div>
+        {open && server !== null ? (
+          <UsageDialogContent server={server} />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
 
-          {usageQuery.isError ? (
-            <Alert
-              className="flex flex-wrap items-center justify-between gap-2"
-              density="compact"
-              role="alert"
-              tone="danger"
-            >
+function UsageDialogContent({ server }: { server: McpServer }) {
+  const { locale, t } = useLocale()
+  const timeZone = useDisplayTimeZone()
+  const me = useSessionStore((state) => state.me)
+  const identity = mcpProviderUsageIdentity(me)
+  const enabled = server.server_id !== '' && identity !== null
+  const usageQuery = useQuery({
+    ...mcpProviderUsageQueryOptions(server, identity),
+    enabled,
+  })
+  const data = usageQuery.data
+  const fetching = enabled && usageQuery.isFetching
+
+  return (
+    <>
+      <DialogHeader className="min-w-0 pr-6">
+        <DialogTitle className="break-words text-base">
+          {t('mcpProviderUsageTitle')} · {server.name}
+        </DialogTitle>
+      </DialogHeader>
+      <div
+        aria-busy={fetching}
+        className="grid min-h-0 min-w-0 gap-3 overflow-y-auto pr-1"
+      >
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <Badge className="shrink-0">
+            {server.provider_kind ?? 'generic'}
+          </Badge>
+          <Button
+            className="text-sm [&_svg]:size-4"
+            disabled={!enabled || fetching}
+            onClick={() => void usageQuery.refetch()}
+            type="button"
+            variant="outline"
+          >
+            {fetching ? (
+              <LoaderCircle aria-hidden="true" className="animate-spin" />
+            ) : (
+              <RefreshCw aria-hidden="true" />
+            )}
+            {t('mcpProviderUsageRefresh')}
+          </Button>
+        </div>
+
+        {usageQuery.isError ? (
+          <Alert density="compact" role="alert" tone="danger">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <span>{t('mcpProviderUsageError')}</span>
               <Button
                 className="text-sm"
@@ -143,31 +120,30 @@ export function McpProviderUsageDialog({
                 )}
                 {t('mcpProviderUsageRetry')}
               </Button>
-            </Alert>
-          ) : enabled && usageQuery.isPending ? (
-            <div
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-              role="status"
-            >
-              <LoaderCircle
-                aria-hidden="true"
-                className="size-4 animate-spin"
-              />
-              {t('mcpProviderUsageLoading')}
             </div>
-          ) : data ? (
-            <UsageBody
-              data={data}
-              locale={locale}
-              onRetry={() => void usageQuery.refetch()}
-              refreshing={fetching}
-              t={t}
-              timeZone={timeZone.effective}
-            />
-          ) : null}
-        </div>
-      </DialogContent>
-    </Dialog>
+          </Alert>
+        ) : null}
+
+        {enabled && usageQuery.isPending ? (
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
+            <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+            {t('mcpProviderUsageLoading')}
+          </div>
+        ) : data ? (
+          <UsageBody
+            data={data}
+            locale={locale}
+            onRetry={() => void usageQuery.refetch()}
+            refreshing={fetching}
+            t={t}
+            timeZone={timeZone.effective}
+          />
+        ) : null}
+      </div>
+    </>
   )
 }
 
@@ -206,16 +182,24 @@ function UsageBody({
   timeZone,
 }: {
   data: McpProviderUsageResponse
-  locale: 'zh-CN' | 'en-US'
+  locale: Locale
   onRetry: () => void
   refreshing: boolean
   t: Translate
   timeZone: string
 }) {
-  if (data.mode === 'oauth_local') {
+  if (data.mode === 'oauth_local' || data.mode === 'local') {
+    const parallel = data.provider_kind === 'parallel'
     return (
-      <div className="grid min-w-0 gap-3" data-mcp-provider-usage-mode="oauth_local">
-        <Alert density="compact">{t('mcpProviderUsageOAuthHint')}</Alert>
+      <div
+        className="grid min-w-0 gap-3"
+        data-mcp-provider-usage-mode={data.mode}
+      >
+        <Alert density="compact">
+          {parallel
+            ? t('mcpProviderUsageParallelLocalNote')
+            : t('mcpProviderUsageLocalNote')}
+        </Alert>
         <section className="grid gap-1 rounded-md border bg-card p-3">
           <span className="text-xs text-muted-foreground">
             {t('mcpProviderUsageLocalCalls')}
@@ -230,7 +214,10 @@ function UsageBody({
   }
   if (data.mode === 'unavailable') {
     return (
-      <div className="grid min-w-0 gap-3" data-mcp-provider-usage-mode="unavailable">
+      <div
+        className="grid min-w-0 gap-3"
+        data-mcp-provider-usage-mode="unavailable"
+      >
         <Alert density="compact">{t('mcpProviderUsageUnavailable')}</Alert>
         <DashboardLink dashboardUrl={data.dashboard_url} t={t} />
       </div>
@@ -242,9 +229,13 @@ function UsageBody({
       : data.provider_kind === 'context7'
         ? t('mcpProviderUsageContext7Note')
         : null
-  const unit = data.unit ?? (data.provider_kind === 'firecrawl' ? 'credits' : 'requests')
+  const unit =
+    data.unit ?? (data.provider_kind === 'firecrawl' ? 'credits' : 'requests')
   return (
-    <div className="grid min-w-0 gap-3" data-mcp-provider-usage-mode="provider_slots">
+    <div
+      className="grid min-w-0 gap-3"
+      data-mcp-provider-usage-mode="provider_slots"
+    >
       {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
       {data.slots.length === 0 ? (
         <Alert density="compact">{t('mcpProviderUsageNoEnabledKeys')}</Alert>
@@ -269,6 +260,66 @@ function UsageBody({
   )
 }
 
+function firecrawlProgress(
+  slot: McpProviderUsageSlot,
+): { plan: number; ratio: number; remaining: number } | null {
+  const remaining = slot.remaining_credits
+  const plan = slot.plan_credits
+  if (
+    remaining == null ||
+    !Number.isFinite(remaining) ||
+    remaining < 0 ||
+    plan == null ||
+    !Number.isFinite(plan) ||
+    plan <= 0
+  ) {
+    return null
+  }
+  return {
+    plan,
+    ratio: Math.min(1, Math.max(0, remaining / plan)),
+    remaining,
+  }
+}
+
+function CreditsProgress({
+  plan,
+  ratio,
+  remaining,
+  slotLabel,
+  t,
+}: {
+  plan: number
+  ratio: number
+  remaining: number
+  slotLabel: string
+  t: Translate
+}) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">
+          {t('mcpProviderUsageRemainingShare')}
+        </span>
+        <span className="tabular-nums">{formatUsagePercent(ratio)}</span>
+      </div>
+      <div
+        aria-label={t('mcpProviderUsageProgressLabel', { label: slotLabel })}
+        aria-valuemax={plan}
+        aria-valuemin={0}
+        aria-valuenow={Math.min(remaining, plan)}
+        className="h-2 overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+      >
+        <div
+          className="h-full rounded-full bg-primary"
+          style={{ width: `${ratio * 100}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
 function UsageSlot({
   locale,
   onRetry,
@@ -278,7 +329,7 @@ function UsageSlot({
   timeZone,
   unit,
 }: {
-  locale: 'zh-CN' | 'en-US'
+  locale: Locale
   onRetry: () => void
   refreshing: boolean
   slot: McpProviderUsageSlot
@@ -286,6 +337,7 @@ function UsageSlot({
   timeZone: string
   unit: string
 }) {
+  const progress = unit === 'credits' ? firecrawlProgress(slot) : null
   return (
     <section
       className="grid min-w-0 gap-2 rounded-md border bg-card p-3"
@@ -300,70 +352,78 @@ function UsageSlot({
         </Badge>
       </div>
       {slot.status === 'ok' ? (
-        <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-          {unit === 'credits' ? (
-            <>
-              <Metric
-                label={t('mcpProviderUsageRemainingCredits')}
-                value={formatProviderValue(slot.remaining_credits, locale)}
-              />
-              <Metric
-                label={t('mcpProviderUsagePlanCredits')}
-                value={formatProviderValue(slot.plan_credits, locale)}
-              />
-            </>
-          ) : (
-            <>
-              <Metric
-                label={t('mcpProviderUsageMonthlyRequests')}
-                value={formatProviderValue(slot.requests, locale)}
-              />
-              <Metric
-                label={t('mcpProviderUsageIncludedInPlan')}
-                value={formatProviderValue(slot.included_in_plan, locale)}
-              />
-            </>
-          )}
-          <Metric
-            label={t('mcpProviderUsageResetsAt')}
-            value={
-              slot.resets_at
-                ? formatUsageInstant(slot.resets_at, locale, timeZone)
-                : '-'
-            }
-          />
-        </dl>
-      ) : (
-        <Alert
-          className="flex flex-wrap items-center justify-between gap-2"
-          density="compact"
-          role="alert"
-          tone="danger"
-        >
-          <span className="inline-flex flex-wrap items-center gap-2">
-            {slotErrorLabel(slot.error_code, t)}
-            {slot.retryable ? (
-              <span className="text-muted-foreground">
-                · {t('mcpProviderUsageSlotRetryHint')}
-              </span>
-            ) : null}
-          </span>
-          {slot.retryable ? (
-            <Button
-              className="text-sm"
-              disabled={refreshing}
-              onClick={onRetry}
-              type="button"
-              variant="outline"
-            >
-              {refreshing ? (
-                <LoaderCircle aria-hidden="true" className="animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              {t('mcpProviderUsageRetry')}
-            </Button>
+        <>
+          <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+            {unit === 'credits' ? (
+              <>
+                <Metric
+                  label={t('mcpProviderUsageRemainingCredits')}
+                  value={mcpProviderUsageValue(slot.remaining_credits, locale)}
+                />
+                <Metric
+                  label={t('mcpProviderUsagePlanCredits')}
+                  value={mcpProviderUsageValue(slot.plan_credits, locale)}
+                />
+              </>
+            ) : (
+              <>
+                <Metric
+                  label={t('mcpProviderUsageMonthlyRequests')}
+                  value={mcpProviderUsageValue(slot.requests, locale)}
+                />
+                <Metric
+                  label={t('mcpProviderUsageIncludedInPlan')}
+                  value={mcpProviderUsageValue(slot.included_in_plan, locale)}
+                />
+              </>
+            )}
+            <Metric
+              label={t('mcpProviderUsageResetsAt')}
+              value={
+                slot.resets_at
+                  ? formatUsageInstant(slot.resets_at, locale, timeZone)
+                  : '-'
+              }
+            />
+          </dl>
+          {progress ? (
+            <CreditsProgress
+              plan={progress.plan}
+              ratio={progress.ratio}
+              remaining={progress.remaining}
+              slotLabel={slot.label}
+              t={t}
+            />
           ) : null}
+        </>
+      ) : (
+        <Alert density="compact" role="alert" tone="danger">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex flex-wrap items-center gap-2">
+              {mcpProviderUsageErrorLabel(slot.error_code, t)}
+              {slot.retryable ? (
+                <span className="text-muted-foreground">
+                  · {t('mcpProviderUsageSlotRetryHint')}
+                </span>
+              ) : null}
+            </span>
+            {slot.retryable ? (
+              <Button
+                className="text-sm"
+                disabled={refreshing}
+                onClick={onRetry}
+                type="button"
+                variant="outline"
+              >
+                {refreshing ? (
+                  <LoaderCircle aria-hidden="true" className="animate-spin" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {t('mcpProviderUsageRetry')}
+              </Button>
+            ) : null}
+          </div>
         </Alert>
       )}
     </section>

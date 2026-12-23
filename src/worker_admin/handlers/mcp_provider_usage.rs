@@ -6,11 +6,13 @@ use crate::mcp::{Context7UsageClient, FirecrawlBalanceClient, ProviderBalanceErr
 
 const FIRECRAWL_DASHBOARD_URL: &str = "https://www.firecrawl.dev/app";
 const CONTEXT7_DASHBOARD_URL: &str = "https://context7.com/dashboard";
+const PARALLEL_DASHBOARD_URL: &str = "https://platform.parallel.ai/";
 
 fn dashboard_url(provider_kind: &str) -> Option<String> {
     match provider_kind {
         db::MCP_PROVIDER_FIRECRAWL => Some(FIRECRAWL_DASHBOARD_URL.to_string()),
         db::MCP_PROVIDER_CONTEXT7 => Some(CONTEXT7_DASHBOARD_URL.to_string()),
+        db::MCP_PROVIDER_PARALLEL => Some(PARALLEL_DASHBOARD_URL.to_string()),
         _ => None,
     }
 }
@@ -18,7 +20,7 @@ fn dashboard_url(provider_kind: &str) -> Option<String> {
 fn provider_unit(provider_kind: &str) -> Option<String> {
     match provider_kind {
         db::MCP_PROVIDER_FIRECRAWL => Some("credits".to_string()),
-        db::MCP_PROVIDER_CONTEXT7 => Some("requests".to_string()),
+        db::MCP_PROVIDER_CONTEXT7 | db::MCP_PROVIDER_PARALLEL => Some("requests".to_string()),
         _ => None,
     }
 }
@@ -262,6 +264,26 @@ pub(super) async fn get_mcp_provider_usage(
             updated_at: server.updated_at,
             mode: "oauth_local".to_string(),
             unit: Some("requests".to_string()),
+            slots: Vec::new(),
+            local_request_count,
+            dashboard_url: dashboard,
+        })
+        .into_response();
+    }
+
+    if provider_kind == db::MCP_PROVIDER_PARALLEL && auth_mode == db::MCP_AUTH_MODE_BEARER {
+        let local_request_count = match local_oauth_request_count(&state, &user, server_id).await {
+            Ok(count) => Some(count),
+            Err(err) => return internal(&state, err),
+        };
+        let unit = provider_unit(&provider_kind);
+        return Json(McpProviderUsageResponse {
+            server_id,
+            provider_kind,
+            auth_mode,
+            updated_at: server.updated_at,
+            mode: "local".to_string(),
+            unit,
             slots: Vec::new(),
             local_request_count,
             dashboard_url: dashboard,
