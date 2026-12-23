@@ -420,6 +420,7 @@ export type ConsentRequest = {
 };
 
 export type ConsentSelection = {
+    all_services_allowed: boolean;
     services: Array<ConsentService>;
 };
 
@@ -776,6 +777,7 @@ export type GrantCatalogResponse = {
 };
 
 export type GrantPolicy = {
+    all_services?: boolean;
     servers: Array<GrantServerSelection>;
 };
 

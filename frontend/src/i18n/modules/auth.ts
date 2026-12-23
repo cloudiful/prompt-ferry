@@ -46,6 +46,20 @@ export const authMessages = {
     grantToolsLoadFailed: '工具列表加载失败，请重试。',
     grantSelectAllCurrentTools: '全选当前工具',
     grantWholeServiceFuture: '整个服务包含现有及未来的工具、资源和提示。',
+    grantAllServices: '所有 MCP 服务',
+    grantAllServicesHint:
+      '包含当前及未来可访问的服务，以及其中的工具、资源和提示。工具可能读写数据。',
+    grantAllServicesStatus: '所有可访问服务（含未来新增）',
+    grantExplicitSelection: '已切换为指定服务或工具，不包含未来新增服务。',
+    grantReturnToAll: '允许所有服务',
+    grantExpandAllServices: '展开当前可访问服务的选项',
+    grantCollapseAllServices: '收起当前可访问服务的选项',
+    grantNoCurrentServices:
+      '当前没有可访问的服务；未来新增的可访问服务也会包含在内。',
+    grantAllServicesBadge: '包含未来服务',
+    grantDynamicActive: '此授权覆盖所有当前及未来可访问的服务。',
+    grantDynamicEditHint:
+      '保存后仅授权所选服务或工具，之后新增的服务不会自动包含。',
     grantEditHint: '扩大权限需由客户端重新发起授权。',
     grantEditEmpty: '至少保留一个服务或工具。',
     grantDetailsTechnical: '技术详情',
@@ -155,6 +169,23 @@ export const authMessages = {
     grantSelectAllCurrentTools: 'Select all current tools',
     grantWholeServiceFuture:
       'A whole service includes current and future tools, resources, and prompts.',
+    grantAllServices: 'All MCP services',
+    grantAllServicesHint:
+      'Includes current and future accessible services, with their tools, resources, and prompts. Tools may read or write data.',
+    grantAllServicesStatus: 'All accessible services (including future)',
+    grantExplicitSelection:
+      'Specific services or tools are selected; future services are not included.',
+    grantReturnToAll: 'Allow all services',
+    grantExpandAllServices: 'Expand options for currently accessible services',
+    grantCollapseAllServices:
+      'Collapse options for currently accessible services',
+    grantNoCurrentServices:
+      'No services are currently accessible; future accessible services will also be included.',
+    grantAllServicesBadge: 'Includes future services',
+    grantDynamicActive:
+      'This grant covers all currently and future accessible services.',
+    grantDynamicEditHint:
+      'Saving grants only the selected services or tools; services added later are not included automatically.',
     grantEditHint:
       'Expanding access requires a new authorization from the client.',
     grantEditEmpty: 'Keep at least one service or tool.',

@@ -14,6 +14,79 @@ export type CatalogState = {
 
 export const idleCatalog: CatalogState = { status: 'idle', tools: [] }
 
+export function GrantAllServicesRow({
+  active,
+  expanded,
+  disabled,
+  label,
+  hint,
+  history,
+  expandLabel,
+  collapseLabel,
+  onChange,
+  onToggleExpanded,
+  children,
+}: {
+  active: boolean
+  expanded: boolean
+  disabled: boolean
+  label: string
+  hint: string
+  history?: ReactNode
+  expandLabel: string
+  collapseLabel: string
+  onChange: (active: boolean) => void
+  onToggleExpanded: () => void
+  children: ReactNode
+}) {
+  const panelId = useId()
+  return (
+    <li className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2 px-3">
+        <label className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-start gap-2 py-1.5">
+          <Checkbox
+            checked={active}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.checked)}
+          />
+          <span className="grid min-w-0 gap-0.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="min-w-0 break-words font-medium">{label}</span>
+              {history}
+            </span>
+            <span className="min-w-0 break-words text-xs text-muted-foreground">
+              {hint}
+            </span>
+          </span>
+        </label>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            aria-controls={panelId}
+            aria-expanded={expanded}
+            aria-label={expanded ? collapseLabel : expandLabel}
+            className="size-10 min-h-10 min-w-10 shrink-0 p-0"
+            disabled={disabled}
+            onClick={onToggleExpanded}
+            type="button"
+            variant="ghost"
+          >
+            {expanded ? (
+              <ChevronDown aria-hidden="true" className="size-4" />
+            ) : (
+              <ChevronRight aria-hidden="true" className="size-4" />
+            )}
+          </Button>
+        </div>
+      </div>
+      {expanded && (
+        <div className="border-t px-3 py-2" id={panelId}>
+          {children}
+        </div>
+      )}
+    </li>
+  )
+}
+
 export function GrantServiceRow({
   service,
   choice,

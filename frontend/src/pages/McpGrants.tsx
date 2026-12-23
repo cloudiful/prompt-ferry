@@ -95,7 +95,23 @@ export function grantSourceHost(grant: DownstreamGrant): string | null {
 
 export function GrantPolicySummary({ grant }: { grant: DownstreamGrant }) {
   const { t } = useLocale()
-  const selections = grant.policy?.servers ?? []
+  const policy = grant.policy
+  const selections = policy?.servers ?? []
+  if (policy?.all_services) {
+    return (
+      <div className="grid min-w-0 gap-1">
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="break-words font-medium">
+            {t('grantAllServices')}
+          </span>
+          <Badge tone="warning">{t('grantAllServicesBadge')}</Badge>
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {t('grantAllServicesHint')}
+        </span>
+      </div>
+    )
+  }
   if (selections.length === 0) {
     return <span className="text-sm text-muted-foreground">—</span>
   }
@@ -149,7 +165,8 @@ export function GrantDetails({
       <dd dir="ltr">{grant.redirect_uri}</dd>
       <dt className="mt-1 font-medium">{t('grantResource')}</dt>
       <dd dir="ltr">{grant.resource}</dd>
-      {grant.policy && grant.policy.servers.length > 0 ? (
+      {grant.policy &&
+      (grant.policy.all_services || grant.policy.servers.length > 0) ? (
         <>
           <dt className="mt-1 font-medium">{t('grantServices')}</dt>
           <dd>
@@ -292,6 +309,10 @@ function GrantMenuTrigger({
 }
 
 function samePolicy(left: GrantPolicy, right: GrantPolicy): boolean {
+  const leftAll = left.all_services === true
+  const rightAll = right.all_services === true
+  if (leftAll !== rightAll) return false
+  if (leftAll) return true
   const normalize = (policy: GrantPolicy) =>
     policy.servers
       .map((selection) =>
@@ -327,14 +348,26 @@ function GrantDetailsDialog({
   const pending = action.isPending(key) || bulkPending
   const saving = action.pendingOrigin(key) === 'save'
   const editable = !!grant.policy
-  const servers = grant.policy?.servers ?? []
+  const dynamic = grant.policy?.all_services === true
+  const servers = dynamic
+    ? (grant.services ?? []).map((service) => ({
+        selection: {
+          mode: 'service' as const,
+          server_id: service.server_id,
+        },
+        name: service.name,
+      }))
+    : (grant.policy?.servers ?? []).map((selection) => ({
+        selection,
+        name: grantServiceName(grant, selection.server_id),
+      }))
   const hasWholeService = servers.some(
-    (selection) => selection.mode === 'service',
+    (service) => service.selection.mode === 'service',
   )
   const [choices, setChoices] = useState<Record<string, ServiceChoice | null>>(
     () =>
       Object.fromEntries(
-        servers.map((selection) => [
+        servers.map(({ selection }) => [
           selection.server_id,
           selection.mode === 'service'
             ? { mode: 'service' as const }
@@ -344,7 +377,7 @@ function GrantDetailsDialog({
   )
   const [catalogs, setCatalogs] = useState<Record<string, CatalogState>>(() =>
     Object.fromEntries(
-      servers.map((selection) => [
+      servers.map(({ selection }) => [
         selection.server_id,
         selection.mode === 'tools'
           ? { status: 'loaded' as const, tools: [...selection.tools] }
@@ -416,7 +449,7 @@ function GrantDetailsDialog({
   }
 
   const policy: GrantPolicy = {
-    servers: servers.flatMap<GrantServerSelection>((selection) => {
+    servers: servers.flatMap<GrantServerSelection>(({ selection }) => {
       const choice = choices[selection.server_id]
       if (!choice) return []
       if (choice.mode === 'service') {
@@ -431,10 +464,11 @@ function GrantDetailsDialog({
         },
       ]
     }),
+    all_services: false,
   }
   const unchanged = !grant.policy || samePolicy(policy, grant.policy)
   const empty = policy.servers.length === 0
-  const hasEmptyToolsRow = servers.some((selection) => {
+  const hasEmptyToolsRow = servers.some(({ selection }) => {
     const choice = choices[selection.server_id]
     return choice?.mode === 'tools' && choice.tools.length === 0
   })
@@ -492,16 +526,21 @@ function GrantDetailsDialog({
                   {source}
                 </p>
               )}
-              {hasWholeService && (
+              {dynamic && (
+                <p className="text-sm text-muted-foreground">
+                  {t('grantDynamicActive')}
+                </p>
+              )}
+              {hasWholeService && !dynamic && (
                 <p className="text-sm text-muted-foreground">
                   {t('grantWholeServiceFuture')}
                 </p>
               )}
               <p className="text-sm text-muted-foreground">
-                {t('grantEditHint')}
+                {t(dynamic ? 'grantDynamicEditHint' : 'grantEditHint')}
               </p>
               <ul className="min-w-0 divide-y overflow-hidden rounded-md border">
-                {servers.map((selection) => (
+                {servers.map(({ selection, name }) => (
                   <GrantServiceRow
                     catalog={catalogs[selection.server_id] ?? idleCatalog}
                     choice={choices[selection.server_id] ?? null}
@@ -518,10 +557,10 @@ function GrantDetailsDialog({
                     onToggleExpanded={() => toggleExpanded(selection.server_id)}
                     service={{
                       server_id: selection.server_id,
-                      name: grantServiceName(grant, selection.server_id),
+                      name,
                     }}
                     showModeActions
-                    wholeAllowed={selection.mode === 'service'}
+                    wholeAllowed={dynamic || selection.mode === 'service'}
                   />
                 ))}
               </ul>
