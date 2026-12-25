@@ -179,28 +179,6 @@ fn env_path_with(get_env: impl Fn(&str) -> Option<OsString>, key: &str) -> Optio
 }
 
 #[cfg(windows)]
-pub fn windows_service_paths() -> Result<(PathBuf, PathBuf)> {
-    let executable = env::current_exe().map_err(|error| {
-        anyhow!(error).context("failed to resolve Windows service executable path")
-    })?;
-    let install_dir = executable
-        .parent()
-        .ok_or_else(|| anyhow!("failed to resolve Windows service install directory"))?;
-    let root = install_dir.join("Data");
-    Ok((root.join("Roaming"), root.join("Local")))
-}
-
-#[cfg(windows)]
-pub fn configure_windows_service_environment() -> Result<()> {
-    let (roaming, local) = windows_service_paths()?;
-    unsafe {
-        env::set_var("APPDATA", roaming);
-        env::set_var("LOCALAPPDATA", local);
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
 fn config_root_from(get_env: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
     env_path_with(&get_env, "APPDATA")
         .or_else(|| {

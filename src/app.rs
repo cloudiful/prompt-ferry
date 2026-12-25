@@ -48,18 +48,47 @@ fn logging_layer(level: &str) -> impl Layer<Registry> + Send + Sync {
 
 pub fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    #[cfg(windows)]
-    if matches!(cli.command, Some(Command::WindowsService)) {
-        return crate::windows_service::run();
-    }
+    hide_console_window_if_background(&cli);
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
         .block_on(run_cli_with(cli))
 }
 
+fn hide_console_window_if_background(cli: &Cli) {
+    #[cfg(windows)]
+    if cli.background {
+        hide_console_window();
+    }
+    #[cfg(not(windows))]
+    let _ = cli;
+}
+
+#[cfg(windows)]
+fn hide_console_window() {
+    use std::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> *mut c_void;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+    }
+
+    const SW_HIDE: i32 = 0;
+    unsafe {
+        let hwnd = GetConsoleWindow();
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
 pub async fn run_cli() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    hide_console_window_if_background(&cli);
     run_cli_with(cli).await
 }
 
@@ -103,10 +132,6 @@ async fn run_component(command: Command) -> anyhow::Result<()> {
                 crate::maintenance::export_config::run_export_config(args).await
             }
         },
-        #[cfg(windows)]
-        Command::WindowsService => {
-            anyhow::bail!("windows service must be started by the service control manager")
-        }
     }
 }
 
