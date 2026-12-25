@@ -386,19 +386,28 @@ impl std::error::Error for NodeConfigError {}
 /// outbound target only and is independent of the local listener's TLS mode.
 pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
     let trimmed = value.trim();
-    if let Some(scheme_end) = trimmed.find("://") {
-        let after_authority = &trimmed[scheme_end + 3..];
-        let authority = after_authority
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(after_authority);
-        if let Some((path_start, _)) = authority
-            .char_indices()
-            .find(|(_, ch)| matches!(ch, '/' | '\\'))
-        {
-            if raw_peer_path_has_ambiguous_segments(&authority[path_start..]) {
-                return Err(NodeConfigError::InvalidPeerUrl);
-            }
+    let sanitized = trimmed
+        .chars()
+        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
+        .collect::<String>();
+    let scheme_end = sanitized
+        .find("://")
+        .ok_or(NodeConfigError::InvalidPeerUrl)?;
+    let scheme = &sanitized[..scheme_end];
+    if !scheme.eq_ignore_ascii_case("ws") && !scheme.eq_ignore_ascii_case("wss") {
+        return Err(NodeConfigError::InvalidPeerUrl);
+    }
+    let after_authority = &sanitized[scheme_end + 3..];
+    let authority = after_authority
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(after_authority);
+    if let Some((path_start, _)) = authority
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, '/' | '\\'))
+    {
+        if raw_peer_path_has_ambiguous_segments(&authority[path_start..]) {
+            return Err(NodeConfigError::InvalidPeerUrl);
         }
     }
     let parsed = reqwest::Url::parse(trimmed).map_err(|_| NodeConfigError::InvalidPeerUrl)?;
@@ -424,10 +433,22 @@ pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
 /// is rejected instead of silently canonicalizing to another prefix.
 fn raw_peer_path_has_ambiguous_segments(raw_path: &str) -> bool {
     raw_path.split(['/', '\\']).any(|segment| {
-        let decoded = urlencoding::decode(segment).unwrap_or_else(|_| segment.into());
-        decoded.as_ref() == "."
-            || decoded.as_ref() == ".."
-            || decoded.chars().any(|ch| ch == '/' || ch == '\\')
+        let mut decoded = segment.to_string();
+        for _ in 0..=segment.len() {
+            let next = match urlencoding::decode(&decoded) {
+                Ok(value) => value.into_owned(),
+                Err(_) => break,
+            };
+            if next == decoded {
+                break;
+            }
+            decoded = next;
+        }
+        if decoded.chars().any(|ch| ch == '/' || ch == '\\') {
+            return true;
+        }
+        let core = decoded.split(';').next().unwrap_or(&decoded);
+        core == "." || core == ".."
     })
 }
 
@@ -840,6 +861,15 @@ mod tests {
             "ws://peer-a:8787/main/%2E./other",
             "ws://peer-a:8787/main\\..\\other",
             "ws://peer-a:8787/main%2f..%2fother",
+            "ws://peer-a:8787/main/%252e%252e/other",
+            "ws://peer-a:8787/main/%252525252e%252525252e/other",
+            "ws://peer-a:8787/main/%252525252525252e%252525252525252e/other",
+            "ws://peer-a:8787/main/..;/other",
+            "ws:peer-a:8787/main/../other",
+            "ws:/peer-a:8787/main/../other",
+            "ws:\\\\peer-a:8787\\main\\..\\other",
+            "ws://peer-a:8787/main/.\t./other",
+            "ws://peer-a:8787/main/%2e\t%2e/other",
         ] {
             assert_eq!(
                 normalize_peer_url(value),
