@@ -3,7 +3,6 @@ import type { TokenPlanUsageResponse } from '@/generated/admin-api'
 import { meEndpointQuota, tokenPlanUsage } from '@/generated/admin-api'
 import {
   meEndpointQuotaQueryKey,
-  quotaInferenceQueryKey,
   tokenPlanUsageQueryKey,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import type { TokenPlanFetchState } from '@/models/endpoints/quota'
@@ -162,10 +161,6 @@ export async function refreshTokenPlanUsageBatch(
         requested: true,
         failed: true,
         cause,
-      })
-    } finally {
-      await queryClient.invalidateQueries({
-        queryKey: quotaInferenceQueryKey({ path: { endpoint_id: endpointId } }),
       })
     }
   })

@@ -59,7 +59,6 @@ pub(crate) use super::oauth::{
     __path_oauth_browser_complete, __path_oauth_browser_start, __path_oauth_clear,
     __path_oauth_device_poll, __path_oauth_device_start, __path_oauth_refresh, __path_oauth_status,
 };
-pub(crate) use super::quota_inference::__path_quota_inference;
 pub(crate) use super::quota_key_observations::{
     __path_quota_key_observation_history, __path_quota_key_observation_trend,
 };

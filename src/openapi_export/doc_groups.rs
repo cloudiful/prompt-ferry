@@ -9,10 +9,7 @@ use crate::worker_admin::openapi_paths::*;
 use crate::{
     db,
     protocol::{NodeRoutingMode, NodeRoutingWeight, RelayIpPolicy},
-    worker_admin::{
-        openai_org_usage::OpenAiOrganizationUsageResponse,
-        quota_inference::response::{Estimate, InferenceResponse, ModelRow},
-    },
+    worker_admin::openai_org_usage::OpenAiOrganizationUsageResponse,
     worker_admin_types::{
         AvailableModel, AvailableModelsResponse, BridgeStatus, CacheAlertSettings,
         CacheAlertSettingsResponse, CachedQuotaObservation, CachedQuotaResponse,
@@ -124,7 +121,6 @@ pub(super) struct IdentityApiDoc;
         test_endpoint,
         endpoint_models,
         token_plan_usage,
-        quota_inference,
         quota_key_observation_history,
         quota_key_observation_trend,
         organization_usage,
@@ -206,9 +202,6 @@ pub(super) struct IdentityApiDoc;
             SubscriptionWindowUsage,
             SubscriptionWindowAvailability,
             OpenAiOrganizationUsageResponse,
-            Estimate,
-            InferenceResponse,
-            ModelRow,
             CommandCodeBalances,
             CommandCodeWindowUsage,
             OpencodeGoWindowUsage,
