@@ -114,10 +114,19 @@ pub(super) async fn call_with_storage(
     // the rmcp session task.
     let tracker = storage.map(|storage| storage.tracker().clone());
     let is_tool_call = is_tool_call_request(&request);
-    let is_parallel_web_search = is_tool_call
+    let is_parallel_tool_call = is_tool_call
         && crate::db::canonical_mcp_provider_kind(server.provider_kind.as_deref())
             == Some(crate::db::MCP_PROVIDER_PARALLEL)
-        && request.pointer("/params/name").and_then(Value::as_str) == Some("web_search");
+        && request
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| {
+                crate::db::mcp_provider_tool_allowlist(
+                    server.provider_kind.as_deref(),
+                    server.url.as_deref(),
+                )
+                .is_some_and(|allowlist| allowlist.contains(&name))
+            });
     let call = async {
         // Basic and none transports use a single credential; bearer uses token
         // balancing with retry on 401/403/429.
@@ -136,7 +145,7 @@ pub(super) async fn call_with_storage(
                 Ok(value) => record_tool_response(
                     tracker.as_ref(),
                     is_tool_call,
-                    is_parallel_web_search,
+                    is_parallel_tool_call,
                     value,
                 ),
                 Err(error) => record_tool_failure(tracker.as_ref(), is_tool_call, error),
@@ -181,7 +190,7 @@ pub(super) async fn call_with_storage(
                     record_tool_response(
                         tracker.as_ref(),
                         is_tool_call,
-                        is_parallel_web_search,
+                        is_parallel_tool_call,
                         &value,
                     );
                     if let Some(credits) = scan_credits_used(&value) {
@@ -360,7 +369,7 @@ fn is_tool_call_request(request: &Value) -> bool {
 fn record_tool_response(
     tracker: Option<&McpCallTracker>,
     is_tool_call: bool,
-    is_parallel_web_search: bool,
+    is_parallel_tool_call: bool,
     value: &Value,
 ) {
     if !is_tool_call {
@@ -370,7 +379,7 @@ fn record_tool_response(
         return;
     };
     call_record::record_response_outcome(tracker, value);
-    if is_parallel_web_search && let Some(usage) = call_record::parse_parallel_usage(value) {
+    if is_parallel_tool_call && let Some(usage) = call_record::parse_parallel_usage(value) {
         tracker.record_provider_usage(usage);
     }
 }

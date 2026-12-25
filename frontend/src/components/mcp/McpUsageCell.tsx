@@ -5,13 +5,14 @@ import type { McpProviderUsageResponse, McpServer } from '@/generated/admin-api'
 import type { Locale } from '@/i18n'
 import { useLocale, type Translate } from '@/lib/i18n'
 import {
+  mcpLocalUsageCoverage,
   mcpProviderUsageErrorLabel,
   mcpProviderUsageIdentity,
   mcpProviderUsageQueryOptions,
   mcpProviderUsageValue,
 } from '@/lib/mcp'
 import { useSessionStore } from '@/lib/session'
-import { formatUsageCount } from '@/lib/usage-format'
+import { formatUsageCount, formatUsageUsd } from '@/lib/usage-format'
 
 function usageSummary(
   data: McpProviderUsageResponse,
@@ -19,7 +20,16 @@ function usageSummary(
   t: Translate,
 ): string {
   if (data.mode === 'oauth_local' || data.mode === 'local') {
-    return formatUsageCount(data.local_request_count, locale)
+    const count = formatUsageCount(data.local_request_count, locale)
+    if (data.provider_kind !== 'parallel') return count
+    const local = mcpLocalUsageCoverage(data)
+    const cost = formatUsageUsd(local.costUsd)
+    if (cost === '-') return count
+    const coverage =
+      local.coverage === 'empty'
+        ? ''
+        : ` · ${formatUsageCount(local.reportedCount, locale)}/${formatUsageCount(local.totalCount, locale)}`
+    return `${count} · ${cost}${coverage}`
   }
   if (data.mode === 'unavailable') {
     return t('mcpProviderUsageCellUnavailable')

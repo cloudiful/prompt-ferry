@@ -214,6 +214,29 @@ async fn local_oauth_request_count(
     Ok(page.total)
 }
 
+#[derive(sqlx::FromRow)]
+struct ParallelMcpUsage {
+    total_request_count: i64,
+    reported_request_count: i64,
+    reported_cost_usd: Option<String>,
+}
+
+async fn parallel_local_usage(
+    state: &AdminState,
+    user: &SessionUser,
+    server_id: Uuid,
+) -> anyhow::Result<ParallelMcpUsage> {
+    let usage = sqlx::query_file_as!(
+        ParallelMcpUsage,
+        "src/sql/usage/parallel_mcp_usage.sql",
+        (!user.is_admin).then_some(user.user_id),
+        server_id,
+    )
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(usage)
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/admin/mcp-servers/{server_id}/usage",
@@ -253,10 +276,25 @@ pub(super) async fn get_mcp_provider_usage(
     let dashboard = dashboard_url(&provider_kind);
 
     if auth_mode == db::MCP_AUTH_MODE_OAUTH {
-        let local_request_count = match local_oauth_request_count(&state, &user, server_id).await {
-            Ok(count) => Some(count),
-            Err(err) => return internal(&state, err),
-        };
+        let (local_request_count, local_reported_request_count, local_reported_cost_usd) =
+            if provider_kind == db::MCP_PROVIDER_PARALLEL {
+                let usage = match parallel_local_usage(&state, &user, server_id).await {
+                    Ok(usage) => usage,
+                    Err(err) => return internal(&state, err),
+                };
+                (
+                    Some(usage.total_request_count),
+                    Some(usage.reported_request_count),
+                    usage.reported_cost_usd,
+                )
+            } else {
+                let local_request_count =
+                    match local_oauth_request_count(&state, &user, server_id).await {
+                        Ok(count) => Some(count),
+                        Err(err) => return internal(&state, err),
+                    };
+                (local_request_count, None, None)
+            };
         return Json(McpProviderUsageResponse {
             server_id,
             provider_kind,
@@ -266,14 +304,16 @@ pub(super) async fn get_mcp_provider_usage(
             unit: Some("requests".to_string()),
             slots: Vec::new(),
             local_request_count,
+            local_reported_request_count,
+            local_reported_cost_usd,
             dashboard_url: dashboard,
         })
         .into_response();
     }
 
     if provider_kind == db::MCP_PROVIDER_PARALLEL && auth_mode == db::MCP_AUTH_MODE_BEARER {
-        let local_request_count = match local_oauth_request_count(&state, &user, server_id).await {
-            Ok(count) => Some(count),
+        let usage = match parallel_local_usage(&state, &user, server_id).await {
+            Ok(usage) => usage,
             Err(err) => return internal(&state, err),
         };
         let unit = provider_unit(&provider_kind);
@@ -285,7 +325,9 @@ pub(super) async fn get_mcp_provider_usage(
             mode: "local".to_string(),
             unit,
             slots: Vec::new(),
-            local_request_count,
+            local_request_count: Some(usage.total_request_count),
+            local_reported_request_count: Some(usage.reported_request_count),
+            local_reported_cost_usd: usage.reported_cost_usd,
             dashboard_url: dashboard,
         })
         .into_response();
@@ -302,6 +344,8 @@ pub(super) async fn get_mcp_provider_usage(
             unit,
             slots: Vec::new(),
             local_request_count: None,
+            local_reported_request_count: None,
+            local_reported_cost_usd: None,
             dashboard_url: dashboard,
         })
         .into_response();
@@ -322,6 +366,8 @@ pub(super) async fn get_mcp_provider_usage(
         unit,
         slots,
         local_request_count: None,
+        local_reported_request_count: None,
+        local_reported_cost_usd: None,
         dashboard_url: dashboard,
     })
     .into_response()

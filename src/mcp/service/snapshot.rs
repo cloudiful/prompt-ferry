@@ -38,8 +38,10 @@ pub(crate) async fn fetch_server_snapshot_with_storage(
                 .map(|info| info.capabilities.clone())
                 .unwrap_or_default();
             let probe_policy = catalog_probe_policy(server, &capabilities);
-            let provider_allowlist =
-                crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref());
+            let provider_allowlist = crate::db::mcp_provider_tool_allowlist(
+                server.provider_kind.as_deref(),
+                server.url.as_deref(),
+            );
             let allows_service_items =
                 crate::db::mcp_provider_allows_service_items(server.provider_kind.as_deref());
 

@@ -18,6 +18,7 @@ import type { Locale } from '@/i18n'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
 import {
+  mcpLocalUsageCoverage,
   mcpProviderUsageErrorLabel,
   mcpProviderUsageIdentity,
   mcpProviderUsageQueryOptions,
@@ -28,6 +29,7 @@ import {
   formatUsageCount,
   formatUsageInstant,
   formatUsagePercent,
+  formatUsageUsd,
 } from '@/lib/usage-format'
 
 type McpProviderUsageDialogProps = {
@@ -190,6 +192,7 @@ function UsageBody({
 }) {
   if (data.mode === 'oauth_local' || data.mode === 'local') {
     const parallel = data.provider_kind === 'parallel'
+    const localUsage = parallel ? mcpLocalUsageCoverage(data) : null
     return (
       <div
         className="grid min-w-0 gap-3"
@@ -200,14 +203,68 @@ function UsageBody({
             ? t('mcpProviderUsageParallelLocalNote')
             : t('mcpProviderUsageLocalNote')}
         </Alert>
-        <section className="grid gap-1 rounded-md border bg-card p-3">
-          <span className="text-xs text-muted-foreground">
-            {t('mcpProviderUsageLocalCalls')}
-          </span>
-          <strong className="tabular-nums">
-            {formatUsageCount(data.local_request_count, locale)}
-          </strong>
-        </section>
+        <div
+          className={
+            parallel
+              ? 'grid min-w-0 gap-2 sm:grid-cols-3'
+              : 'grid min-w-0 gap-2'
+          }
+        >
+          <section className="grid gap-1 rounded-md border bg-card p-3">
+            <span className="text-xs text-muted-foreground">
+              {t('mcpProviderUsageLocalCalls')}
+            </span>
+            <strong className="tabular-nums">
+              {formatUsageCount(data.local_request_count, locale)}
+            </strong>
+          </section>
+          {parallel && localUsage ? (
+            <>
+              <section
+                className="grid gap-1 rounded-md border bg-card p-3"
+                data-mcp-provider-usage-cost
+              >
+                <span className="text-xs text-muted-foreground">
+                  {t('mcpProviderUsageReportedCost')}
+                </span>
+                <strong className="tabular-nums">
+                  {formatUsageUsd(localUsage.costUsd)}
+                </strong>
+              </section>
+              <section
+                className="grid gap-1 rounded-md border bg-card p-3"
+                data-mcp-provider-usage-coverage={localUsage.coverage}
+              >
+                <span className="text-xs text-muted-foreground">
+                  {t('mcpProviderUsageCostCoverage')}
+                </span>
+                <strong className="tabular-nums">
+                  {localUsage.coverage === 'empty'
+                    ? '-'
+                    : `${formatUsageCount(localUsage.reportedCount, locale)} / ${formatUsageCount(localUsage.totalCount, locale)}`}
+                </strong>
+              </section>
+            </>
+          ) : null}
+        </div>
+        {parallel && localUsage ? (
+          localUsage.coverage === 'missing' ? (
+            <Alert density="compact">{t('mcpProviderUsageCostMissing')}</Alert>
+          ) : localUsage.coverage === 'partial' ? (
+            <Alert density="compact">
+              {t('mcpProviderUsageCostPartial', {
+                reported: formatUsageCount(localUsage.reportedCount, locale),
+                total: formatUsageCount(localUsage.totalCount, locale),
+              })}
+            </Alert>
+          ) : localUsage.coverage === 'complete' ? (
+            <p className="text-xs text-muted-foreground">
+              {t('mcpProviderUsageCostComplete', {
+                total: formatUsageCount(localUsage.totalCount, locale),
+              })}
+            </p>
+          ) : null
+        ) : null}
         <DashboardLink dashboardUrl={data.dashboard_url} t={t} />
       </div>
     )

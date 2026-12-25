@@ -4,6 +4,7 @@ import type { Translate } from '@/lib/i18n'
 import { formatNumber } from '@/format/datetime-core'
 import type {
   McpCatalogResponse,
+  McpProviderUsageResponse,
   McpServer,
   McpServerPageResponse,
   McpTestResponse,
@@ -21,6 +22,51 @@ export const MCP_KEY_PREFIX = 'mcp'
 export const MCP_TEST_KEY_PREFIX = 'mcptest'
 export const MCP_PROVIDER_USAGE_STALE_MS = 30_000
 export const MCP_PROVIDER_USAGE_GC_MS = 5 * 60_000
+export const MCP_PARALLEL_LEGACY_URL =
+  'https://mcp.parallel.ai/mcp?login&tools=web_search'
+
+export function isMcpParallelLegacyUrl(
+  url: string | null | undefined,
+): boolean {
+  return (url ?? '').trim() === MCP_PARALLEL_LEGACY_URL
+}
+
+export type McpLocalUsageCoverage = 'empty' | 'missing' | 'partial' | 'complete'
+
+export function mcpLocalUsageCoverage(
+  data: Pick<
+    McpProviderUsageResponse,
+    | 'local_request_count'
+    | 'local_reported_request_count'
+    | 'local_reported_cost_usd'
+  >,
+): {
+  coverage: McpLocalUsageCoverage
+  reportedCount: number
+  totalCount: number
+  costUsd: string | null
+} {
+  const rawTotal = data.local_request_count
+  const totalCount =
+    rawTotal != null && Number.isFinite(rawTotal) ? Math.max(0, rawTotal) : 0
+  const rawReported = data.local_reported_request_count
+  const reportedCount =
+    rawReported != null && Number.isFinite(rawReported)
+      ? Math.max(0, rawReported)
+      : 0
+  const costUsd = data.local_reported_cost_usd ?? null
+  let coverage: McpLocalUsageCoverage
+  if (totalCount === 0) {
+    coverage = 'empty'
+  } else if (reportedCount === 0 || costUsd == null) {
+    coverage = 'missing'
+  } else if (reportedCount < totalCount) {
+    coverage = 'partial'
+  } else {
+    coverage = 'complete'
+  }
+  return { coverage, reportedCount, totalCount, costUsd }
+}
 
 export type McpProviderUsageIdentity = {
   isAdmin: boolean

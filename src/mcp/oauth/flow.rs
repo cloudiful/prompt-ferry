@@ -188,8 +188,7 @@ impl McpOAuthService {
         }
         let fingerprint = authorize_mcp_oauth_server(server, owner_user_id)
             .map_err(|error| McpOAuthError::Disabled(error.to_string()))?;
-        let policy = McpOAuthPolicy::for_provider_kind(server.effective_provider_kind())
-            .map_err(McpOAuthError::Disabled)?;
+        let policy = McpOAuthPolicy::for_server(server).map_err(McpOAuthError::Disabled)?;
         if server.transport != MCP_OAUTH_SUPPORTED_TRANSPORT {
             return Err(McpOAuthError::Disabled(
                 "personal MCP OAuth supports only the http transport".to_string(),
@@ -354,7 +353,7 @@ impl McpOAuthService {
             .map_err(McpOAuthError::Disabled)?;
         self.validate_browser_endpoint(&metadata.authorization_endpoint)
             .await?;
-        let client_auth_method = choose_auth_method(&metadata, settings.policy)?;
+        let client_auth_method = choose_auth_method(&metadata, &settings.policy)?;
         if client_auth_method == "none" {
             constrain_public_client_metadata(&mut metadata);
         }
@@ -620,7 +619,7 @@ impl McpOAuthService {
             let captured = credential_store.take_captured().ok_or_else(|| {
                 McpOAuthError::Upstream("token exchange produced no credentials".into())
             })?;
-            validate_granted_scopes(&captured, settings.policy)?;
+            validate_granted_scopes(&captured, &settings.policy)?;
             let grant = grant(&registration, &captured)
                 .map_err(|error| McpOAuthError::Upstream(error.to_string()))?;
             self.repository
@@ -1092,7 +1091,7 @@ fn validate_callback_issuer(
 
 fn validate_granted_scopes(
     credentials: &StoredCredentials,
-    policy: McpOAuthPolicy,
+    policy: &McpOAuthPolicy,
 ) -> Result<(), McpOAuthError> {
     policy
         .validate_granted_scopes(&credentials.granted_scopes)
@@ -1144,7 +1143,7 @@ fn constrain_public_client_metadata(metadata: &mut AuthorizationMetadata) {
 
 fn choose_auth_method(
     metadata: &AuthorizationMetadata,
-    policy: McpOAuthPolicy,
+    policy: &McpOAuthPolicy,
 ) -> Result<&'static str, McpOAuthError> {
     const BASIC: &str = "client_secret_basic";
     const POST: &str = "client_secret_post";

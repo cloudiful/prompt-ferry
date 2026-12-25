@@ -883,6 +883,8 @@ export type McpProviderDescriptor = {
 export type McpProviderUsageResponse = {
     auth_mode: string;
     dashboard_url?: string | null;
+    local_reported_cost_usd?: string | null;
+    local_reported_request_count?: number | null;
     local_request_count?: number | null;
     mode: string;
     provider_kind: string;

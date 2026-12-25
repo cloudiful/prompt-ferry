@@ -32,6 +32,20 @@ pub const MCP_PROVIDER_CONTEXT7: &str = "context7";
 pub const MCP_PROVIDER_FIRECRAWL: &str = "firecrawl";
 pub const MCP_PROVIDER_PARALLEL: &str = "parallel";
 
+pub const MCP_PROVIDER_PARALLEL_FULL_URL: &str = "https://mcp.parallel.ai/mcp?login";
+pub const MCP_PROVIDER_PARALLEL_LEGACY_URL: &str =
+    "https://mcp.parallel.ai/mcp?login&tools=web_search";
+pub const MCP_PROVIDER_PARALLEL_FULL_TOOLS: &[&str] = &[
+    "web_search",
+    "web_fetch",
+    "web_decisions",
+    "image_search",
+    "find_verticals",
+    "search_vertical",
+    "web_research",
+];
+pub const MCP_PROVIDER_PARALLEL_LEGACY_TOOLS: &[&str] = &["web_search"];
+
 /// Known MCP provider ids. `generic` is the implicit preset for user-managed
 /// http/stdio servers and also acts as the explicit "clear preset" signal.
 pub const MCP_PROVIDER_KINDS: [&str; 6] = [
@@ -147,8 +161,8 @@ pub const MCP_PROVIDER_REGISTRY: [McpProviderInfo; 6] = [
     McpProviderInfo {
         id: MCP_PROVIDER_PARALLEL,
         display_name: "Parallel Fast",
-        default_url: Some("https://mcp.parallel.ai/mcp?login&tools=web_search"),
-        oauth_url: Some("https://mcp.parallel.ai/mcp?login&tools=web_search"),
+        default_url: Some(MCP_PROVIDER_PARALLEL_FULL_URL),
+        oauth_url: Some(MCP_PROVIDER_PARALLEL_FULL_URL),
         oauth_scopes: &["*"],
         auth: McpProviderAuth::Bearer,
         unit: McpProviderUnit::Requests,
@@ -313,15 +327,33 @@ pub fn effective_provider_kind(value: Option<&str>) -> &'static str {
     MCP_PROVIDER_GENERIC
 }
 
-pub fn mcp_provider_tool_allowlist(provider_kind: Option<&str>) -> Option<&'static [&'static str]> {
+pub fn is_mcp_parallel_legacy_url(url: Option<&str>) -> bool {
+    url.map(str::trim) == Some(MCP_PROVIDER_PARALLEL_LEGACY_URL)
+}
+
+pub fn is_mcp_parallel_full_url(url: Option<&str>) -> bool {
+    url.map(str::trim) == Some(MCP_PROVIDER_PARALLEL_FULL_URL)
+}
+
+pub fn is_mcp_parallel_endpoint(url: Option<&str>) -> bool {
+    is_mcp_parallel_legacy_url(url) || is_mcp_parallel_full_url(url)
+}
+
+pub fn mcp_provider_tool_allowlist(
+    provider_kind: Option<&str>,
+    url: Option<&str>,
+) -> Option<&'static [&'static str]> {
     match effective_provider_kind(provider_kind) {
-        MCP_PROVIDER_PARALLEL => Some(&["web_search"]),
+        MCP_PROVIDER_PARALLEL if is_mcp_parallel_full_url(url) => {
+            Some(MCP_PROVIDER_PARALLEL_FULL_TOOLS)
+        }
+        MCP_PROVIDER_PARALLEL => Some(MCP_PROVIDER_PARALLEL_LEGACY_TOOLS),
         _ => None,
     }
 }
 
 pub fn mcp_provider_allows_service_items(provider_kind: Option<&str>) -> bool {
-    mcp_provider_tool_allowlist(provider_kind).is_none()
+    mcp_provider_tool_allowlist(provider_kind, None).is_none()
 }
 
 pub fn is_valid_auth_mode(value: &str) -> bool {

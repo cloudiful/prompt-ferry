@@ -98,7 +98,7 @@ pub(super) async fn call_server_filtered(
 }
 
 pub(super) fn provider_allows_tool(server: &McpServer, name: &str) -> bool {
-    crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref())
+    crate::db::mcp_provider_tool_allowlist(server.provider_kind.as_deref(), server.url.as_deref())
         .is_none_or(|allowlist| allowlist.contains(&name))
 }
 
