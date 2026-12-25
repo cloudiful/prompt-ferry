@@ -434,10 +434,11 @@ pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
 fn raw_peer_path_has_ambiguous_segments(raw_path: &str) -> bool {
     raw_path.split(['/', '\\']).any(|segment| {
         let mut decoded = segment.to_string();
-        for _ in 0..4 {
-            let next = urlencoding::decode(&decoded)
-                .map(|value| value.into_owned())
-                .unwrap_or_else(|_| decoded.clone());
+        for _ in 0..=segment.len() {
+            let next = match urlencoding::decode(&decoded) {
+                Ok(value) => value.into_owned(),
+                Err(_) => break,
+            };
             if next == decoded {
                 break;
             }
@@ -861,6 +862,8 @@ mod tests {
             "ws://peer-a:8787/main\\..\\other",
             "ws://peer-a:8787/main%2f..%2fother",
             "ws://peer-a:8787/main/%252e%252e/other",
+            "ws://peer-a:8787/main/%252525252e%252525252e/other",
+            "ws://peer-a:8787/main/%252525252525252e%252525252525252e/other",
             "ws://peer-a:8787/main/..;/other",
             "ws:peer-a:8787/main/../other",
             "ws:/peer-a:8787/main/../other",
