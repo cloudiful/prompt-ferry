@@ -108,11 +108,15 @@ impl PeerTarget {
 
     /// The URL of the challenge endpoint of the peer.
     ///
-    /// The challenge travels over the same origin as the websocket link, so
-    /// the peer needs no second port and no second address.
+    /// The challenge travels over the same origin and path prefix as the
+    /// websocket link, so the peer needs no second port and no second address.
     fn challenge_url(&self) -> anyhow::Result<String> {
         let origin = crate::config::peer_http_origin(&self.url)?;
-        Ok(format!("{origin}{}", auth::CHALLENGE_PATH))
+        let prefix = self
+            .path
+            .strip_suffix(crate::config::NODE_ENDPOINT_PATH)
+            .ok_or_else(|| anyhow!("the peer path does not end with the node endpoint"))?;
+        Ok(format!("{origin}{prefix}{}", auth::CHALLENGE_PATH))
     }
 }
 
@@ -618,6 +622,12 @@ mod tests {
         let secure = PeerTarget::parse("wss://peer-b").expect("target");
         assert_eq!(secure.port, 443);
         assert!(secure.secure);
+
+        let prefixed = PeerTarget::parse("wss://xx.com:20240/main").expect("target");
+        assert_eq!(prefixed.host, "xx.com");
+        assert_eq!(prefixed.port, 20240);
+        assert_eq!(prefixed.path, "/main/_internal/node");
+        assert!(prefixed.secure);
     }
 
     #[test]
@@ -631,6 +641,11 @@ mod tests {
         assert_eq!(
             secure.challenge_url().expect("challenge url"),
             "https://peer-b/_internal/node/challenge"
+        );
+        let prefixed = PeerTarget::parse("wss://xx.com:20240/sub").expect("target");
+        assert_eq!(
+            prefixed.challenge_url().expect("challenge url"),
+            "https://xx.com:20240/sub/_internal/node/challenge"
         );
     }
 
