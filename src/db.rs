@@ -12,7 +12,6 @@ pub mod mcp_oauth;
 mod partition_maintenance;
 mod pool_wait;
 pub mod pricing;
-pub mod quota_inference;
 pub mod quota_key_observations;
 pub mod quota_snapshots;
 pub mod rekey;

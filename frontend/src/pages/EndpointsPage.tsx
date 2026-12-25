@@ -667,7 +667,6 @@ export function EndpointsPage() {
             onOpenChange={changeTokenPlanDialogOpen}
             open
             provider={tokenPlanDialogTarget.provider}
-            plan={tokenPlanDialogTarget.plan}
           />
         )
       ) : null}

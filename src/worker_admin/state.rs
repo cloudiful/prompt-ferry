@@ -19,7 +19,6 @@ use tokio::sync::{Mutex, RwLock, mpsc, watch};
 
 use super::chatgpt_quota_service::ChatGptQuotaService;
 use super::openai_org_usage_cache::OpenAiOrgUsageCache;
-use super::quota_inference_cache::QuotaInferenceCache;
 use super::token_plan_cache::TokenPlanQuotaCache;
 use crate::{
     authz::{Authorizer, ControlAction, Operation, UserAction},
@@ -36,16 +35,6 @@ use crate::{
         CacheAlertSettings, RequestContentLoggingResponse, SessionUser, UsageRetentionSettings,
     },
 };
-
-pub(crate) fn quota_inference_available(
-    provider: crate::db::EndpointProvider,
-    plan: crate::db::EndpointPlan,
-    storage_available: bool,
-) -> bool {
-    provider == crate::db::EndpointProvider::OpenAi
-        && plan == crate::db::EndpointPlan::ChatgptSubscription
-        && storage_available
-}
 
 pub(crate) struct NodeSetupAuth {
     master: [u8; 32],
@@ -487,7 +476,6 @@ pub struct AdminState {
     pub(crate) token_plan_quota: TokenPlanQuotaCache,
     /// Issue #589 P2b: display-only OpenAI organization usage cache.
     pub(crate) openai_org_usage: OpenAiOrgUsageCache,
-    pub(crate) quota_inference: QuotaInferenceCache,
     pub(crate) chatgpt_quota_service: Option<Arc<ChatGptQuotaService>>,
     pub(crate) downstream_base: String,
     /// Personal MCP OAuth backend. `None` disables personal OAuth only; no
@@ -817,7 +805,6 @@ impl AdminState {
             endpoint_model_cache: init.endpoint_model_cache,
             token_plan_quota: TokenPlanQuotaCache::default(),
             openai_org_usage: OpenAiOrgUsageCache::default(),
-            quota_inference: QuotaInferenceCache::default(),
             chatgpt_quota_service: None,
             downstream_base: String::new(),
             mcp_oauth: None,

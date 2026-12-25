@@ -549,7 +549,6 @@ mod tests {
             provider: EndpointProvider::OpenAi,
             provider_region: None,
             local_today_tokens: None,
-            quota_inference_available: None,
             keys: vec![persisted_key(Uuid::nil(), Vec::new())],
         }
     }
