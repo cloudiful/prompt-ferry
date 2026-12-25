@@ -1011,14 +1011,7 @@ async fn shutdown_signal() {
 
     #[cfg(windows)]
     {
-        if crate::windows_service::is_service_process() {
-            crate::windows_service::wait_for_shutdown().await;
-        } else {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = crate::windows_service::wait_for_shutdown() => {}
-            }
-        }
+        let _ = tokio::signal::ctrl_c().await;
     }
 
     #[cfg(not(any(unix, windows)))]

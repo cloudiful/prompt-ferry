@@ -12,6 +12,10 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
     args_conflicts_with_subcommands = true
 )]
 pub struct Cli {
+    /// Hide the console window during background logon startup.
+    #[arg(long, hide = true)]
+    pub background: bool,
+
     /// Options of the default node startup.
     #[command(flatten)]
     pub node: NodeArgs,
@@ -28,9 +32,6 @@ pub enum Command {
     Cert(CertCommand),
     #[command(subcommand)]
     Maintenance(MaintenanceCommand),
-    #[cfg(windows)]
-    #[command(name = "windows-service", hide = true)]
-    WindowsService,
 }
 
 /// Options of the default node startup.
