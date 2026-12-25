@@ -23,6 +23,15 @@ Only the bridge needs outbound access to both endpoints. Once authenticated, eac
 ]
 ```
 
+A single ingress can also distinguish peers by path prefix. A path prefix is kept on the outbound link and placed in front of the node endpoint path (`/main` becomes `/main/_internal/node`):
+
+```json
+[
+  {"url":"wss://ingress.example.org:20240/main","transport":"auto"},
+  {"url":"wss://ingress.example.org:20240/sub","transport":"http_polling"}
+]
+```
+
 For a direct WebSocket-only link, skip the bridge and use this array on the entry instead:
 
 ```json
@@ -37,7 +46,7 @@ A route can span at most **two hops (three distinct nodes)**. A loop or a fourth
 - `websocket` requires a working upgrade and a long-lived connection.
 - `http_polling` avoids upgrades when an intermediary cannot support them.
 
-Use `wss://` even for polling: the node derives HTTPS from it. Use `ws://` (HTTP) only inside a protected network. Do not include credentials, query strings or fragments. Restrict peer ingress to trusted networks and follow the [TLS guidance](../SECURITY.md).
+Use `wss://` even for polling: the node derives HTTPS from it. Use `ws://` (HTTP) only inside a protected network. Do not include credentials, query strings or fragments. A path is optional: it is treated as a prefix in front of `/_internal/node`, so `/main` reaches `/main/_internal/node`, `/main/_internal/node/challenge` and so on. Restrict peer ingress to trusted networks and follow the [TLS guidance](../SECURITY.md).
 
 ## Configure the proxy
 
@@ -47,6 +56,8 @@ The peer endpoints use the node listener (default port `8787`). Forward peer aut
 | --- | --- |
 | `/_internal/node/challenge` | GET for authentication |
 | `/_internal/node` | GET with upgrade for WebSocket; POST for HTTP polling |
+
+When a peer URL has a path prefix, prefix both paths the same way (for example `/main/_internal/node/challenge` and `/main/_internal/node`). A node still serves the unprefixed paths, so the proxy strips the prefix before forwarding, or otherwise maps `/main/_internal/node` to the node's `/_internal/node`.
 
 For `auto`, allow both transports. Match the TLS certificate to the advertised host.
 

@@ -376,13 +376,32 @@ impl std::error::Error for NodeConfigError {}
 
 /// Validate a peer URL and return it in canonical form.
 ///
-/// A peer is an absolute `ws`/`wss` URL with a host. Its path must be the node
-/// endpoint; a root or empty path is normalized to [`NODE_ENDPOINT_PATH`], and
-/// any other path, credentials, query or fragment is rejected. The scheme is a
-/// property of the outbound target only and is independent of the local
-/// listener's TLS mode.
+/// A peer is an absolute `ws`/`wss` URL with a host. Its path is normalized
+/// to a prefix plus the node endpoint: a root or empty path means no prefix,
+/// any other path is a prefix in front of the endpoint path (for example
+/// `/main` becomes `/main/_internal/node`), and a path that already ends with
+/// the endpoint path is kept as it is, so a shared reverse proxy can route
+/// several peers by path. Credentials, query, fragment, dot segments and
+/// empty interior segments are rejected. The scheme is a property of the
+/// outbound target only and is independent of the local listener's TLS mode.
 pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
-    let parsed = reqwest::Url::parse(value.trim()).map_err(|_| NodeConfigError::InvalidPeerUrl)?;
+    let trimmed = value.trim();
+    if let Some(scheme_end) = trimmed.find("://") {
+        let after_authority = &trimmed[scheme_end + 3..];
+        let authority = after_authority
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(after_authority);
+        if let Some((path_start, _)) = authority
+            .char_indices()
+            .find(|(_, ch)| matches!(ch, '/' | '\\'))
+        {
+            if raw_peer_path_has_ambiguous_segments(&authority[path_start..]) {
+                return Err(NodeConfigError::InvalidPeerUrl);
+            }
+        }
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| NodeConfigError::InvalidPeerUrl)?;
     if !matches!(parsed.scheme(), "ws" | "wss") || parsed.host_str().is_none() {
         return Err(NodeConfigError::InvalidPeerUrl);
     }
@@ -393,12 +412,43 @@ pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
         return Err(NodeConfigError::InvalidPeerUrl);
     }
     let mut canonical = parsed;
-    match canonical.path() {
-        "" | "/" => canonical.set_path(NODE_ENDPOINT_PATH),
-        NODE_ENDPOINT_PATH => {}
-        _ => return Err(NodeConfigError::InvalidPeerUrl),
-    }
+    let path = normalize_peer_path(canonical.path())?;
+    canonical.set_path(&path);
     Ok(canonical.to_string())
+}
+
+/// Whether the raw path contains a dot segment or an encoded path separator.
+///
+/// The URL parser resolves dot segments and treats backslashes as slashes for
+/// `ws`/`wss`, so the raw path is checked first: a malformed or ambiguous path
+/// is rejected instead of silently canonicalizing to another prefix.
+fn raw_peer_path_has_ambiguous_segments(raw_path: &str) -> bool {
+    raw_path.split(['/', '\\']).any(|segment| {
+        let decoded = urlencoding::decode(segment).unwrap_or_else(|_| segment.into());
+        decoded.as_ref() == "."
+            || decoded.as_ref() == ".."
+            || decoded.chars().any(|ch| ch == '/' || ch == '\\')
+    })
+}
+
+/// Normalize the path of a peer URL to a prefix plus the node endpoint path.
+fn normalize_peer_path(path: &str) -> Result<String, NodeConfigError> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(NODE_ENDPOINT_PATH.to_string());
+    }
+    let prefix = trimmed.strip_suffix(NODE_ENDPOINT_PATH).unwrap_or(trimmed);
+    if !prefix.is_empty() {
+        if !prefix.starts_with('/') {
+            return Err(NodeConfigError::InvalidPeerUrl);
+        }
+        for segment in prefix.split('/').skip(1) {
+            if segment.is_empty() || segment == "." || segment == ".." {
+                return Err(NodeConfigError::InvalidPeerUrl);
+            }
+        }
+    }
+    Ok(format!("{prefix}{NODE_ENDPOINT_PATH}"))
 }
 
 /// The HTTP origin of a peer URL.
@@ -754,6 +804,22 @@ mod tests {
             normalize_peer_url("ws://peer-a:8787/_internal/node").expect("endpoint path"),
             format!("ws://peer-a:8787{NODE_ENDPOINT_PATH}")
         );
+        assert_eq!(
+            normalize_peer_url("ws://peer-a:8787/main").expect("path prefix"),
+            "ws://peer-a:8787/main/_internal/node"
+        );
+        assert_eq!(
+            normalize_peer_url("ws://peer-a:8787/sub/").expect("path prefix with slash"),
+            "ws://peer-a:8787/sub/_internal/node"
+        );
+        assert_eq!(
+            normalize_peer_url("ws://peer-a:8787/main/_internal/node").expect("prefixed endpoint"),
+            "ws://peer-a:8787/main/_internal/node"
+        );
+        assert_eq!(
+            normalize_peer_url("wss://xx.com:20240/main").expect("port and prefix"),
+            "wss://xx.com:20240/main/_internal/node"
+        );
     }
 
     #[test]
@@ -768,7 +834,12 @@ mod tests {
             "ws://",
             "ws://peer-a:8787/_internal/node?token=abc",
             "ws://peer-a:8787/_internal/node#fragment",
-            "ws://peer-a:8787/other",
+            "ws://peer-a:8787/main/../other",
+            "ws://peer-a:8787/main//sub",
+            "ws://peer-a:8787/main/%2e%2e/other",
+            "ws://peer-a:8787/main/%2E./other",
+            "ws://peer-a:8787/main\\..\\other",
+            "ws://peer-a:8787/main%2f..%2fother",
         ] {
             assert_eq!(
                 normalize_peer_url(value),
