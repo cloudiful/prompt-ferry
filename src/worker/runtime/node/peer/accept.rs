@@ -224,7 +224,7 @@ pub(crate) async fn peer_upgrade(
     // verified, so the websocket only carries the frames of an authenticated
     // peer.
     let key = Key::new(&verified.ticket, &remote_hello);
-    let (stream, reader, writer) = Stream::new();
+    let (stream, reader, writer) = Stream::new(super::transport::peer_max_message_bytes());
     let inbound = Arc::new(Inbound {
         key,
         stream,

@@ -18,7 +18,7 @@ mod route;
 mod security;
 mod session;
 mod socket;
-mod stream;
+use peerweave::stream;
 mod topology;
 mod transport;
 mod wire;
