@@ -24,6 +24,7 @@ import type {
   AvailableModelsResponse,
 } from '@/generated/admin-api'
 import { CatalogPrice as Price } from '@/components/models/CatalogPrice'
+import { AvailableModelGroupEditor } from './AvailableModelGroupEditor'
 
 function PublicModel({ model }: { model: AvailableModel }) {
   return (
@@ -95,6 +96,7 @@ export function AvailableModelsPage() {
   const { t } = useLocale()
   const { notifyApiError } = useNotifier()
   const me = useSessionStore((state) => state.me)
+  const [editing, setEditing] = useState(false)
   const [first, setFirst] = useState(0)
   const [rows, setRows] = useStoredPageSize('available-models')
   const notifiedErrors = useRef(new WeakSet<object>())
@@ -184,12 +186,46 @@ export function AvailableModelsPage() {
     [t],
   )
 
+  const pagination = {
+    first: query.data?.first ?? first,
+    rows: query.data?.rows ?? rows,
+    total: query.data?.total ?? 0,
+    onChange: changePage,
+  }
+
+  if (me?.is_admin && editing) {
+    return (
+      <section
+        data-foundation-route-id="R-AVAILABLE-MODELS"
+        className="min-w-0"
+      >
+        <AvailableModelGroupEditor
+          key={me.user_id}
+          models={models}
+          close={() => setEditing(false)}
+          pagination={pagination}
+          loadingPage={query.isPending || (query.isError && query.isFetching)}
+          retryPage={query.isError ? refresh : undefined}
+        />
+      </section>
+    )
+  }
+
   return (
     <section
       className="grid min-w-0 max-w-full gap-3"
       data-foundation-route-id="R-AVAILABLE-MODELS"
     >
       <HeaderActions>
+        {me?.is_admin && (
+          <Button
+            variant="outline"
+            className="text-sm"
+            onClick={() => setEditing(true)}
+          >
+            {t('catalogEditGroups')}
+          </Button>
+        )}
         <Button
           className="text-sm"
           aria-label={t('refresh')}
@@ -276,11 +312,8 @@ export function AvailableModelsPage() {
         />
       </div>
       <TablePagination
-        first={query.data?.first ?? first}
-        onChange={changePage}
+        {...pagination}
         pageSizeOptions={STANDARD_PAGE_SIZE_OPTIONS}
-        rows={query.data?.rows ?? rows}
-        total={query.data?.total ?? 0}
       />
     </section>
   )

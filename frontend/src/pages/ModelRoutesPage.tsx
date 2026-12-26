@@ -31,6 +31,7 @@ import {
   updateModelRouteMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { ModelRouteDialog } from '@/components/endpoints/ModelRouteDialog'
+import { ModelGroupManagement } from './ModelCatalogDialog'
 import { ModelRouteTestResultsDialog } from '@/components/endpoints/ModelRouteTestResultsDialog'
 import { useSearchParams } from 'react-router'
 import { Pricing } from '@/components/wallet/Pricing'
@@ -557,6 +558,7 @@ export function ModelRoutesPage() {
             )}
             {t('refresh')}
           </Button>
+          {isAdmin && <ModelGroupManagement />}
           {!readOnly && (
             <Button
               ref={pricingTrigger}
