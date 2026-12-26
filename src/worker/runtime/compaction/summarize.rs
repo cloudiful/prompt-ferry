@@ -210,6 +210,7 @@ pub(super) async fn self_compact_via_upstream(
             .header("anthropic-version", "2023-06-01"),
         _ => request.bearer_auth(api_key),
     };
+    route.ensure_credential_available(services).await?;
     let attempt_feedback = feedback_factory.begin_attempt();
     let response = match request.send().await {
         Ok(response) => response,

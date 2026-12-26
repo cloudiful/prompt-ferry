@@ -457,12 +457,16 @@ impl ConfigRepository {
     pub(crate) async fn replace_endpoint_oauth_token_if_current(
         &self,
         endpoint_id: Uuid,
+        revision: Option<Uuid>,
         expected: &EndpointOAuthToken,
         token: EndpointOAuthTokenSet,
     ) -> Result<bool> {
-        if expected.contributed {
+        if expected.contributed != revision.is_some() {
+            return Ok(false);
+        }
+        if let Some(revision) = revision {
             return self
-                .change_public_oauth_if_current(endpoint_id, expected, Ok(&token))
+                .change_public_oauth_if_current(endpoint_id, revision, expected, Ok(&token))
                 .await;
         }
         use endpoint_oauth_tokens::{Column, Entity};
@@ -488,12 +492,21 @@ impl ConfigRepository {
     pub(crate) async fn invalidate_endpoint_oauth_token_if_current(
         &self,
         endpoint_id: Uuid,
+        revision: Option<Uuid>,
         expected: &EndpointOAuthToken,
         invalidated_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool> {
-        if expected.contributed {
+        if expected.contributed != revision.is_some() {
+            return Ok(false);
+        }
+        if let Some(revision) = revision {
             return self
-                .change_public_oauth_if_current(endpoint_id, expected, Err(invalidated_at))
+                .change_public_oauth_if_current(
+                    endpoint_id,
+                    revision,
+                    expected,
+                    Err(invalidated_at),
+                )
                 .await;
         }
         use endpoint_oauth_tokens::{Column, Entity};

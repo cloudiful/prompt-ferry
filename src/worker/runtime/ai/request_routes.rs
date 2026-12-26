@@ -53,7 +53,7 @@ async fn resolve_admin_route(
     request_ctx: &RequestExecutionContext,
     state: &crate::worker_admin::AdminState,
 ) -> anyhow::Result<RouteResolution> {
-    let user_id = request.user_id.unwrap_or_default();
+    let user_id = request_ctx.user_id.unwrap_or_default();
     let whitelist_enabled = state
         .model_route_whitelist_enabled
         .load(std::sync::atomic::Ordering::SeqCst);
@@ -69,7 +69,7 @@ async fn resolve_admin_route(
     if let Some(mut candidate) = candidate {
         state
             .config_repository
-            .attach_public_accounts(&mut candidate)
+            .attach_public_accounts(&mut candidate, request_ctx.user_id)
             .await?;
         let selected = select_route_for_candidate(
             services,
@@ -106,11 +106,12 @@ async fn resolve_admin_route(
         .ok_or_else(|| anyhow!("route not found"))?;
     state
         .config_repository
-        .attach_public_route_accounts(&mut route)
+        .attach_public_route_accounts(&mut route, request_ctx.user_id)
         .await?;
     state.token_plan_quota.refresh_contributions(
-        state.chatgpt_quota_service.as_ref(),
+        state,
         route.route_id,
+        request_ctx.user_id,
         route
             .api_keys
             .iter()

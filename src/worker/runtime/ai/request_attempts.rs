@@ -380,14 +380,18 @@ pub(super) async fn forward_route_request_with_probe(
                 request_ctx.request_id,
             ),
         };
+        if let Err(error) = route.ensure_credential_available(services).await {
+            return Ok(ForwardOutcome::TransportError {
+                error,
+                terminal_recorded: false,
+            });
+        }
         if route.contributor().is_some()
             && let Some(state) = services.admin_state()
         {
-            state.token_plan_quota.refresh_selected_contribution(
-                state.chatgpt_quota_service.as_ref(),
-                route,
-                false,
-            );
+            state
+                .token_plan_quota
+                .refresh_selected_contribution(state, route, false);
         } else if route.provider == db::EndpointProvider::OpenAi
             && chatgpt_auth.is_some()
             && route.endpoint_key_id.is_none()
@@ -456,7 +460,7 @@ pub(super) async fn forward_route_request_with_probe(
                     match chatgpt_backend::refresh_rejected_endpoint_token(
                         &repository,
                         &proxy_client,
-                        route.endpoint_key_id.unwrap_or(route.route_id),
+                        route.credential(),
                         &rejected_access_token,
                     )
                     .await
@@ -879,6 +883,57 @@ async fn handle_attempt_response(
     }
 }
 
+async fn retry_rule_candidate(
+    route: &db::RouteConfig,
+    request_ctx: &RequestExecutionContext,
+    services: &RuntimeServices,
+    pinned: bool,
+) -> Option<db::ModelRouteCandidate> {
+    let state = services.admin_state()?;
+    let (_, candidate) = db::resolve_model_route_with_fallback(
+        &state.pool,
+        request_ctx.user_id.unwrap_or_default(),
+        request_ctx.request_model.as_deref(),
+        false,
+    )
+    .await
+    .ok()?;
+    let mut candidate =
+        candidate.filter(|candidate| Some(candidate.rule_id) == route.model_route_rule_id)?;
+    if pinned {
+        candidate.targets.retain(|target| {
+            target.endpoint_id == route.route_id && target.upstream_model == route.upstream_model
+        });
+    }
+    state
+        .config_repository
+        .attach_public_accounts(&mut candidate, request_ctx.user_id)
+        .await
+        .ok()?;
+    Some(candidate)
+}
+
+async fn retry_direct_route(
+    route: &db::RouteConfig,
+    request_ctx: &RequestExecutionContext,
+    services: &RuntimeServices,
+) -> Option<db::RouteConfig> {
+    let mut candidate = route.clone();
+    candidate
+        .api_keys
+        .retain(|key| key.contributor_user_id.is_none());
+    candidate.api_key.clear();
+    candidate.endpoint_key_id = None;
+    candidate.endpoint_key_label = None;
+    services
+        .admin_state()?
+        .config_repository
+        .attach_public_route_accounts(&mut candidate, request_ctx.user_id)
+        .await
+        .ok()?;
+    Some(candidate)
+}
+
 /// Re-select an API key on the same endpoint after a live quota-exhaustion
 /// response, excluding the key that just failed. Returns `None` when there
 /// is no other key to rotate to or the failover budget is exhausted.
@@ -901,36 +956,15 @@ async fn next_quota_failover_route(
     if log.conversation_override_endpoint_key_id.is_some() {
         return None;
     }
-    if let Some(rule_id) = route.model_route_rule_id
-        && route
-            .api_keys
-            .iter()
-            .any(|key| key.contributor_user_id.is_some())
-    {
-        let state = services.admin_state()?;
-        let user = request.user_id?;
-        let (_, candidate) = db::resolve_model_route_with_fallback(
-            &state.pool,
-            user,
-            request_ctx.request_model.as_deref(),
-            false,
-        )
-        .await
-        .ok()?;
-        let mut candidate = candidate.filter(|candidate| candidate.rule_id == rule_id)?;
-        if log.request_previous_response_id.is_some()
-            || log.conversation_override_endpoint_id.is_some()
-        {
-            candidate.targets.retain(|target| {
-                target.endpoint_id == route.route_id
-                    && target.upstream_model == route.upstream_model
-            });
-        }
-        state
-            .config_repository
-            .attach_public_accounts(&mut candidate)
-            .await
-            .ok()?;
+    let contributed = route
+        .api_keys
+        .iter()
+        .any(|key| key.contributor_user_id.is_some());
+    if route.model_route_rule_id.is_some() && contributed {
+        let user = request_ctx.user_id?;
+        let pinned = log.request_previous_response_id.is_some()
+            || log.conversation_override_endpoint_id.is_some();
+        let candidate = retry_rule_candidate(route, request_ctx, services, pinned).await?;
         let selected = super::super::select_route_for_candidate(
             services,
             request_ctx,
@@ -959,7 +993,11 @@ async fn next_quota_failover_route(
     }
     let failed_key_id = route.endpoint_key_id;
     let failed_secret = route.api_key.as_str();
-    let mut candidate = route.clone();
+    let mut candidate = if contributed {
+        retry_direct_route(route, request_ctx, services).await?
+    } else {
+        route.clone()
+    };
     candidate.api_keys.retain(|key| {
         key.endpoint_id != route.route_id
             || (Some(key.key_id) != failed_key_id
@@ -1178,25 +1216,10 @@ async fn resolve_chatgpt_auth(
             "contributed subscriptions require official ChatGPT endpoints",
         ));
     }
-    let credential_id = route.endpoint_key_id.unwrap_or(route.route_id);
-    let token = if route.contributor().is_some() {
-        repository
-            .public_oauth_token_at(credential_id, route.quota_identity())
-            .await
-    } else {
-        repository.get_endpoint_oauth_token(credential_id).await
-    }
-    .map_err(|_| {
+    let credential = route.credential();
+    let token = credential.load(&repository).await.map_err(|_| {
         chatgpt_login_required(
             "the ChatGPT subscription credential for this endpoint could not be read",
-        )
-    })?
-    .filter(|token| {
-        token.endpoint_id == credential_id && token.contributed == route.contributor().is_some()
-    })
-    .ok_or_else(|| {
-        chatgpt_login_required(
-            "the ChatGPT subscription login for this endpoint is no longer stored",
         )
     })?;
     if token.invalidated_at.is_some() {
@@ -1217,8 +1240,7 @@ async fn resolve_chatgpt_auth(
             return Ok(Some(CodexAuth::new(token.access_token, false)));
         }
     };
-    match chatgpt_backend::refresh_expired_endpoint_token(&repository, &client, credential_id).await
-    {
+    match chatgpt_backend::refresh_expired_endpoint_token(&repository, &client, credential).await {
         Ok(tokens) => Ok(Some(CodexAuth::new(tokens.access_token, true))),
         Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(_)) => Err(chatgpt_login_invalid()),
         Err(_) => {

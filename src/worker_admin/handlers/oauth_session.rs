@@ -15,6 +15,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct PendingDeviceFlow {
     pub(super) endpoint_id: Uuid,
+    pub(super) account_login: Option<db::public_accounts::AccountLogin>,
     pub(super) device_auth_id: String,
     pub(super) user_code: String,
     pub(super) expires_at: Instant,
@@ -23,6 +24,7 @@ pub(super) struct PendingDeviceFlow {
 #[derive(Clone)]
 pub(super) struct PendingBrowserFlow {
     pub(super) endpoint_id: Uuid,
+    pub(super) account_login: Option<db::public_accounts::AccountLogin>,
     pub(super) code_verifier: String,
     pub(super) redirect_uri: String,
     pub(super) oauth_state: String,

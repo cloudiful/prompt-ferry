@@ -16,14 +16,16 @@ pub(super) fn request_model(request: &BufferedBridgeRequest) -> Option<String> {
 pub(super) async fn refresh_candidate_quota(
     services: &RuntimeServices,
     candidate: &db::ModelRouteCandidate,
+    user: Option<i64>,
 ) {
     let Some(state) = services.admin_state() else {
         return;
     };
     let now = db::worker_local_minutes_now();
     state.token_plan_quota.refresh_contributions(
-        state.chatgpt_quota_service.as_ref(),
+        state,
         candidate.rule_id,
+        user,
         candidate
             .targets
             .iter()

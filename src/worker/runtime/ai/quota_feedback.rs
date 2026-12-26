@@ -138,11 +138,9 @@ pub(in crate::worker::runtime) fn schedule_quota_refresh(
 ) {
     if route.contributor().is_some() {
         if let Some(state) = services.admin_state() {
-            state.token_plan_quota.refresh_selected_contribution(
-                state.chatgpt_quota_service.as_ref(),
-                route,
-                true,
-            );
+            state
+                .token_plan_quota
+                .refresh_selected_contribution(state, route, true);
         }
         return;
     }

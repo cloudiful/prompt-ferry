@@ -127,7 +127,7 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
 
     let request_model = request_model(request);
     let quota_cache = services.admin_state().map(|state| &state.token_plan_quota);
-    refresh_candidate_quota(services, candidate).await;
+    refresh_candidate_quota(services, candidate, request.user_id).await;
     let mut selected_with_probe = None;
     for _ in 0..quota_probe::candidate_claim_limit(candidate) {
         let Some(selected) = select_unified_candidate(

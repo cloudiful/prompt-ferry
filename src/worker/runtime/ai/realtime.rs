@@ -128,6 +128,7 @@ async fn run_realtime_session(
             .max_message_size(Some(crate::bridge_wire::BRIDGE_WS_MAX_MESSAGE_BYTES))
             .max_frame_size(Some(crate::bridge_wire::BRIDGE_WS_MAX_FRAME_BYTES)),
     );
+    route.ensure_credential_available(services).await?;
     let attempt_feedback = feedback_factory.begin_attempt();
     let (upstream_socket, _) = settle_handshake(
         connect_async_with_config(ws_request, ws_config, false).await,
@@ -257,7 +258,7 @@ async fn resolve_realtime_route(
     crate::db::RouteConfig,
     Option<crate::worker::runtime::routing::QuotaProbePermit>,
 )> {
-    let fake_request = crate::worker::runtime::request_assembly::BufferedBridgeRequest {
+    let mut fake_request = crate::worker::runtime::request_assembly::BufferedBridgeRequest {
         request_id: request.request_id.clone(),
         method: "GET".to_string(),
         path: request.path.clone(),
@@ -274,6 +275,7 @@ async fn resolve_realtime_route(
     };
     let InitializedRequest { request_ctx, .. } =
         super::request_init::initialize_request(&fake_request, services).await?;
+    fake_request.user_id = request_ctx.user_id;
     let super::request_routes::RouteResolution::Ready {
         route, quota_probe, ..
     } = resolve_route(&fake_request, config, services, &request_ctx).await?;

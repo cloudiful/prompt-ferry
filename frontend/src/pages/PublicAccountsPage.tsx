@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useSessionStore } from '@/lib/session'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@cloudiful/ui/controls'
@@ -8,15 +8,18 @@ import { DataTable } from '@/components/shared/DataTable'
 import {
   AccountTable,
   Earnings,
+  OwnerAccess,
   accountMenuButton,
   destination,
 } from '@/components/public-accounts/AccountTable'
 import {
   AccountEditor,
+  sameMembers,
   SharingWarning,
 } from '@/components/public-accounts/AccountEditor'
 import { AccountLogin } from '@/components/public-accounts/AccountLogin'
 import type {
+  ErrorEnvelope,
   PublicAccount,
   PublicAccountEndpoint,
 } from '@/generated/admin-api'
@@ -49,6 +52,13 @@ type Selection =
 
 class PoolAccessDenied extends Error {}
 
+function staleRevision(cause: unknown) {
+  return (
+    (cause as ErrorEnvelope | undefined)?.error?.code ===
+    'stale_sharing_revision'
+  )
+}
+
 const poolFetch: typeof fetch = async (...args) => {
   const response = await fetch(...args)
   if (response.status === 401 || response.status === 403)
@@ -58,7 +68,7 @@ const poolFetch: typeof fetch = async (...args) => {
 
 export function PublicAccountsPage({ admin }: { admin: boolean }) {
   const { t } = useLocale()
-  const { notifySuccess } = useNotifier()
+  const { notifyError, notifySuccess } = useNotifier()
   const client = useQueryClient()
   const pool = useQuery(
     admin
@@ -70,7 +80,11 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
     if (revoked) void useSessionStore.getState().bootstrapAuth(true)
   }, [revoked])
   const create = useMutation({ ...createPublicAccountMutation(), gcTime: 0 })
-  const update = useMutation({ ...updatePublicAccountMutation(), gcTime: 0 })
+  const update = useMutation({
+    ...updatePublicAccountMutation(),
+    gcTime: 0,
+    onError: refreshConflict,
+  })
   const remove = useMutation(deletePublicAccountMutation())
   const moderate = useMutation(moderatePublicAccountMutation())
   const accept = useMutation(setEndpointContributionsMutation())
@@ -79,7 +93,6 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
   const [error, setError] = useState('')
   const opener = useRef<HTMLElement | null>(null)
   const fallback = useRef<HTMLButtonElement>(null)
-  if (revoked) return null
   const accounts = pool.data?.accounts ?? []
   const includesDeleted =
     !admin &&
@@ -100,6 +113,41 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
       ? `contributions:${endpoint.endpoint_id}`
       : 'public-account:create'
   const pending = guard.isPending(key)
+  async function refreshConflict(cause: unknown) {
+    if (staleRevision(cause)) await refresh()
+  }
+  function checkAccess(cause?: unknown) {
+    if (!staleRevision(cause)) {
+      if (
+        !account ||
+        (action !== 'edit' && action !== 'poolResume' && action !== 'poolLogin')
+      )
+        return true
+      const latest = client
+        .getQueryData(myPublicAccountsOptions().queryKey)
+        ?.accounts.find((item) => item.account_id === account.account_id)
+      if (
+        latest &&
+        latest.sharing_revision === account.sharing_revision &&
+        latest.sharing_scope === account.sharing_scope &&
+        (latest.sharing_scope !== 'members' ||
+          sameMembers(account, latest.member_usernames))
+      )
+        return true
+    }
+    setSelection(null)
+    notifyError(t('poolAccessChanged'))
+    return false
+  }
+  const resolving = useRef<Selection | null>(null)
+  const checkRefresh = useEffectEvent(() => {
+    if (resolving.current !== selection) resolving.current = null
+    if (!pending && !revoked && !resolving.current) checkAccess()
+  })
+  useEffect(() => {
+    checkRefresh()
+  }, [pool.data, selection])
+  if (revoked) return null
   function show(next: Selection, trigger: HTMLElement | null) {
     opener.current = trigger
     setError('')
@@ -121,6 +169,7 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
     },
   }
   async function refresh() {
+    resolving.current = selection
     await Promise.all(
       [myPublicAccountsOptions(), adminPublicAccountsOptions()].map(
         ({ queryKey }) => client.invalidateQueries({ queryKey }),
@@ -131,7 +180,7 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
     write: () => Promise<PublicAccount | PublicAccountEndpoint | void>,
     login = false,
   ) {
-    if (!action) return
+    if (!action || !checkAccess()) return
     try {
       const outcome = await guard.run(
         key,
@@ -160,7 +209,15 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
         notifySuccess(t('saved'))
       }
     } catch (cause) {
-      setError(formatApiError(cause))
+      if (checkAccess(cause)) {
+        const failure = (cause as ErrorEnvelope | undefined)?.error
+        setError(
+          failure?.code === 'bad_request' &&
+            failure.message === 'invalid account members'
+            ? t('poolInvalidMembers')
+            : formatApiError(cause),
+        )
+      }
     } finally {
       create.reset()
       update.reset()
@@ -185,7 +242,13 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
         }),
       )
     return save(() =>
-      update.mutateAsync({ path, body: { enabled: action === 'poolResume' } }),
+      update.mutateAsync({
+        path,
+        body: {
+          enabled: action === 'poolResume',
+          expected_sharing_revision: account.sharing_revision,
+        },
+      }),
     )
   }
   function toggle(e: PublicAccountEndpoint) {
@@ -259,9 +322,7 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
               <Earnings data={pool.data.earnings} />
             </>
           )}
-          <p className="text-muted-foreground">
-            {t('poolBilling')} {t('poolCost')}
-          </p>
+          <p className="text-muted-foreground">{t('poolBilling')}</p>
           {pool.data && !open.length && <p>{t('poolEmpty')}</p>}
         </div>
       )}
@@ -319,6 +380,8 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
           {...dialog}
           account={account}
           refresh={refresh}
+          checkAccess={checkAccess}
+          onError={refreshConflict}
           onComplete={() => {
             setSelection(null)
             notifySuccess(t('saved'))
@@ -330,19 +393,29 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
           account={account}
           endpoints={open}
           error={error}
-          submit={async (label, api_key, selected) => {
+          submit={async (label, api_key, sharing, selected) => {
             if (account)
               await save(() =>
                 update.mutateAsync({
                   path: { account_id: account.account_id },
-                  body: { label, api_key },
+                  body: {
+                    label,
+                    api_key,
+                    expected_sharing_revision: account.sharing_revision,
+                    ...sharing,
+                  },
                 }),
               )
-            else if (selected)
+            else if (selected && sharing)
               await save(
                 () =>
                   create.mutateAsync({
-                    body: { endpoint_id: selected.endpoint_id, label, api_key },
+                    body: {
+                      endpoint_id: selected.endpoint_id,
+                      label,
+                      api_key,
+                      ...sharing,
+                    },
                   }),
                 selected.plan === 'chatgpt_subscription',
               )
@@ -367,10 +440,19 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
                 {account.endpoint_name}
               </p>
             )}
+            {action === 'poolResume' && account && (
+              <OwnerAccess account={account} />
+            )}
             {action === 'poolRemove' && <p>{t('poolDeleteWarning')}</p>}
             {(action === 'poolOpen' ||
               action === 'poolResume' ||
-              action === 'poolAllow') && <SharingWarning admin={admin} />}
+              action === 'poolAllow') && (
+              <SharingWarning
+                admin={admin}
+                scope={account?.sharing_scope}
+                plan={account?.plan ?? endpoint?.plan}
+              />
+            )}
             {error && <p role="alert">{error}</p>}
           </ConfirmDialog>
         )

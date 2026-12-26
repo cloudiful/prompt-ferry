@@ -1726,12 +1726,15 @@ export type PublicAccount = {
     endpoint_open: boolean;
     expires_at?: string | null;
     label: string;
+    member_usernames: Array<string>;
     oauth_state?: EndpointOAuthState | null;
     owner_user_id: number;
     owner_username: string;
     plan: EndpointPlan;
     provider: EndpointProvider;
     provider_region?: EndpointRegion | null;
+    sharing_revision: string;
+    sharing_scope: 'private' | 'public' | 'members';
     updated_at: string;
 };
 
@@ -1739,6 +1742,8 @@ export type PublicAccountCreate = {
     api_key?: string | null;
     endpoint_id: string;
     label: string;
+    member_usernames?: Array<string> | null;
+    sharing_scope?: 'private' | 'public' | 'members' | null;
 };
 
 export type PublicAccountEndpoint = {
@@ -1770,7 +1775,10 @@ export type PublicAccountPoolResponse = {
 export type PublicAccountUpdate = {
     api_key?: string | null;
     enabled?: boolean | null;
+    expected_sharing_revision?: string | null;
     label?: string | null;
+    member_usernames?: Array<string> | null;
+    sharing_scope?: 'private' | 'public' | 'members' | null;
 };
 
 export type QuotaKeyObservationHistoryItem = {
@@ -5595,7 +5603,9 @@ export type PublicAccountBrowserStartData = {
     path: {
         account_id: string;
     };
-    query?: never;
+    query: {
+        expected_sharing_revision: string;
+    };
     url: '/api/v1/me/public-accounts/{account_id}/oauth/browser';
 };
 
@@ -5631,7 +5641,9 @@ export type PublicAccountDeviceStartData = {
     path: {
         account_id: string;
     };
-    query?: never;
+    query: {
+        expected_sharing_revision: string;
+    };
     url: '/api/v1/me/public-accounts/{account_id}/oauth/device';
 };
 
