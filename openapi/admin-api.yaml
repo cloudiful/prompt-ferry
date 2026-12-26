@@ -3340,7 +3340,12 @@ components:
       - id
       - name
       - upstream_models
+      - tuning
       properties:
+        display_group:
+          type:
+          - string
+          - 'null'
         id:
           type: string
         name:
@@ -3349,10 +3354,30 @@ components:
           oneOf:
           - $ref: '#/components/schemas/ModelRate'
           - type: 'null'
+        tuning:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvailableModelTuning'
         upstream_models:
           type: array
           items:
             type: string
+    AvailableModelTuning:
+      type: object
+      required:
+      - upstream_model
+      properties:
+        embedding_dimensions_override:
+          type:
+          - integer
+          - 'null'
+          format: int32
+        thinking_effort_override:
+          type:
+          - string
+          - 'null'
+        upstream_model:
+          type: string
     AvailableModelsResponse:
       type: object
       required:
@@ -5750,6 +5775,10 @@ components:
       properties:
         automatic:
           type: boolean
+        display_groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelDisplayGroup'
         overrides:
           type: array
           items:
@@ -5758,6 +5787,19 @@ components:
           type: integer
           format: int32
           minimum: 0
+      additionalProperties: false
+    ModelDisplayGroup:
+      type: object
+      required:
+      - name
+      - model_ids
+      properties:
+        model_ids:
+          type: array
+          items:
+            type: string
+        name:
+          type: string
       additionalProperties: false
     ModelEndpointRule:
       type: object

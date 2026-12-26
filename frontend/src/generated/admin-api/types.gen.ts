@@ -21,10 +21,18 @@ export type AppliedReplacementSchema = {
 };
 
 export type AvailableModel = {
+    display_group?: string | null;
     id: string;
     name: string;
     rate?: ModelRate | null;
+    tuning: Array<AvailableModelTuning>;
     upstream_models: Array<string>;
+};
+
+export type AvailableModelTuning = {
+    embedding_dimensions_override?: number | null;
+    thinking_effort_override?: string | null;
+    upstream_model: string;
 };
 
 export type AvailableModelsResponse = {
@@ -1041,8 +1049,14 @@ export type ModelCatalogOverride = {
 
 export type ModelCatalogSettings = {
     automatic: boolean;
+    display_groups?: Array<ModelDisplayGroup>;
     overrides: Array<ModelCatalogOverride>;
     version: number;
+};
+
+export type ModelDisplayGroup = {
+    model_ids: Array<string>;
+    name: string;
 };
 
 export type ModelEndpointRule = {

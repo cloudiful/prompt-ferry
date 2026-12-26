@@ -325,16 +325,42 @@ async fn available_models(state: &AdminState, user_id: i64) -> anyhow::Result<Ve
             ids.extend(snapshot.model_ids().map(str::to_owned));
         }
     }
+    let catalog = state
+        .config_repository
+        .get_json_setting::<ModelCatalogSettings>(ModelCatalogSettings::KEY)
+        .await?
+        .unwrap_or_default();
+    let groups: HashMap<_, _> = catalog
+        .display_groups
+        .iter()
+        .flatten()
+        .flat_map(|group| group.model_ids.iter().map(|id| (id, &group.name)))
+        .enumerate()
+        .map(|(rank, (id, name))| (id, (rank, name)))
+        .collect();
     let mut models = Vec::new();
     for id in ids.into_iter().filter(|id| !id.contains('*')) {
         let mut upstream_models = Vec::new();
+        let mut tuning = Vec::new();
         if let Some(rule) = db::winning_model_route(&candidates, &id) {
             let mut seen = HashSet::new();
+            let mut variants = HashSet::new();
             for target in &rule.targets {
                 if visible.contains(&target.endpoint_id) {
                     let name = target.upstream_model.as_deref().unwrap_or(&id);
                     if seen.insert(name) {
                         upstream_models.push(name.to_string());
+                    }
+                    if variants.insert((
+                        name,
+                        &target.thinking_effort_override,
+                        target.embedding_dimensions_override,
+                    )) {
+                        tuning.push(AvailableModelTuning {
+                            upstream_model: name.to_owned(),
+                            thinking_effort_override: target.thinking_effort_override.clone(),
+                            embedding_dimensions_override: target.embedding_dimensions_override,
+                        });
                     }
                 }
             }
@@ -344,11 +370,14 @@ async fn available_models(state: &AdminState, user_id: i64) -> anyhow::Result<Ve
         if !upstream_models.is_empty() {
             models.push(AvailableModel {
                 name: id.clone(),
+                display_group: groups.get(&id).map(|(_, name)| (*name).clone()),
                 id,
                 upstream_models,
+                tuning,
                 rate: None,
             });
         }
     }
+    models.sort_by_key(|model| groups.get(&model.id).map_or(usize::MAX, |(rank, _)| *rank));
     Ok(models)
 }

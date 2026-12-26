@@ -9,6 +9,26 @@ pub struct ModelCatalogSettings {
     pub version: u32,
     pub automatic: bool,
     pub overrides: Vec<ModelCatalogOverride>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "display_groups"
+    )]
+    #[schema(value_type = Vec<ModelDisplayGroup>, required = false)]
+    pub display_groups: Option<Vec<ModelDisplayGroup>>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelDisplayGroup {
+    pub name: String,
+    pub model_ids: Vec<String>,
+}
+
+fn display_groups<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<ModelDisplayGroup>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -44,6 +64,7 @@ impl Default for ModelCatalogSettings {
             version: 0,
             automatic: true,
             overrides: Vec::new(),
+            display_groups: None,
         }
     }
 }
@@ -56,11 +77,29 @@ impl ModelCatalogSettings {
         {
             return Err("catalog exceeds 512 entries or 256 KiB");
         }
+        let valid = |v: &str| {
+            !v.is_empty() && v.len() <= 256 && v.trim() == v && !v.contains(char::is_control)
+        };
+        let mut names = HashSet::new();
+        let mut grouped = HashSet::new();
+        for group in self.display_groups.iter().flatten() {
+            if !valid(&group.name) || !names.insert(&group.name) {
+                return Err("invalid or duplicate display group name");
+            }
+            if group.model_ids.is_empty() {
+                return Err("display group requires at least one model ID");
+            }
+            for id in &group.model_ids {
+                if !valid(id) || id.contains('*') || !grouped.insert(id) {
+                    return Err("invalid or duplicate display group model ID");
+                }
+            }
+            if grouped.len() > 512 {
+                return Err("display groups exceed 512 model IDs");
+            }
+        }
         let mut ids = HashSet::new();
         for item in &self.overrides {
-            let valid = |v: &str| {
-                !v.is_empty() && v.len() <= 256 && v.trim() == v && !v.contains(char::is_control)
-            };
             if !valid(&item.id)
                 || item.id.contains('*')
                 || !ids.insert(&item.id)

@@ -114,9 +114,6 @@ pub(super) async fn set_model_catalog(
         );
     };
     body.version = version;
-    if let Err(msg) = body.validate() {
-        return bad_request(msg);
-    }
     let old = match state
         .config_repository
         .get_json_setting::<serde_json::Value>(ModelCatalogSettings::KEY)
@@ -136,6 +133,24 @@ pub(super) async fn set_model_catalog(
         expected == 0 || v["version"].as_u64() != Some(expected.into())
     }) {
         return conflict();
+    }
+    if body.display_groups.is_none()
+        && let Some(groups) = old.as_ref().and_then(|v| v.get("display_groups"))
+    {
+        body.display_groups = match serde_json::from_value(groups.clone()) {
+            Ok(groups) => Some(groups),
+            Err(err) => return internal(&state, err),
+        };
+    }
+    body.display_groups = body.display_groups.filter(|groups| !groups.is_empty());
+    for group in body.display_groups.iter_mut().flatten() {
+        group.name = group.name.trim().to_owned();
+        for id in &mut group.model_ids {
+            *id = id.trim().to_owned();
+        }
+    }
+    if let Err(msg) = body.validate() {
+        return bad_request(msg);
     }
     let next = match serde_json::to_value(&body) {
         Ok(v) => v,
