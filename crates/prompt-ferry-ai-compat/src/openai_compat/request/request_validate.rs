@@ -257,42 +257,32 @@ fn reject_text_config(object: &Map<String, Value>) -> Result<(), CompatError> {
     }
 }
 
-fn reject_stateless_reasoning_config(object: &Map<String, Value>) -> Result<(), CompatError> {
-    let Some(reasoning) = object.get("reasoning") else {
-        return Ok(());
-    };
-    let reasoning_object = reasoning.as_object().ok_or_else(|| {
+fn validate_reasoning_effort(reasoning: &Value) -> Result<&Map<String, Value>, CompatError> {
+    let object = reasoning.as_object().ok_or_else(|| {
         CompatError::new(
             StatusCode::BAD_REQUEST,
             "unsupported_feature",
             "responses reasoning config must be an object for chat-native endpoints",
         )
     })?;
-
-    let allowed_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-    if let Some(effort) = reasoning_object
+    if object
         .get("effort")
-        .filter(|value| has_meaningful_value(value))
+        .is_some_and(|value| has_meaningful_value(value) && !value.is_string())
     {
-        let effort = effort.as_str().map(str::trim).filter(|value| !value.is_empty()).ok_or_else(
-            || {
-                CompatError::new(
-                    StatusCode::BAD_REQUEST,
-                    "unsupported_feature",
-                    "responses reasoning.effort must be a non-empty string for chat-native endpoints",
-                )
-            },
-        )?;
-        if !allowed_efforts.contains(&effort) {
-            return Err(CompatError::new(
-                StatusCode::BAD_REQUEST,
-                "unsupported_feature",
-                format!(
-                    "responses reasoning.effort `{effort}` is not supported for chat-native endpoints"
-                ),
-            ));
-        }
+        return Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_feature",
+            "responses reasoning.effort must be a non-empty string for chat-native endpoints",
+        ));
     }
+    Ok(object)
+}
+
+fn reject_stateless_reasoning_config(object: &Map<String, Value>) -> Result<(), CompatError> {
+    let Some(reasoning) = object.get("reasoning") else {
+        return Ok(());
+    };
+    let reasoning_object = validate_reasoning_effort(reasoning)?;
 
     // Stateless direct path accepts `reasoning.summary="auto"` and drops it
     // (no encrypted content is echoed back). Any other summary value stays rejected.
@@ -336,38 +326,7 @@ fn reject_reasoning_config(object: &Map<String, Value>) -> Result<(), CompatErro
     let Some(reasoning) = object.get("reasoning") else {
         return Ok(());
     };
-    let reasoning_object = reasoning.as_object().ok_or_else(|| {
-        CompatError::new(
-            StatusCode::BAD_REQUEST,
-            "unsupported_feature",
-            "responses reasoning config must be an object for chat-native endpoints",
-        )
-    })?;
-
-    let allowed_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-    if let Some(effort) = reasoning_object
-        .get("effort")
-        .filter(|value| has_meaningful_value(value))
-    {
-        let effort = effort.as_str().map(str::trim).filter(|value| !value.is_empty()).ok_or_else(
-            || {
-                CompatError::new(
-                    StatusCode::BAD_REQUEST,
-                    "unsupported_feature",
-                    "responses reasoning.effort must be a non-empty string for chat-native endpoints",
-                )
-            },
-        )?;
-        if !allowed_efforts.contains(&effort) {
-            return Err(CompatError::new(
-                StatusCode::BAD_REQUEST,
-                "unsupported_feature",
-                format!(
-                    "responses reasoning.effort `{effort}` is not supported for chat-native endpoints"
-                ),
-            ));
-        }
-    }
+    let reasoning_object = validate_reasoning_effort(reasoning)?;
 
     reject_unknown_fields(
         reasoning_object,
