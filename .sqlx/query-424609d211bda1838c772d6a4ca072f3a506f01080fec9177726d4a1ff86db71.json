@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH pending AS MATERIALIZED (\n    SELECT user_id, request_id, updated_at, created_at\n    FROM wallet_requests r\n    WHERE state = 'held'\n      AND (updated_at, request_id) > (COALESCE($1::timestamptz, '-infinity'), $2)\n      AND updated_at < greatest($3::timestamptz, now() - interval '24 hours')\n      AND NOT EXISTS (\n          SELECT 1 FROM request_record_leases l\n          WHERE l.request_id = r.request_id AND l.lease_expires_at > now()\n      )\n    ORDER BY updated_at, request_id\n    LIMIT 100\n)\nSELECT user_id AS \"user_id!\", request_id AS \"request_id!\", updated_at AS \"updated_at!\",\n       (updated_at < now() - interval '24 hours' OR EXISTS (\n           SELECT 1 FROM request_records rr\n           WHERE rr.request_id = p.request_id AND rr.event_kind = 'request'\n             AND rr.created_at BETWEEN p.created_at - interval '24 hours' AND p.created_at + interval '24 hours'\n             AND rr.request_state = 'aborted' AND rr.user_id = p.user_id\n             AND rr.abort_reason IN ('valkey_lease_missing', 'worker_lease_expired')\n             AND rr.abort_response_started IS NULL AND rr.ok IS FALSE AND rr.status IS NULL\n             AND rr.duration_ms IS NULL AND rr.input_tokens IS NULL AND rr.output_tokens IS NULL\n             AND rr.total_tokens IS NULL AND rr.cached_tokens IS NULL\n             AND rr.cache_read_tokens IS NULL AND rr.cache_write_tokens IS NULL\n       )) AS \"candidate!\"\nFROM pending p\nORDER BY updated_at, request_id\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "wallet_requests",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "request_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "wallet_requests",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "updated_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "wallet_requests",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "candidate!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "424609d211bda1838c772d6a4ca072f3a506f01080fec9177726d4a1ff86db71"
+}

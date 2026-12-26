@@ -126,29 +126,7 @@ pub async fn abort_stale_request_records(pool: &PgPool) -> Result<u64> {
     )
     .fetch_all(&mut *connection)
     .await?;
-    let mut affected = 0;
-    for identity in identities {
-        let mut tx = sqlx::Connection::begin(&mut *connection).await?;
-        let active = sqlx::query_file_scalar!(
-            "src/sql/usage/lock_active_request_record.sql",
-            identity.request_id,
-            identity.created_at,
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        if active.is_some() {
-            affected += sqlx::query_file!(
-                "src/sql/usage/abort_stale_request_records.sql",
-                identity.request_id,
-                identity.created_at,
-            )
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        }
-        tx.commit().await?;
-    }
-    Ok(affected)
+    abort_leased_requests(&mut connection, &identities, LeaseFailure::Expired).await
 }
 
 pub async fn list_active_request_record_ids(pool: &PgPool) -> Result<Vec<RequestRecordIdentity>> {
@@ -164,21 +142,68 @@ pub async fn list_active_request_record_ids(pool: &PgPool) -> Result<Vec<Request
 pub async fn abort_request_records_by_ids(
     pool: &PgPool,
     identities: &[RequestRecordIdentity],
+    boundary: Option<DateTime<Utc>>,
+    lease_seconds: i64,
 ) -> Result<u64> {
     if identities.is_empty() {
         return Ok(0);
     }
     let mut connection = crate::db::pool_wait::acquire(pool, "lease_reconcile").await?;
+    abort_leased_requests(
+        &mut connection,
+        identities,
+        LeaseFailure::ValkeyMissing {
+            boundary,
+            lease_seconds,
+        },
+    )
+    .await
+}
+
+enum LeaseFailure {
+    Expired,
+    ValkeyMissing {
+        boundary: Option<DateTime<Utc>>,
+        lease_seconds: i64,
+    },
+}
+
+async fn abort_leased_requests(
+    connection: &mut sqlx::PgConnection,
+    identities: &[RequestRecordIdentity],
+    failure: LeaseFailure,
+) -> Result<u64> {
     let mut affected = 0;
     for identity in identities {
-        affected += sqlx::query_file!(
-            "src/sql/usage/abort_request_records_by_ids.sql",
+        let mut tx = sqlx::Connection::begin(&mut *connection).await?;
+        let active = sqlx::query_file_scalar!(
+            "src/sql/usage/lock_active_request_record.sql",
             identity.request_id,
             identity.created_at,
         )
-        .execute(&mut *connection)
-        .await?
-        .rows_affected();
+        .fetch_optional(&mut *tx)
+        .await?;
+        if active.is_some() {
+            let query = match failure {
+                LeaseFailure::Expired => sqlx::query_file!(
+                    "src/sql/usage/abort_stale_request_records.sql",
+                    identity.request_id,
+                    identity.created_at,
+                ),
+                LeaseFailure::ValkeyMissing {
+                    boundary,
+                    lease_seconds,
+                } => sqlx::query_file!(
+                    "src/sql/usage/abort_request_records_by_ids.sql",
+                    identity.request_id,
+                    identity.created_at,
+                    boundary,
+                    lease_seconds,
+                ),
+            };
+            affected += query.execute(&mut *tx).await?.rows_affected();
+        }
+        tx.commit().await?;
     }
     Ok(affected)
 }

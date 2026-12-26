@@ -1,4 +1,4 @@
-use super::{PgPool, Result, Uuid, lock};
+use super::{DateTime, LockedWallet, PgPool, Postgres, Result, Transaction, Utc, Uuid, lock};
 use crate::{
     db::pricing::{self, Price, Rates},
     usage::TokenUsage,
@@ -157,10 +157,7 @@ pub async fn finish(
         }
         None => (lock(&mut tx, user).await?, None),
     };
-    wallet.reserved -= row.hold;
-    sqlx::query_file!("src/sql/wallet/reserve.sql", user, wallet.reserved)
-        .execute(&mut *tx)
-        .await?;
+    unreserve(&mut tx, &mut wallet, row.hold).await?;
     if let Some(charge) = charge {
         let limit = wallet
             .balance
@@ -191,13 +188,103 @@ pub async fn finish(
     Ok(())
 }
 
-pub async fn expire(pool: &PgPool) -> Result<()> {
-    let mut first_error = None;
-    for row in sqlx::query_file!("src/sql/wallet/stale.sql")
-        .fetch_all(pool)
+async fn unreserve(
+    tx: &mut Transaction<'_, Postgres>,
+    wallet: &mut LockedWallet,
+    hold: i64,
+) -> Result<()> {
+    wallet.reserved -= hold;
+    sqlx::query_file!(
+        "src/sql/wallet/reserve.sql",
+        wallet.user_id,
+        wallet.reserved
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn execution_boundary(pool: &PgPool) -> Result<DateTime<Utc>> {
+    Ok(sqlx::query_file_scalar!(
+        "src/sql/wallet/execution_boundary.sql",
+        crate::db::gate::SESSION_BARRIER_KEY
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn recover(
+    pool: &PgPool,
+    request_id: Uuid,
+    user: i64,
+    updated_at: DateTime<Utc>,
+    boundary: Option<DateTime<Utc>>,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let Some(row) = sqlx::query_file!(
+        "src/sql/wallet/lock_stale.sql",
+        request_id,
+        user,
+        updated_at
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    let records = if boundary.is_some_and(|cutoff| row.created_at < cutoff && updated_at < cutoff) {
+        sqlx::query_file!(
+            "src/sql/wallet/recovery.sql",
+            request_id,
+            row.created_at - chrono::Duration::hours(24),
+            row.created_at + chrono::Duration::hours(24),
+            user
+        )
+        .fetch_all(&mut *tx)
         .await?
+    } else {
+        Vec::new()
+    };
+    let (state, reason) = if let [record] = records.as_slice()
+        && let Some(reason) = record.reason.as_deref()
     {
-        if let Err(error) = finish(pool, row.request_id, row.user_id, None).await {
+        ("released", reason)
+    } else if row.expired {
+        ("review", "expired")
+    } else {
+        return Ok(());
+    };
+    let detail = json!({"price":row.price,"reason":reason});
+    let mut wallet = lock(&mut tx, user).await?;
+    unreserve(&mut tx, &mut wallet, row.hold).await?;
+    sqlx::query_file!("src/sql/wallet/finish.sql", request_id, state, detail)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct RecoveryCursor(Option<DateTime<Utc>>, Uuid);
+
+pub async fn expire(
+    pool: &PgPool,
+    cursor: &mut RecoveryCursor,
+    boundary: Option<DateTime<Utc>>,
+) -> Result<()> {
+    let mut first_error = None;
+    let rows = sqlx::query_file!("src/sql/wallet/stale.sql", cursor.0, cursor.1, boundary)
+        .fetch_all(pool)
+        .await?;
+    let full = rows.len() == 100;
+    for row in rows {
+        *cursor = RecoveryCursor(Some(row.updated_at), row.request_id);
+        if !row.candidate {
+            continue;
+        }
+        if let Err(error) =
+            recover(pool, row.request_id, row.user_id, row.updated_at, boundary).await
+        {
             let row_error = match error.downcast_ref::<sqlx::Error>() {
                 Some(sqlx::Error::Database(db)) => db
                     .code()
@@ -209,6 +296,9 @@ pub async fn expire(pool: &PgPool) -> Result<()> {
             }
             first_error.get_or_insert(error);
         }
+    }
+    if !full {
+        *cursor = RecoveryCursor::default();
     }
     first_error.map_or(Ok(()), Err)
 }

@@ -14,6 +14,7 @@ use super::entities::postgres::upgrade_gate as entity;
 use super::seaorm::PostgresNativeConnection;
 
 mod schema;
+mod startup;
 
 pub const UPGRADE_CLAIM_KEY: i64 = 8_675_309_066;
 pub const SESSION_BARRIER_KEY: i64 = 8_675_309_067;
@@ -185,7 +186,7 @@ impl GateControl {
         )
         .await
         .map_err(|_| anyhow!("node gate connection timed out"))?
-        .map_err(|_| failure())?;
+        .map_err(startup::driver("control_connect"))?;
         Ok(Self { connection })
     }
 
@@ -193,7 +194,7 @@ impl GateControl {
         let acquired: bool = sqlx::query_scalar(include_str!("../sql/node_gate/try_shared.sql"))
             .fetch_one(&mut self.connection)
             .await
-            .map_err(|_| failure())?;
+            .map_err(startup::driver("lifetime_barrier"))?;
         if !acquired || !expected_admission(expected, self.read().await?) {
             bail!("node lifetime barrier admission denied");
         }
@@ -210,7 +211,7 @@ impl GateControl {
         )
         .fetch_optional(&mut self.connection)
         .await
-        .map_err(|_| failure())?
+        .map_err(startup::driver("runtime_revision"))?
         .and_then(|row| row.revision);
         if desired != Some(revision) {
             bail!("shared Valkey configuration changed; node restart required");
@@ -223,7 +224,7 @@ impl GateControl {
         let row = entity::Entity::find_by_id(1)
             .one(&native)
             .await
-            .map_err(|_| failure())?
+            .map_err(startup::native("gate_read"))?
             .ok_or_else(failure)?;
         snapshot(&row)
     }
@@ -238,9 +239,11 @@ impl UpgradeSession {
         let control = timeout_at(deadline, GateControl::connect(database_url))
             .await
             .map_err(|_| anyhow!("node gate claim timed out"))??;
-        let mut session = Self {
-            connection: control.connection,
-        };
+        Self::claim(control.connection, deadline).await
+    }
+
+    async fn claim(connection: PgConnection, deadline: Instant) -> Result<Self> {
+        let mut session = Self { connection };
         session
             .wait_lock(include_str!("../sql/node_gate/try_claim.sql"), deadline)
             .await?;
@@ -256,7 +259,7 @@ impl UpgradeSession {
             )
             .await
             .map_err(|_| anyhow!("node gate lock timed out"))?
-            .map_err(|_| failure())?;
+            .map_err(startup::driver("advisory_lock"))?;
             if got {
                 return Ok(());
             }
@@ -270,7 +273,7 @@ impl UpgradeSession {
         entity::Entity::find_by_id(1)
             .one(&native)
             .await
-            .map_err(|_| failure())
+            .map_err(startup::native("gate_read"))
     }
 
     async fn transition(
@@ -315,7 +318,7 @@ impl UpgradeSession {
         if update
             .exec(&native)
             .await
-            .map_err(|_| failure())?
+            .map_err(startup::native("gate_transition"))?
             .rows_affected
             != 1
         {
@@ -336,9 +339,10 @@ async fn table_exists(connection: &mut PgConnection, table: &str) -> Result<bool
     let row = native
         .query_one(&query)
         .await
-        .map_err(|_| failure())?
+        .map_err(startup::native("table_check"))?
         .ok_or_else(failure)?;
-    row.try_get("", "present").map_err(|_| failure())
+    row.try_get("", "present")
+        .map_err(startup::native("table_check"))
 }
 
 async fn has_rows(
@@ -356,7 +360,7 @@ async fn has_rows(
     Ok(native
         .query_one(&query)
         .await
-        .map_err(|_| failure())?
+        .map_err(startup::native("legacy_check"))?
         .is_some())
 }
 
@@ -372,7 +376,7 @@ async fn legacy_safety(connection: &mut PgConnection, acknowledged: bool) -> Res
     let old_lease_column = native
         .query_one(&columns)
         .await
-        .map_err(|_| failure())?
+        .map_err(startup::native("legacy_check"))?
         .is_some();
     let public_objects = Query::select()
         .expr(Expr::value(1))
@@ -385,7 +389,7 @@ async fn legacy_safety(connection: &mut PgConnection, acknowledged: bool) -> Res
     let has_public_objects = native
         .query_one(&public_objects)
         .await
-        .map_err(|_| failure())?
+        .map_err(startup::native("legacy_check"))?
         .is_some();
     let live_workers = if workers {
         has_rows(
@@ -525,7 +529,8 @@ impl NodeGate {
         wait: Duration,
     ) -> Result<GateSnapshot> {
         let deadline = Instant::now().checked_add(wait).ok_or_else(failure)?;
-        let mut session = UpgradeSession::acquire(database_url, deadline).await?;
+        let connection = startup::connect(database_url, deadline).await?;
+        let mut session = UpgradeSession::claim(connection, deadline).await?;
         let exists = table_exists(&mut session.connection, "prompt_ferry_node_gate").await?;
         let existing =
             if exists {
@@ -540,7 +545,10 @@ impl NodeGate {
             let mode = match decide_admission(identity, current) {
                 AdmissionDecision::Join => schema::GuardMode::Join,
                 AdmissionDecision::Block => {
-                    bail!("node gate is not ready; operator intervention required")
+                    bail!(
+                        "node gate is not ready; operator intervention required (stage=admission state={:?})",
+                        current.state
+                    )
                 }
                 AdmissionDecision::Reject => bail!("node gate rejects runtime identity"),
                 AdmissionDecision::Upgrade => schema::GuardMode::Upgrade,
@@ -567,7 +575,7 @@ impl NodeGate {
                 .filter(entity::Column::Generation.eq(row.generation))
                 .exec(&native)
                 .await
-                .map_err(|_| failure())?;
+                .map_err(startup::native("upgrade_claim"))?;
             if result.rows_affected != 1 {
                 bail!("node gate changed during upgrade claim");
             }
@@ -583,12 +591,19 @@ impl NodeGate {
                 .wait_lock(include_str!("../sql/node_gate/try_exclusive.sql"), deadline)
                 .await?;
             legacy_safety(&mut session.connection, stop_old_ack).await?;
-            let mut tx = session.connection.begin().await.map_err(|_| failure())?;
+            let mut tx = session
+                .connection
+                .begin()
+                .await
+                .map_err(startup::driver("bootstrap_begin"))?;
             {
                 let native = PostgresNativeConnection::new(&mut tx);
                 let mut schema = entity::create_table_statement();
                 schema.if_not_exists();
-                native.execute(&schema).await.map_err(|_| failure())?;
+                native
+                    .execute(&schema)
+                    .await
+                    .map_err(startup::native("bootstrap_create"))?;
                 entity::ActiveModel {
                     id: Set(1),
                     state: Set("migrating".to_owned()),
@@ -604,19 +619,24 @@ impl NodeGate {
                 }
                 .insert(&native)
                 .await
-                .map_err(|_| failure())?;
+                .map_err(startup::native("bootstrap_insert"))?;
             }
-            tx.commit().await.map_err(|_| failure())?;
+            tx.commit()
+                .await
+                .map_err(startup::driver("bootstrap_commit"))?;
         }
-        if super::connection::node_migrator()
+        if let Err(error) = super::connection::node_migrator()
             .run_direct(None, &mut session.connection, false)
             .await
-            .is_err()
         {
-            let _ = session
+            let failure = startup::migration(error);
+            if let Err(mark) = session
                 .transition(owner, identity, "migrating", "failed", false)
-                .await;
-            bail!("node gate migration failed; operator intervention required");
+                .await
+            {
+                return Err(failure.context(format!("could not mark gate failed: {mark}")));
+            }
+            return Err(failure);
         }
         session
             .transition(owner, identity, "migrating", "ready", true)
@@ -691,7 +711,7 @@ pub async fn connect_node_pool(
     timeout(super::connection::POSTGRES_CONNECT_TIMEOUT, attempt)
         .await
         .map_err(|_| anyhow!("node pool connection timed out"))?
-        .map_err(|_| failure())
+        .map_err(startup::driver("pool_connect"))
 }
 
 #[cfg(test)]

@@ -18,8 +18,13 @@ const DEFAULT_LOG_FILTER: &str = "info,rmcp::service=warn";
 /// OAuth material. They are denied at the layer level, so no `RUST_LOG` value
 /// can re-enable them. The personal MCP OAuth backend itself only emits its
 /// own sanitized `category`/`event` fields.
-const DENIED_LOG_TARGET_PREFIXES: &[&str] =
-    &["rmcp::transport::auth", "rmcp::transport::common::auth"];
+const DENIED_LOG_TARGET_PREFIXES: &[&str] = &[
+    "rmcp::transport::auth",
+    "rmcp::transport::common::auth",
+    "sqlx_postgres::options",
+    "sqlx::postgres::notice",
+    "sqlx::query",
+];
 
 fn is_denied_log_target(target: &str) -> bool {
     DENIED_LOG_TARGET_PREFIXES
