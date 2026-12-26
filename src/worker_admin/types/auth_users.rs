@@ -136,7 +136,16 @@ pub struct AvailableModel {
     pub id: String,
     pub name: String,
     pub upstream_models: Vec<String>,
+    pub display_group: Option<String>,
+    pub tuning: Vec<AvailableModelTuning>,
     pub rate: Option<ModelRate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AvailableModelTuning {
+    pub upstream_model: String,
+    pub thinking_effort_override: Option<String>,
+    pub embedding_dimensions_override: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
