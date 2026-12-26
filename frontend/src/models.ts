@@ -1,6 +1,5 @@
 import type {
   ConversationEndpointOverride,
-  EndpointPlan,
   NativeApi,
   RequestRecordDetail,
   RequestRecordListRow,
@@ -20,6 +19,7 @@ export type NewUserForm = {
 
 export type EndpointForm = {
   endpoint_id: string
+  expected_updated_at?: string
   scope: 'admin' | 'user'
   owner_user_id: number | null
   name: string
@@ -30,8 +30,6 @@ export type EndpointForm = {
   // provider/caller default.
   service_tier: string | null
   base_url: string
-  api_keys: EndpointApiKeyForm[]
-  key_lb_enabled: boolean
   protocol_mode: 'auto' | 'manual'
   native_api_override:
     | 'anthropic_messages'
@@ -40,12 +38,6 @@ export type EndpointForm = {
     | 'embeddings'
     | 'realtime'
     | null
-  // Issue #599 R2c: upstream plan axis (`platform_api_key` |
-  // `chatgpt_subscription`). Sent on save; `chatgpt_subscription` requires a
-  // completed OAuth login (the server rejects it otherwise) and
-  // `has_oauth_token` mirrors the stored credential so the selector can gate.
-  plan: EndpointPlan
-  has_oauth_token: boolean
   enabled: boolean
   mcp_enabled: boolean
   // Issue #368 Phase C: masked outbound proxy default. `proxy_url` holds
@@ -57,15 +49,13 @@ export type EndpointForm = {
   // `active_windows_touched` tracks omit-when-untouched like targets.
   active_windows: Array<{ start: string; end: string; days?: number[] }>
   active_windows_touched: boolean
-  // Issue #589 P2c: optional OpenAI Admin API Key, independent from the
-  // inference API keys and only meaningful for the OpenAI provider.
-  // `admin_api_key` holds the newly typed value (empty means untouched and is
-  // never prefilled from the response); `has_admin_api_key` mirrors the
-  // response indicator; `admin_api_key_clear` requests an explicit clear on
-  // save. The secret itself is never echoed back to the client.
+}
+
+export type EndpointKeysForm = {
   admin_api_key: string
-  has_admin_api_key: boolean
   admin_api_key_clear: boolean
+  api_keys: EndpointApiKeyForm[]
+  key_lb_enabled: boolean
 }
 
 export type EndpointApiKeyForm = {

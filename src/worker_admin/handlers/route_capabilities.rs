@@ -120,13 +120,14 @@ pub(super) async fn preview_model_routes(
         let mut sources = HashMap::new();
         let mut requests = futures::stream::iter(ids)
             .map(|(id, active_override)| async move {
-                let endpoint = state.config_repository.get_endpoint(id).await.ok()??;
+                let probe = state.config_repository.endpoint_probe(id).await.ok()??;
+                let endpoint = &probe.endpoint;
                 let catalog = if endpoint.enabled
                     && (active_override || db::is_active_at(&endpoint.active_windows, now))
                 {
                     tokio::time::timeout(
                         Duration::from_secs(4),
-                        endpoints::endpoint_catalog(state, &endpoint, endpoint.native_api),
+                        endpoints::endpoint_catalog(state, &probe, endpoint.native_api),
                     )
                     .await
                     .ok()
@@ -137,8 +138,8 @@ pub(super) async fn preview_model_routes(
                 Some((
                     endpoint.endpoint_id,
                     Source {
-                        windows: endpoint.active_windows,
                         enabled: endpoint.enabled,
+                        windows: probe.endpoint.active_windows,
                         catalog,
                     },
                 ))

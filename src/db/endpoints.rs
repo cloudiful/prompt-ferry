@@ -3,7 +3,7 @@ use crate::db::seaorm::postgres_connection;
 use anyhow::Result;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -23,12 +23,15 @@ mod write;
 mod keys_diff_tests;
 
 // Read paths outside this module hydrate endpoint key sets too.
-pub(crate) use keys::{list_endpoint_api_keys_by_endpoint_id, lock_endpoint_for_update};
-use write::attach_endpoint_api_keys;
+pub(crate) use keys::replace_endpoint_api_keys;
+pub(crate) use keys::{
+    list_endpoint_api_keys_by_endpoint_id, list_endpoint_api_keys_native, lock_endpoint_for_update,
+};
+pub(crate) use write::attach_endpoint_api_keys;
 
 pub use write::{
-    create_endpoint, create_endpoint_with_mcp, delete_endpoint, set_endpoint_mcp_enabled,
-    set_user_endpoint_setting, update_endpoint,
+    create_endpoint, create_endpoint_with_mcp, delete_endpoint, set_user_endpoint_setting,
+    update_endpoint,
 };
 
 #[derive(FromQueryResult)]
@@ -123,7 +126,7 @@ where
 }
 
 pub async fn list_endpoints(pool: &PgPool) -> Result<Vec<ProviderEndpoint>> {
-    let db = postgres_connection(pool);
+    let db = endpoint_snapshot(pool).await?;
     let endpoints = endpoint_projection()
         .order_by_desc(Column::UpdatedAt)
         .into_model::<EndpointProjection>()
@@ -132,12 +135,25 @@ pub async fn list_endpoints(pool: &PgPool) -> Result<Vec<ProviderEndpoint>> {
         .into_iter()
         .map(ProviderEndpoint::from)
         .collect();
-    attach_endpoint_api_keys(&db, endpoints).await
+    hydrate_endpoint_snapshot(db, endpoints).await
+}
+
+pub(super) async fn hydrate_endpoint_snapshot(
+    db: sea_orm::DatabaseTransaction,
+    endpoints: Vec<ProviderEndpoint>,
+) -> Result<Vec<ProviderEndpoint>> {
+    let mut endpoints = attach_endpoint_api_keys(&db, endpoints).await?;
+    db.commit().await?;
+    for endpoint in &mut endpoints {
+        refresh_key_mirror(&mut endpoint.api_key, &endpoint.api_keys);
+    }
+    Ok(endpoints)
 }
 
 pub async fn list_visible_endpoints(pool: &PgPool, user_id: i64) -> Result<Vec<RouteConfig>> {
+    let mut tx = route_snapshot(pool).await?;
     let rows = sqlx::query_file!("src/sql/endpoints/list_visible_endpoints.sql", user_id)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
 
     let routes = rows
@@ -170,7 +186,7 @@ pub async fn list_visible_endpoints(pool: &PgPool, user_id: i64) -> Result<Vec<R
             has_oauth_token: false,
         })
         .collect::<Vec<_>>();
-    attach_route_config_credentials(pool, routes).await
+    attach_route_config_credentials(tx, routes).await
 }
 
 pub async fn list_endpoints_page(
@@ -179,7 +195,7 @@ pub async fn list_endpoints_page(
     rows: i64,
     viewer: Option<i64>,
 ) -> Result<EndpointPage> {
-    let db = postgres_connection(pool);
+    let db = endpoint_snapshot(pool).await?;
     // Issue #99 P1: the visibility predicate is built once and applied to the
     // count and to the paged rows, so the total always matches the visible
     // set. `None` keeps the administrator view of every row.
@@ -206,7 +222,7 @@ pub async fn list_endpoints_page(
         .collect::<Vec<_>>();
     Ok(EndpointPage {
         total,
-        endpoints: attach_endpoint_api_keys(&db, endpoints).await?,
+        endpoints: hydrate_endpoint_snapshot(db, endpoints).await?,
         first: first.max(0),
         rows: rows.clamp(1, 200),
     })
@@ -237,10 +253,10 @@ pub async fn get_endpoint(
     pool: &PgPool,
     endpoint_id: uuid::Uuid,
 ) -> Result<Option<ProviderEndpoint>> {
-    let db = postgres_connection(pool);
+    let db = endpoint_snapshot(pool).await?;
     let endpoint = load_endpoint_projection(&db, endpoint_id).await?;
     match endpoint {
-        Some(endpoint) => Ok(attach_endpoint_api_keys(&db, vec![endpoint])
+        Some(endpoint) => Ok(hydrate_endpoint_snapshot(db, vec![endpoint])
             .await?
             .into_iter()
             .next()),
@@ -252,28 +268,57 @@ fn parse_native_api(value: &str) -> NativeApi {
     serde_json::from_value(serde_json::Value::String(value.to_string())).unwrap_or(NativeApi::Chat)
 }
 
-pub(crate) async fn attach_route_config_credentials(
+pub(super) async fn endpoint_snapshot(pool: &PgPool) -> Result<sea_orm::DatabaseTransaction> {
+    Ok(postgres_connection(pool)
+        .begin_with_config(
+            Some(sea_orm::IsolationLevel::RepeatableRead),
+            Some(sea_orm::AccessMode::ReadOnly),
+        )
+        .await?)
+}
+
+pub(super) async fn route_snapshot(
     pool: &PgPool,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    Ok(pool
+        .begin_with(include_str!("../sql/routes/begin_route_snapshot.sql"))
+        .await?)
+}
+
+pub(super) fn refresh_key_mirror(mirror: &mut String, keys: &[crate::db::EndpointApiKey]) {
+    if !keys.is_empty() {
+        *mirror = keys
+            .iter()
+            .find(|key| key.enabled && !key.api_key.trim().is_empty())
+            .map(|key| key.api_key.clone())
+            .unwrap_or_default();
+    }
+}
+
+pub(super) async fn attach_route_config_credentials(
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
     mut routes: Vec<RouteConfig>,
 ) -> Result<Vec<RouteConfig>> {
-    let rows_by_endpoint = list_endpoint_api_keys_by_endpoint_id(
-        pool,
-        &routes
-            .iter()
-            .map(|route| route.route_id)
-            .collect::<Vec<_>>(),
-    )
-    .await?;
+    use crate::db::EndpointApiKey;
+    let ids = routes
+        .iter()
+        .map(|route| route.route_id)
+        .collect::<Vec<_>>();
     // Issue #1004 P1: one existence query hydrates the non-secret
     // subscription eligibility flag for every route. The token values stay
     // in the token table and are resolved only in the authentication path.
-    let subscription_endpoints = list_oauth_token_endpoint_ids(pool).await?;
+    let mut credentials = sqlx::query_file!("src/sql/routes/route_credentials.sql", &ids)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.endpoint_id, (row.keys.0, row.has_oauth_token)))
+        .collect::<std::collections::HashMap<_, _>>();
+    tx.commit().await?;
     for route in &mut routes {
-        route.api_keys = rows_by_endpoint
-            .get(&route.route_id)
-            .cloned()
-            .unwrap_or_default();
-        route.has_oauth_token = subscription_endpoints.contains(&route.route_id);
+        (route.api_keys, route.has_oauth_token) = credentials
+            .remove(&route.route_id)
+            .ok_or_else(|| anyhow::anyhow!("missing route credentials"))?;
+        refresh_key_mirror(&mut route.api_key, &route.api_keys);
     }
     Ok(routes)
 }

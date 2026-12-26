@@ -510,6 +510,24 @@ pub async fn resolve_subscription_access_token(
     Ok((access_token, account_id))
 }
 
+pub(super) async fn fetch_probe_quota(
+    repository: &ConfigRepository,
+    client: &Client,
+    endpoint: &crate::db::UnifiedProviderEndpoint,
+    target_id: Option<Uuid>,
+) -> Result<ChatgptQuota, ChatgptBackendError> {
+    let credential = Credential::Probe {
+        endpoint_id: endpoint.endpoint_id,
+        updated_at: endpoint.updated_at,
+        target_id,
+    };
+    let stored = credential.load(repository).await?;
+    if stored.invalidated_at.is_some() {
+        return Err(invalidated_login_error());
+    }
+    fetch_credential_quota(repository, client, credential, &stored).await
+}
+
 pub async fn fetch_stored_endpoint_quota(
     repository: &ConfigRepository,
     client: &Client,
@@ -603,6 +621,11 @@ fn current_token_response(token: EndpointOAuthToken) -> OAuthTokenResponse {
 #[derive(Clone, Copy)]
 pub(crate) enum Credential {
     Endpoint(Uuid),
+    Probe {
+        endpoint_id: Uuid,
+        updated_at: DateTime<Utc>,
+        target_id: Option<Uuid>,
+    },
     Contribution {
         user: Option<i64>,
         endpoint_id: Uuid,
@@ -615,14 +638,17 @@ pub(crate) enum Credential {
 impl Credential {
     fn id(self) -> Uuid {
         match self {
-            Self::Endpoint(id) => id,
+            Self::Endpoint(id)
+            | Self::Probe {
+                endpoint_id: id, ..
+            } => id,
             Self::Contribution { account_id, .. } => account_id,
         }
     }
 
     pub(crate) async fn available(self, repository: &ConfigRepository) -> bool {
         match self {
-            Self::Endpoint(_) => true,
+            Self::Endpoint(_) | Self::Probe { .. } => true,
             Self::Contribution {
                 user,
                 endpoint_id,
@@ -650,6 +676,15 @@ impl Credential {
         }
         match self {
             Self::Endpoint(id) => repository.get_endpoint_oauth_token(id).await,
+            Self::Probe {
+                endpoint_id,
+                updated_at,
+                target_id,
+            } => {
+                repository
+                    .read_endpoint_oauth_token(endpoint_id, Some((updated_at, target_id)))
+                    .await
+            }
             Self::Contribution {
                 account_id,
                 revision,
@@ -736,7 +771,7 @@ async fn refresh_endpoint_token(
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
     let endpoint_id = credential.id();
     let revision = match credential {
-        Credential::Endpoint(_) => None,
+        Credential::Endpoint(_) | Credential::Probe { .. } => None,
         Credential::Contribution { revision, .. } => Some(revision),
     };
     let refresh_lock = endpoint_refresh_lock(endpoint_id);

@@ -302,11 +302,8 @@ export function SettingsRequestsTab() {
                 )}
               </form.Field>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="m-0 text-xs text-muted-foreground">
-                {t('contentLoggingOff')}
-              </p>
-              {settings.failed.requestContentLogging ? (
+            {settings.failed.requestContentLogging ? (
+              <div className="flex">
                 <RetrySection
                   disabled={retentionPending}
                   label={t('retry')}
@@ -314,8 +311,8 @@ export function SettingsRequestsTab() {
                   onRetry={() => retry('requestContentLogging')}
                   pending={activeClaim === 'requestContentLogging'}
                 />
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
         </SettingsCard>
 

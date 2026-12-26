@@ -438,8 +438,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProviderEndpoint'
+        '400':
+          description: Invalid endpoint metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: Endpoint not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Endpoint changed or credentials are attached
           content:
             application/json:
               schema:
@@ -469,6 +481,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicAccountEndpoint'
+  /api/v1/admin/endpoints/{endpoint_id}/keys:
+    put:
+      tags:
+      - endpoints
+      operationId: update_endpoint_keys
+      parameters:
+      - name: endpoint_id
+        in: path
+        description: Endpoint ID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointKeysRequest'
+        required: true
+      responses:
+        '200':
+          description: Updated endpoint keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderEndpoint'
+        '400':
+          description: Invalid endpoint keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Endpoint not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Endpoint changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /api/v1/admin/endpoints/{endpoint_id}/models:
     get:
       tags:
@@ -4946,6 +5002,27 @@ components:
         open:
           type: boolean
       additionalProperties: false
+    EndpointKeysRequest:
+      type: object
+      required:
+      - expected_updated_at
+      - api_keys
+      - key_lb_enabled
+      properties:
+        admin_api_key:
+          type:
+          - string
+          - 'null'
+        api_keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointApiKeyRequest'
+        expected_updated_at:
+          type: string
+          format: date-time
+        key_lb_enabled:
+          type: boolean
+      additionalProperties: false
     EndpointModelsResponse:
       type: object
       description: |-
@@ -5087,33 +5164,23 @@ components:
           type:
           - string
           - 'null'
-          description: |-
-            Issue #589: optional OpenAI Admin API key, accepted only for the
-            OpenAI provider. `None` (omitted) keeps the stored value on PATCH
-            (`None` on create means unset); `Some("")`/whitespace clears it;
-            `Some(key)` replaces it. A non-OpenAI provider rejects a non-empty
-            value and always clears any stored key. Server-side only: responses
-            expose just `has_admin_api_key`.
         api_key:
           type: string
-          description: |-
-            Legacy single-key field. Every provider except OpenAI requires at
-            least one API key; an OpenAI endpoint may be saved without any key so
-            the ChatGPT device login can be completed first.
         api_keys:
           type: array
           items:
             $ref: '#/components/schemas/EndpointApiKeyRequest'
-          description: |-
-            Per-key rows. Every provider except OpenAI requires at least one key
-            row; an OpenAI endpoint may be saved with no key row at all, and an
-            update that submits none keeps the stored keys.
         base_url:
           type: string
         enabled:
           type:
           - boolean
           - 'null'
+        expected_updated_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
         has_proxy_url:
           type:
           - boolean
@@ -5142,11 +5209,6 @@ components:
         plan:
           oneOf:
           - $ref: '#/components/schemas/EndpointPlan'
-            description: |-
-              Issue #599 R2a: requested upstream plan. Omitted keeps the stored
-              credential state; `platform_api_key` is always accepted (and clears
-              any stored OAuth token on update); `chatgpt_subscription` requires
-              the R2b OAuth login flow and is rejected until it lands.
           - type: 'null'
         protocol_mode:
           $ref: '#/components/schemas/EndpointProtocolMode'

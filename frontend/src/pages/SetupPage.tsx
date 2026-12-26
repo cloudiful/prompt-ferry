@@ -155,9 +155,6 @@ export function SetupPage() {
                     void form.handleSubmit()
                   }}
                 >
-                  <p className="text-sm text-muted-foreground">
-                    {t('setupIntro')}
-                  </p>
                   <Alert density="compact" role="alert">
                     {t('setupTransportWarning')}
                   </Alert>

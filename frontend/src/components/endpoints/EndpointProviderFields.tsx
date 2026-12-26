@@ -11,16 +11,8 @@ import {
 } from '@/components/ui/select'
 import { SettingsFieldRow } from '@/components/shared/SettingsFieldRow'
 import { useLocale } from '@/lib/i18n'
-import {
-  clearAdminApiKeyOutsideOpenAi,
-  normalizeProviderPlan,
-} from '@/admin-mappers/forms/endpoint'
 import type { MessageKey } from '@/i18n'
-import type {
-  EndpointPlan,
-  EndpointProvider,
-  User,
-} from '@/generated/admin-api'
+import type { EndpointProvider, User } from '@/generated/admin-api'
 import type { EndpointForm } from '@/models'
 import type { EndpointFormApi } from '@/models/endpoints/form-api'
 
@@ -65,7 +57,6 @@ export function EndpointProviderFields({
   const { t } = useLocale()
   const values = useStore(form.store, (state) => state.values)
   const provider = values.provider
-  const plan = normalizeProviderPlan(values.provider, values.plan)
   const protocolValue =
     values.protocol_mode === 'auto'
       ? 'auto'
@@ -81,8 +72,6 @@ export function EndpointProviderFields({
 
   function changeProvider(value: EndpointProvider): void {
     const next: EndpointForm = { ...values, provider: value }
-    next.plan = normalizeProviderPlan(value, values.plan)
-    clearAdminApiKeyOutsideOpenAi(next)
     if (value !== 'minimax') {
       next.provider_region = null
       next.mcp_enabled = false
@@ -91,9 +80,6 @@ export function EndpointProviderFields({
       if (!values.endpoint_id) next.mcp_enabled = true
     }
     setField('provider', next.provider)
-    setField('plan', next.plan)
-    setField('admin_api_key', next.admin_api_key)
-    setField('admin_api_key_clear', next.admin_api_key_clear)
     setField('provider_region', next.provider_region)
     setField('mcp_enabled', next.mcp_enabled)
   }
@@ -276,47 +262,6 @@ export function EndpointProviderFields({
               <SelectItem value="cn">{t('providerRegionCn')}</SelectItem>
               <SelectItem value="global">
                 {t('providerRegionGlobal')}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </SettingsFieldRow>
-      ) : null}
-
-      {provider === 'openai' ? (
-        <SettingsFieldRow
-          hint={
-            values.has_oauth_token
-              ? t('endpointPlanHint')
-              : t('endpointPlanLoginRequired')
-          }
-          label={t('endpointPlan')}
-          htmlFor="endpoint-plan"
-        >
-          <Select
-            onValueChange={(value) =>
-              setField(
-                'plan',
-                normalizeProviderPlan(values.provider, value as EndpointPlan),
-              )
-            }
-            value={plan}
-          >
-            <SelectTrigger
-              aria-label={t('endpointPlan')}
-              className="w-full"
-              id="endpoint-plan"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="platform_api_key">
-                {t('endpointPlanPlatformApiKey')}
-              </SelectItem>
-              <SelectItem
-                disabled={!values.has_oauth_token}
-                value="chatgpt_subscription"
-              >
-                {t('endpointPlanChatgptSubscription')}
               </SelectItem>
             </SelectContent>
           </Select>

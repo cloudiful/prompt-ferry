@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog'
 import type { CustomStringRuleSchema } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
-import type { RedactionWorkspaceView } from '@/models/redaction'
+import { matchTypeHints, type RedactionWorkspaceView } from '@/models/redaction'
 import { emptyRedactionDraft } from '@/lib/redaction'
 
 export function EditRuleDialog({
@@ -148,6 +148,9 @@ export function EditRuleDialog({
             </label>
           ))}
         </fieldset>
+        <p className="text-xs text-muted-foreground">
+          {t(matchTypeHints[value.match_type])}
+        </p>
         <fieldset className="flex gap-3 text-sm">
           <legend className="mb-2 font-medium">{t('scopeField')}</legend>
           {workspace.scope_options.map((option) => (
@@ -162,6 +165,7 @@ export function EditRuleDialog({
             </label>
           ))}
         </fieldset>
+        <p className="text-xs text-muted-foreground">{t('scopeFieldHint')}</p>
         <label className="grid gap-1 text-sm">
           {t('ruleNote')}
           <Textarea
@@ -221,9 +225,6 @@ export function EditRuleDialog({
             )}
           </div>
         </details>
-        <p className="text-xs text-muted-foreground">
-          {t('advancedMatchHint')} {t('scopeFieldHint')}
-        </p>
         {test.isError && !test.variables?.body.enabled && (
           <p role="alert">{formatApiError(test.error)}</p>
         )}

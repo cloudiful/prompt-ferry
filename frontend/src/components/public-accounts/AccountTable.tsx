@@ -23,6 +23,7 @@ import type {
 import { useLocale, type Translate } from '@/lib/i18n'
 import { useAsyncAction } from '@/lib/use-async-action'
 import type { AccountAction } from '@/pages/PublicAccountsPage'
+import { providerLabelKey } from '@/components/providers/provider-visuals'
 import { walletMoney } from '@/components/wallet/money'
 
 export function Earnings({
@@ -34,6 +35,7 @@ export function Earnings({
 }) {
   const { t } = useLocale()
   if (!data) return '—'
+  if (compact && data.count === 0) return walletMoney(data.total)
   return (
     <dl
       className={
@@ -72,12 +74,22 @@ export function destination(
   e: PublicAccountEndpoint | PublicAccount,
   t: Translate,
 ) {
-  const name = 'name' in e ? e.name : e.endpoint_name
+  const name = ('name' in e ? e.name : e.endpoint_name).trim()
+  const subscription = e.plan === 'chatgpt_subscription'
+  const plan = t(subscription ? 'poolChatPlan' : 'poolApiPlan')
+  const providerKey = providerLabelKey(e.provider)
+  const provider = providerKey && t(providerKey)
+  const region =
+    e.provider_region &&
+    t(e.provider_region === 'cn' ? 'providerRegionCn' : 'providerRegionGlobal')
   return [
-    name,
-    name.toLowerCase() !== e.provider && e.provider,
-    e.provider_region,
-    t(e.plan === 'chatgpt_subscription' ? 'poolChatPlan' : 'poolApiPlan'),
+    !(subscription && /^chatgpt$/i.test(name)) && name,
+    !subscription &&
+      provider &&
+      !name.toLowerCase().includes(provider.toLowerCase()) &&
+      provider,
+    region,
+    name.toLowerCase() !== plan.toLowerCase() && plan,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -132,6 +144,7 @@ function status(a: PublicAccount, t: Translate) {
 type Props = {
   admin: boolean
   accounts: PublicAccount[]
+  emptyLabel: string
   loading: boolean
   busy: boolean
   onAction: (
@@ -143,6 +156,7 @@ type Props = {
 export function AccountTable({
   admin,
   accounts,
+  emptyLabel,
   loading,
   busy,
   onAction,
@@ -271,7 +285,8 @@ export function AccountTable({
   })
   return (
     <DataTable
-      label={t(admin ? 'poolContributions' : 'myUpstreamAccounts')}
+      label={t(admin ? 'poolContributions' : 'upstreamAccounts')}
+      emptyLabel={emptyLabel}
       columns={columns}
       data={accounts}
       loading={loading}

@@ -459,6 +459,7 @@ pub struct EndpointCreate {
     pub native_api_source: NativeApiSource,
     pub api_key: String,
     pub api_keys: Vec<EndpointApiKeyCreate>,
+    pub admin_api_key: Option<String>,
     pub key_lb_enabled: bool,
     pub enabled: bool,
     // Issue #368 Phase A: plaintext proxy default for the PG write path

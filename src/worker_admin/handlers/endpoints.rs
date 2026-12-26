@@ -50,11 +50,11 @@ pub(super) async fn create_endpoint(
     let mcp_enabled = body
         .mcp_enabled
         .unwrap_or(body.provider == db::EndpointProvider::Minimax);
-    let (input, admin_api_key) =
-        match resolve_endpoint_input(&state, body, None, None, None, false, None).await {
-            Ok(input) => input,
-            Err(response) => return response.into_response(),
-        };
+    let input = match resolve_endpoint_input(&state, body, None, None, false).await {
+        Ok(input) => input,
+        Err(response) => return response.into_response(),
+    };
+    let has_admin_api_key = input.admin_api_key.is_some();
     let endpoint_id = uuid::Uuid::new_v4();
     match state
         .config_repository
@@ -62,15 +62,6 @@ pub(super) async fn create_endpoint(
         .await
     {
         Ok(endpoint) => {
-            // Issue #589: persist the optional Admin API key before the
-            // response is built so `has_admin_api_key` is accurate.
-            if let Err(err) = state
-                .config_repository
-                .set_endpoint_admin_api_key(endpoint_id, admin_api_key.as_deref())
-                .await
-            {
-                return internal(&state, err);
-            }
             let pg_endpoint = endpoint.clone().into_pg();
             if let Err(err) = state
                 .config_repository
@@ -87,10 +78,81 @@ pub(super) async fn create_endpoint(
             // freshly created endpoint never carries an OAuth token, so the
             // effective plan is the platform default. The removed post-save
             // re-fetch could turn a committed write into a false 404.
-            saved_endpoint_response(endpoint, false, mcp_enabled, admin_api_key.is_some())
+            saved_endpoint_response(endpoint, false, mcp_enabled, has_admin_api_key)
         }
         Err(err) => internal(&state, err),
     }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/endpoints/{endpoint_id}/keys",
+    params(("endpoint_id" = uuid::Uuid, Path, description = "Endpoint ID")),
+    request_body = EndpointKeysRequest,
+    responses(
+        (status = 200, body = db::ProviderEndpoint, description = "Updated endpoint keys"),
+        (status = 400, body = ErrorEnvelope, description = "Invalid endpoint keys"),
+        (status = 404, body = ErrorEnvelope, description = "Endpoint not found"),
+        (status = 409, body = ErrorEnvelope, description = "Endpoint changed")
+    ),
+    tag = "endpoints"
+)]
+pub(super) async fn update_endpoint_keys(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(endpoint_id): Path<Uuid>,
+    Json(body): Json<EndpointKeysRequest>,
+) -> Response {
+    if let Err(response) = ensure_admin(&state, &headers, ControlAction::Endpoint).await {
+        return response.into_response();
+    }
+    let existing = match db::get_endpoint(&state.pool, endpoint_id).await {
+        Ok(Some(endpoint)) => endpoint,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
+        Err(err) => return internal(&state, err),
+    };
+    let conflict = || {
+        error(
+            StatusCode::CONFLICT,
+            "endpoint_changed",
+            "endpoint changed; reload before saving keys",
+        )
+    };
+    if body.expected_updated_at != existing.updated_at {
+        return conflict();
+    }
+    if body.admin_api_key.is_some() && existing.provider != db::EndpointProvider::OpenAi {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_admin_api_key",
+            "Admin API Key is only valid for OpenAI endpoints",
+        );
+    }
+    let keys = match resolve_endpoint_keys(body.api_keys, &existing.api_keys) {
+        Ok(keys) => keys,
+        Err(response) => return response.into_response(),
+    };
+    let endpoint = match state
+        .config_repository
+        .update_endpoint_keys(
+            &existing,
+            &keys,
+            body.key_lb_enabled,
+            body.admin_api_key.as_deref(),
+        )
+        .await
+    {
+        Ok(Some(endpoint)) => endpoint,
+        Ok(None) => return conflict(),
+        Err(err) => return internal(&state, err),
+    };
+    state.token_plan_quota.invalidate(endpoint_id).await;
+    state.openai_org_usage.invalidate(endpoint_id).await;
+    refresh_managed_mcp(&state, endpoint_id, None).await;
+    if let Err(err) = publish_snapshot(&state).await {
+        tracing::warn!(error = %err, "snapshot publication failed after endpoint key update");
+    }
+    Json(endpoint).into_response()
 }
 
 #[utoipa::path(
@@ -100,6 +162,8 @@ pub(super) async fn create_endpoint(
     request_body = EndpointRequest,
     responses(
         (status = 200, body = db::ProviderEndpoint, description = "Updated endpoint"),
+        (status = 400, body = ErrorEnvelope, description = "Invalid endpoint metadata"),
+        (status = 409, body = ErrorEnvelope, description = "Endpoint changed or credentials are attached"),
         (status = 404, body = ErrorEnvelope, description = "Endpoint not found")
     ),
     tag = "endpoints"
@@ -118,6 +182,16 @@ pub(super) async fn update_endpoint(
         Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
         Err(err) => return internal(&state, err),
     };
+    if body
+        .expected_updated_at
+        .is_some_and(|version| version != existing.updated_at)
+    {
+        return error(
+            StatusCode::CONFLICT,
+            "endpoint_changed",
+            "endpoint changed; reload before saving metadata",
+        );
+    }
     let previous_managed_server_id = match state
         .config_repository
         .get_mcp_server_by_source_endpoint(endpoint_id)
@@ -139,14 +213,39 @@ pub(super) async fn update_endpoint(
     } else {
         false
     };
-    let existing_api_keys = match state
-        .config_repository
-        .endpoint_api_keys_for_update(endpoint_id)
-        .await
+    let mut body = body;
+    if body.plan.is_some_and(|plan| plan != existing.plan) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_plan",
+            "manage the endpoint plan through OAuth",
+        );
+    }
+    let masked = body.api_keys.len() == existing.api_keys.len()
+        && body
+            .api_keys
+            .iter()
+            .zip(&existing.api_keys)
+            .all(|(key, stored)| {
+                key.api_key.trim().is_empty()
+                    && key.key_id.is_none_or(|id| id == stored.key_id)
+                    && key.key_label.trim() == stored.key_label
+                    && key.enabled.is_none_or(|enabled| enabled == stored.enabled)
+            });
+    if !body.api_key.trim().is_empty()
+        || (!body.api_keys.is_empty() && !masked)
+        || body
+            .admin_api_key
+            .as_deref()
+            .is_some_and(|key| existing.has_admin_api_key || !key.trim().is_empty())
     {
-        Ok(keys) => keys,
-        Err(err) => return internal(&state, err),
-    };
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_endpoint_key",
+            "manage credentials separately from endpoint metadata",
+        );
+    }
+    body.api_keys.clear();
     // Issue #368 Phase B: PATCH carry for the proxy secret. The unified
     // endpoint shape is redacted, so fetch the decrypted value separately;
     // `None` (omitted) keeps it, `Some("")` clears to direct.
@@ -160,36 +259,12 @@ pub(super) async fn update_endpoint(
     };
     // Issue #392 Phase K: same carry for `active_windows` (omitted keeps).
     let existing_active_windows = Some(existing.active_windows.clone());
-    // Issue #599 R2a: plan-switch hygiene needs the requested values after
-    // `body` moves into `resolve_endpoint_input` (both are `Copy`).
-    let requested_plan = body.plan;
-    let new_provider = body.provider;
-    // Issue #599 R2b: an existing stored token makes the subscription plan
-    // claimable on PATCH (`validate_endpoint_plan`).
-    let has_oauth_token = existing.has_oauth_token;
-    // Issue #589: PATCH carry for the optional Admin API key. It is
-    // OpenAI-only, so only an OpenAI update needs the stored secret; any
-    // other provider resolves to clear.
-    let existing_admin_api_key = if body.provider == db::EndpointProvider::OpenAi {
-        match state
-            .config_repository
-            .endpoint_admin_api_key(endpoint_id)
-            .await
-        {
-            Ok(value) => value,
-            Err(err) => return internal(&state, err),
-        }
-    } else {
-        None
-    };
-    let (input, admin_api_key) = match resolve_endpoint_input(
+    let input = match resolve_endpoint_input(
         &state,
         body,
-        Some(existing_api_keys),
         existing_proxy_url,
         existing_active_windows,
-        has_oauth_token,
-        existing_admin_api_key,
+        existing.has_oauth_token,
     )
     .await
     {
@@ -198,46 +273,12 @@ pub(super) async fn update_endpoint(
     };
     match state
         .config_repository
-        .update_endpoint(endpoint_id, input)
+        .update_endpoint(&existing, input, mcp_enabled)
         .await
     {
         Ok(Some(endpoint)) => {
-            // Issue #599 R2a: plan switch clears the counterpart credential.
-            // An explicit platform plan, or a provider move away from OpenAI,
-            // drops any stored ChatGPT OAuth token (the derived plan falls
-            // back to `platform_api_key`). No-op when nothing is stored.
-            let switch_clears_token = existing.has_oauth_token
-                && (requested_plan == Some(db::EndpointPlan::PlatformApiKey)
-                    || new_provider != db::EndpointProvider::OpenAi);
-            if switch_clears_token
-                && let Err(err) = state
-                    .config_repository
-                    .clear_endpoint_oauth_token(endpoint_id)
-                    .await
-            {
-                return internal(&state, err);
-            }
-            let endpoint_id = endpoint.endpoint_id;
-            // Issue #589: apply the resolved Admin API key before the response
-            // is built so `has_admin_api_key` is accurate; a non-OpenAI
-            // update resolves to `None` and clears any stored key.
-            if let Err(err) = state
-                .config_repository
-                .set_endpoint_admin_api_key(endpoint_id, admin_api_key.as_deref())
-                .await
-            {
-                return internal(&state, err);
-            }
-            // Issue #589 P2b: a changed (or cleared) Admin API key must not be
-            // served from the previous organization-usage snapshot.
+            state.token_plan_quota.invalidate(endpoint_id).await;
             state.openai_org_usage.invalidate(endpoint_id).await;
-            if let Err(err) = state
-                .config_repository
-                .set_endpoint_mcp_enabled(endpoint_id, mcp_enabled)
-                .await
-            {
-                return internal(&state, err);
-            }
             let pg_endpoint = endpoint.clone().into_pg();
             if let Err(err) = state
                 .config_repository
@@ -256,19 +297,18 @@ pub(super) async fn update_endpoint(
             if let Err(err) = publish_snapshot(&state).await {
                 tracing::warn!(error = %err, "snapshot publication failed after endpoint update");
             }
-            // Issue #599 R2e.2: answer from the committed write result plus
-            // the in-handler transitions (`set_endpoint_mcp_enabled`, token
-            // clear) instead of re-reading the row; the removed post-save
-            // re-fetch could turn a committed write into a false 404.
-            let has_oauth_token = existing.has_oauth_token && !switch_clears_token;
             saved_endpoint_response(
                 endpoint,
-                has_oauth_token,
+                existing.has_oauth_token,
                 mcp_enabled,
-                admin_api_key.is_some(),
+                existing.has_admin_api_key,
             )
         }
-        Ok(None) => error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
+        Ok(None) => error(
+            StatusCode::CONFLICT,
+            "endpoint_changed",
+            "reload endpoint or detach credentials before changing destination or ownership",
+        ),
         Err(err) => internal(&state, err),
     }
 }
@@ -322,10 +362,11 @@ async fn refresh_managed_mcp(
             .invalidate(previous_server_id)
             .await;
     }
-    match current {
-        Some(server) if server.enabled => state.mcp_catalog_service.spawn_refresh(server),
-        Some(server) => state.mcp_catalog_service.invalidate(server.server_id).await,
-        None => {}
+    if let Some(server) = current {
+        state.mcp_catalog_service.invalidate(server.server_id).await;
+        if server.enabled {
+            state.mcp_catalog_service.spawn_refresh(server);
+        }
     }
 }
 
@@ -404,16 +445,17 @@ pub(super) async fn list_endpoint_models(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Endpoint).await {
         return response.into_response();
     }
-    let endpoint = match state.config_repository.get_endpoint(endpoint_id).await {
-        Ok(Some(endpoint)) => endpoint,
+    let probe = match state.config_repository.endpoint_probe(endpoint_id).await {
+        Ok(Some(probe)) => probe,
         Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
         Err(err) => return internal(&state, err),
     };
+    let endpoint = &probe.endpoint;
     // Issue #1032: an explicit selector scopes the catalog to one protocol
     // (an embeddings target sees only the embeddings list); absence keeps the
     // endpoint's own protocol semantics (auto lists the union).
     let catalog_protocol = query.native_api.unwrap_or(endpoint.native_api);
-    match endpoint_catalog(&state, &endpoint, catalog_protocol).await {
+    match endpoint_catalog(&state, &probe, catalog_protocol).await {
         Ok(snapshot) => Json(EndpointModelsResponse {
             models: snapshot.sorted_model_ids(),
         })
@@ -424,9 +466,10 @@ pub(super) async fn list_endpoint_models(
 
 pub(super) async fn endpoint_catalog(
     state: &AdminState,
-    endpoint: &db::UnifiedProviderEndpoint,
+    probe: &db::config_repository::endpoints::EndpointProbe,
     catalog_protocol: NativeApi,
 ) -> Result<crate::endpoint_models::EndpointModelSnapshot, Response> {
+    let endpoint = &probe.endpoint;
     let endpoint_id = endpoint.endpoint_id;
     // Issue #1004 P1: a ChatGPT subscription endpoint has no Platform API key
     // and no Platform model listing. Its suggestions come from the Codex
@@ -439,29 +482,14 @@ pub(super) async fn endpoint_catalog(
             ),
         );
     }
-    let api_key = match state
-        .config_repository
-        .first_endpoint_api_key(endpoint_id)
-        .await
-    {
-        Ok(Some(key)) => key,
-        Ok(None) => {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "missing_endpoint_api_key",
-                "endpoint is missing an API key",
-            ));
-        }
-        Err(err) => return Err(internal(state, err)),
-    };
-    let proxy_url = match state
-        .config_repository
-        .endpoint_proxy_url(endpoint_id)
-        .await
-    {
-        Ok(value) => value,
-        Err(err) => return Err(internal(state, err)),
-    };
+    if probe.api_key.trim().is_empty() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "missing_endpoint_api_key",
+            "endpoint is missing an API key",
+        ));
+    }
+    let proxy_url = &probe.proxy_url;
     // The endpoint proxy applies to the discovery request as well. An invalid
     // proxy fails closed instead of falling back to a direct request.
     let client = match crate::endpoint_protocol::endpoint_protocol_client_for_endpoint(
@@ -495,7 +523,7 @@ pub(super) async fn endpoint_catalog(
         provider: endpoint.provider,
         base_url: &endpoint.base_url,
         native_api: catalog_protocol,
-        credential: &api_key,
+        credential: &probe.api_key,
         auth: if endpoint.native_api == NativeApi::AnthropicMessages {
             crate::endpoint_models::CatalogAuth::ApiKey
         } else {
@@ -562,51 +590,27 @@ pub(super) async fn test_endpoint(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Endpoint).await {
         return response.into_response();
     }
-    let endpoint = match state.config_repository.get_endpoint(endpoint_id).await {
-        Ok(Some(endpoint)) => endpoint,
+    let probe = match state.config_repository.endpoint_probe(endpoint_id).await {
+        Ok(Some(probe)) => probe,
         Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "endpoint not found"),
         Err(err) => return internal(&state, err),
     };
+    let endpoint = &probe.endpoint;
     // Issue #1004 P1: a ChatGPT subscription endpoint authenticates with its
     // device credential, so the probe uses that credential instead of a
     // Platform API key.
     if endpoint.plan == db::EndpointPlan::ChatgptSubscription {
-        return test_chatgpt_subscription_endpoint(
-            &state,
-            endpoint_id,
-            endpoint.native_api,
-            endpoint.native_api_source.clone(),
-        )
-        .await;
+        return test_chatgpt_subscription_endpoint(&state, &probe).await;
     }
-    let api_key = match state
-        .config_repository
-        .first_endpoint_api_key(endpoint_id)
-        .await
-    {
-        Ok(Some(key)) => key,
-        Ok(None) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "missing_endpoint_api_key",
-                "endpoint is missing an API key",
-            );
-        }
-        Err(err) => return internal(&state, err),
-    };
-
-    // Issue #375 Phase G: endpoint protocol check reuses the endpoint proxy
-    // via the pooled client. The unified row never echoes the secret, so
-    // fetch the decrypted value separately (same PATCH-carry helper as
-    // `update_endpoint`). Invalid proxy fails closed (no silent direct).
-    let proxy_url = match state
-        .config_repository
-        .endpoint_proxy_url(endpoint_id)
-        .await
-    {
-        Ok(value) => value,
-        Err(err) => return internal(&state, err),
-    };
+    let api_key = probe.api_key;
+    if api_key.trim().is_empty() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "missing_endpoint_api_key",
+            "endpoint is missing an API key",
+        );
+    }
+    let proxy_url = probe.proxy_url;
     let client = match crate::endpoint_protocol::endpoint_protocol_client_for_endpoint(
         proxy_url.as_deref(),
         &endpoint.base_url,
@@ -734,18 +738,12 @@ pub(super) async fn test_endpoint(
 /// the response.
 async fn test_chatgpt_subscription_endpoint(
     state: &AdminState,
-    endpoint_id: Uuid,
-    native_api: NativeApi,
-    native_api_source: String,
+    probe: &db::config_repository::endpoints::EndpointProbe,
 ) -> Response {
-    let proxy_url = match state
-        .config_repository
-        .endpoint_proxy_url(endpoint_id)
-        .await
-    {
-        Ok(value) => value,
-        Err(err) => return internal(state, err),
-    };
+    let endpoint_id = probe.endpoint.endpoint_id;
+    let native_api = probe.endpoint.native_api;
+    let native_api_source = probe.endpoint.native_api_source.clone();
+    let proxy_url = &probe.proxy_url;
     let client = match crate::endpoint_protocol::endpoint_protocol_client_for_endpoint(
         proxy_url.as_deref(),
         &chatgpt_backend::chatgpt_backend_base_url(),
@@ -768,29 +766,10 @@ async fn test_chatgpt_subscription_endpoint(
             .into_response();
         }
     };
-    let token = match state
-        .config_repository
-        .get_endpoint_oauth_token(endpoint_id)
-        .await
-    {
-        Ok(Some(token)) => token,
-        Ok(None) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "oauth_login_required",
-                "complete the ChatGPT login for this endpoint first",
-            );
-        }
-        Err(err) => return internal(state, err),
-    };
     let started = Instant::now();
-    if let Err(err) = chatgpt_backend::fetch_stored_endpoint_quota(
-        &state.config_repository,
-        &client,
-        endpoint_id,
-        &token,
-    )
-    .await
+    if let Err(err) =
+        chatgpt_backend::fetch_probe_quota(&state.config_repository, &client, &probe.endpoint, None)
+            .await
     {
         return Json(EndpointTestResponse {
             ok: false,

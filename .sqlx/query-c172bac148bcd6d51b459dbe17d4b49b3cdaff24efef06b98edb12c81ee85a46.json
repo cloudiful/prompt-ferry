@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.endpoint_id,\n       COALESCE((SELECT jsonb_agg(k ORDER BY k.position, k.created_at)\n                 FROM endpoint_api_keys k\n                 WHERE k.endpoint_id = e.endpoint_id), '[]'::jsonb) AS \"keys!: sqlx::types::Json<Vec<EndpointApiKey>>\",\n       EXISTS (SELECT 1 FROM endpoint_oauth_tokens t\n               WHERE t.endpoint_id = e.endpoint_id AND t.refresh_token IS NOT NULL) AS \"has_oauth_token!\"\nFROM provider_endpoints e\nWHERE e.endpoint_id = ANY($1)\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "endpoint_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "provider_endpoints",
+            "name": "endpoint_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "keys!: sqlx::types::Json<Vec<EndpointApiKey>>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "has_oauth_token!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "c172bac148bcd6d51b459dbe17d4b49b3cdaff24efef06b98edb12c81ee85a46"
+}

@@ -129,15 +129,76 @@ pub async fn set_bridge_sender(
     }
 }
 
+pub(super) fn resolve_endpoint_keys(
+    submitted: Vec<EndpointApiKeyRequest>,
+    existing: &[db::EndpointApiKey],
+) -> Result<Vec<db::EndpointApiKeyCreate>, ApiError> {
+    let invalid = |message| ApiError::new(StatusCode::BAD_REQUEST, "invalid_endpoint_key", message);
+    let mut labels = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut keys = Vec::with_capacity(submitted.len());
+    for (index, key) in submitted.into_iter().enumerate() {
+        let label = key.key_label.trim();
+        let stored = if let Some(id) = key.key_id {
+            Some(
+                existing
+                    .iter()
+                    .find(|row| row.key_id == id)
+                    .ok_or_else(|| invalid("endpoint key not found for this endpoint"))?,
+            )
+        } else {
+            existing
+                .iter()
+                .find(|row| !label.is_empty() && row.key_label == label)
+        };
+        let key_label = if label.is_empty() {
+            stored
+                .map(|row| row.key_label.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| format!("key {}", index + 1))
+        } else {
+            label.to_owned()
+        };
+        if stored.is_none()
+            && label.is_empty()
+            && existing.iter().any(|row| row.key_label == key_label)
+        {
+            return Err(invalid("generated endpoint key label already exists"));
+        }
+        if !labels.insert(key_label.clone()) || stored.is_some_and(|row| !ids.insert(row.key_id)) {
+            return Err(invalid("duplicate endpoint key label or ID"));
+        }
+        let api_key = if key.api_key.trim().is_empty() {
+            stored
+                .map(|row| row.api_key.clone())
+                .filter(|secret| !secret.trim().is_empty())
+                .ok_or_else(|| invalid("endpoint api key value is required"))?
+        } else {
+            key.api_key.trim().to_owned()
+        };
+        keys.push(db::EndpointApiKeyCreate {
+            key_label,
+            api_key,
+            position: i32::try_from(index).map_err(|_| invalid("too many endpoint keys"))?,
+            enabled: key
+                .enabled
+                .unwrap_or_else(|| stored.is_none_or(|row| row.enabled)),
+            key_id: stored.map(|row| row.key_id),
+        });
+    }
+    if !keys.is_empty() && !keys.iter().any(|key| key.enabled) {
+        return Err(invalid("at least one endpoint api key must be enabled"));
+    }
+    Ok(keys)
+}
+
 pub(super) async fn resolve_endpoint_input(
     state: &AdminState,
     body: EndpointRequest,
-    existing_endpoint_api_keys: Option<Vec<db::EndpointApiKey>>,
     existing_proxy_url: Option<String>,
     existing_active_windows: Option<Vec<db::ActiveWindow>>,
     has_oauth_token: bool,
-    existing_admin_api_key: Option<String>,
-) -> Result<(EndpointCreate, Option<String>), ApiError> {
+) -> Result<EndpointCreate, ApiError> {
     validate_mcp_provider(body.mcp_enabled, body.provider).map_err(|message| {
         ApiError::new(StatusCode::BAD_REQUEST, "invalid_mcp_provider", message)
     })?;
@@ -233,67 +294,7 @@ pub(super) async fn resolve_endpoint_input(
             (NativeApi::Auto, NativeApiSource::Auto)
         }
     };
-    let existing_api_keys = existing_endpoint_api_keys.unwrap_or_default();
-    let mut submitted_key_labels = std::collections::HashSet::<String>::new();
-    let mut api_keys = Vec::with_capacity(body.api_keys.len());
-    for (index, submitted) in body.api_keys.into_iter().enumerate() {
-        let key_label = submitted.key_label.trim();
-        let raw_api_key = submitted.api_key.trim();
-        if !key_label.is_empty() && !submitted_key_labels.insert(key_label.to_string()) {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "endpoint api key labels must not contain duplicates",
-            ));
-        }
-        let existing_key = if let Some(key_id) = submitted.key_id {
-            let matched = existing_api_keys.iter().find(|key| key.key_id == key_id);
-            if matched.is_none() {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_endpoint_key",
-                    "endpoint key not found for this endpoint",
-                ));
-            }
-            matched
-        } else if !key_label.is_empty() {
-            existing_api_keys
-                .iter()
-                .find(|key| key.key_label == key_label)
-        } else {
-            None
-        };
-        let resolved_api_key = if raw_api_key.is_empty() {
-            existing_key
-                .map(|key| key.api_key.clone())
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        "endpoint api key value is required",
-                    )
-                })?
-        } else {
-            raw_api_key.to_string()
-        };
-        api_keys.push(db::EndpointApiKeyCreate {
-            key_label: if key_label.is_empty() {
-                existing_key
-                    .map(|key| key.key_label.clone())
-                    .filter(|value| !value.trim().is_empty())
-                    .unwrap_or_else(|| format!("key {}", index + 1))
-            } else {
-                key_label.to_string()
-            },
-            api_key: resolved_api_key,
-            position: i32::try_from(index).unwrap_or(i32::MAX),
-            enabled: submitted
-                .enabled
-                .unwrap_or_else(|| existing_key.map(|key| key.enabled).unwrap_or(true)),
-            key_id: existing_key.map(|key| key.key_id),
-        });
-    }
+    let mut api_keys = resolve_endpoint_keys(body.api_keys, &[])?;
     if api_keys.is_empty() && !body.api_key.trim().is_empty() {
         api_keys.push(db::EndpointApiKeyCreate {
             key_label: if body.name.trim().is_empty() {
@@ -307,40 +308,9 @@ pub(super) async fn resolve_endpoint_input(
             key_id: None,
         });
     }
-    if api_keys.is_empty() {
-        // Issue #1004 P1: an OpenAI endpoint may be saved without any API
-        // key so the device login can be completed first. Every other
-        // provider keeps the mandatory key. An update that submits no key
-        // row keeps the stored keys instead of erasing them.
-        if body.provider != db::EndpointProvider::OpenAi {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "at least one endpoint api key is required",
-            ));
-        }
-        for existing in existing_api_keys.iter() {
-            api_keys.push(db::EndpointApiKeyCreate {
-                key_label: existing.key_label.clone(),
-                api_key: existing.api_key.clone(),
-                position: existing.position,
-                enabled: existing.enabled,
-                key_id: Some(existing.key_id),
-            });
-        }
-    }
-    if !api_keys.is_empty() && !api_keys.iter().any(|key| key.enabled) {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "at least one endpoint api key must be enabled",
-        ));
-    }
-    // Issue #1004 P1: a keyless OpenAI endpoint has no platform key at all;
-    // the legacy single-key column stays empty instead of indexing an empty
-    // list.
     let api_key = api_keys
-        .first()
+        .iter()
+        .find(|key| key.enabled)
         .map(|key| key.api_key.clone())
         .unwrap_or_default();
     // Issue #368 Phase B: outbound proxy default. `None` (omitted/null)
@@ -384,32 +354,28 @@ pub(super) async fn resolve_endpoint_input(
     // non-OpenAI provider rejects a submitted key and forces a clear, so
     // switching an endpoint away from OpenAI drops any stored key. Never
     // echoed back.
-    let admin_api_key = resolve_admin_api_key(
-        body.provider,
-        body.admin_api_key.as_deref(),
-        existing_admin_api_key.as_deref(),
-    )
-    .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, "invalid_admin_api_key", message))?;
-    Ok((
-        EndpointCreate {
-            scope: body.scope,
-            owner_user_id: body.owner_user_id,
-            name: body.name,
-            provider: body.provider,
-            provider_region: body.provider_region,
-            service_tier: body.service_tier,
-            base_url,
-            native_api,
-            native_api_source,
-            api_key,
-            api_keys,
-            key_lb_enabled: body.key_lb_enabled,
-            enabled: body.enabled.unwrap_or(true),
-            proxy_url,
-            active_windows,
-        },
+    let admin_api_key = resolve_admin_api_key(body.provider, body.admin_api_key.as_deref(), None)
+        .map_err(|message| {
+        ApiError::new(StatusCode::BAD_REQUEST, "invalid_admin_api_key", message)
+    })?;
+    Ok(EndpointCreate {
+        scope: body.scope,
+        owner_user_id: body.owner_user_id,
+        name: body.name,
+        provider: body.provider,
+        provider_region: body.provider_region,
+        service_tier: body.service_tier,
+        base_url,
+        native_api,
+        native_api_source,
+        api_key,
+        api_keys,
+        key_lb_enabled: body.key_lb_enabled,
+        enabled: body.enabled.unwrap_or(true),
+        proxy_url,
+        active_windows,
         admin_api_key,
-    ))
+    })
 }
 
 /// Issue #368 Phase B: normalize and validate an outbound proxy URL.

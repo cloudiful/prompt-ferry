@@ -870,32 +870,40 @@ async fn run_chatgpt_subscription_probe(
             "no upstream model matched rule".to_string(),
         );
     };
-    let token = match state
+    let probe = match state
         .config_repository
-        .get_endpoint_oauth_token(target.endpoint_id)
+        .endpoint_probe(target.endpoint_id)
         .await
     {
-        Ok(Some(token)) => token,
-        Ok(None) => {
+        Ok(Some(probe))
+            if probe.endpoint.has_oauth_token
+                && probe.endpoint.enabled
+                && probe.endpoint.provider == target.provider
+                && probe.endpoint.base_url == target.base_url
+                && probe.proxy_url == target.proxy_url =>
+        {
+            probe
+        }
+        Ok(_) => {
             return (
                 model,
-                StatusCode::BAD_REQUEST,
-                "complete the ChatGPT login for this endpoint first".to_string(),
+                StatusCode::CONFLICT,
+                "endpoint changed; retry the probe".to_string(),
             );
         }
-        Err(err) => {
+        Err(_) => {
             return (
                 model,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                truncate_message(&maybe_redact(state, &err.to_string())),
+                "failed to load endpoint".to_string(),
             );
         }
     };
-    match chatgpt_backend::fetch_stored_endpoint_quota(
+    match chatgpt_backend::fetch_probe_quota(
         &state.config_repository,
         client,
-        target.endpoint_id,
-        &token,
+        &probe.endpoint,
+        Some(target.target_id),
     )
     .await
     {

@@ -11,7 +11,7 @@ export const settingsMessages = {
     cacheAlertSaved: '缓存报警设置已保存',
     cacheAlertSecret: '钉钉 Secret',
     cacheAlertSecretConfigured: '已配置',
-    cacheAlertSecretHelp: '留空保持不变；服务端仅回传是否已配置，不回显明文。',
+    cacheAlertSecretHelp: '留空保留原密钥。',
     cacheAlertSecretKeeping: '保持不变',
     cacheAlertSecretNotConfigured: '未配置',
     cacheAlertSecretPlaceholder: '输入新 secret',
@@ -21,7 +21,6 @@ export const settingsMessages = {
       '用户名与密码必须成对填写；修改用户名需要同时填写新密码。',
     cacheAlertSmtpEnabled: '启用 SMTP 邮件报警',
     cacheAlertSmtpFrom: '发件地址',
-    cacheAlertSmtpFromHelp: '报警邮件使用的发件人地址。',
     cacheAlertSmtpFromInvalid: '发件地址不是有效的邮箱地址。',
     cacheAlertSmtpFromPlaceholder: 'alerts@example.com',
     cacheAlertSmtpFromRequired: '启用 SMTP 时必须填写发件地址。',
@@ -32,14 +31,13 @@ export const settingsMessages = {
     cacheAlertSmtpHostPlaceholder: 'smtp.example.com',
     cacheAlertSmtpHostRequired: '启用 SMTP 时必须填写 SMTP 服务器。',
     cacheAlertSmtpPassword: '密码',
-    cacheAlertSmtpPasswordHelp:
-      '留空保持已保存的密码；服务端仅回传是否已保存，不回显明文。',
+    cacheAlertSmtpPasswordHelp: '留空保留原密码。',
     cacheAlertSmtpPasswordKeeping: '保持已保存',
     cacheAlertSmtpPasswordNotSaved: '未保存',
     cacheAlertSmtpPasswordPlaceholder: '输入新密码',
     cacheAlertSmtpPasswordReplacing: '将替换',
     cacheAlertSmtpPasswordSaved: '已保存',
-    cacheAlertSmtpPasswordStored: '密码按你的选择以明文保存在数据库中。',
+    cacheAlertSmtpPasswordStored: 'SMTP 密码以明文保存在数据库中。',
     cacheAlertSmtpPort: '端口',
     cacheAlertSmtpPortHelp: '1 到 65535。',
     cacheAlertSmtpPortPlaceholder: '465',
@@ -60,10 +58,8 @@ export const settingsMessages = {
     cacheAlertThreshold: '缓存率阈值',
     cacheAlertThresholdHelp: '窗口内折叠感知缓存率低于该值即触发报警。',
     cacheAlertThresholdPlaceholder: '0.2',
-    cacheAlertTitle: '缓存报警',
     cacheAlertUnavailable: '当前环境不支持缓存报警配置。',
     cacheAlertWebhookUrl: '钉钉 Webhook',
-    cacheAlertWebhookUrlHelp: '钉钉机器人的 Webhook 地址。',
     cacheAlertWebhookUrlPlaceholder:
       'https://oapi.dingtalk.com/robot/send?access_token=...',
     cacheAlertWindowMinutes: '检测窗口（分钟）',
@@ -87,7 +83,7 @@ export const settingsMessages = {
     configArchiveExportDone: '加密归档已下载',
     configArchiveExportFingerprint: '指纹',
     configArchiveExportFootnote:
-      '口令仅用于本次导出，导出后立即清除。归档包含可恢复的配置：账号、API 密钥、上游 API 与 OAuth 凭据、模型路由、MCP 服务器及其凭据与个人 OAuth 授权、脱敏规则、设置以及每位用户显式选择的端点；不包含数据库结构、请求历史、节点身份、已存对象或 Valkey 负载，目标部署使用自己的 Valkey 连接与主密钥。',
+      '导出后立即清除口令。归档包含账号、API 密钥、上游 API 与 OAuth 凭据、模型路由、MCP 服务器及其凭据和个人 OAuth 授权、脱敏规则、设置和用户指定的端点。不含数据库结构、请求历史、节点身份、已存对象或 Valkey 数据。目标部署沿用自己的 Valkey 连接和主密钥。',
     configArchiveExportFormatVersion: '格式版本',
     configArchiveExportSize: '字节数',
     configArchiveExportTitle: '导出配置归档',
@@ -133,9 +129,8 @@ export const settingsMessages = {
     settingsStorage: '共享 Valkey',
     settingsCacheAlert: '缓存报警',
     settingsConfigArchive: '配置归档',
-    sharedValkeyTitle: '共享 Valkey',
     sharedValkeyHint:
-      '数据库 node 必须使用共享 Valkey；修改配置会停止旧配置的 node，需要协调重启，不会在线热替换。',
+      '数据库节点必须使用共享 Valkey。修改配置会停止使用旧配置的节点，请安排统一重启。',
     sharedValkeyUrl: 'Valkey URL',
     sharedValkeyUrlHelp:
       '留空保持不变。URL 在数据库中以加密形式保存，读取时只回显脱敏地址。',
@@ -180,8 +175,7 @@ export const settingsMessages = {
     cacheAlertSaved: 'Cache alert settings saved',
     cacheAlertSecret: 'DingTalk secret',
     cacheAlertSecretConfigured: 'Configured',
-    cacheAlertSecretHelp:
-      'Leave blank to keep; the server reports presence only and never echoes the secret.',
+    cacheAlertSecretHelp: 'Leave blank to keep the current secret.',
     cacheAlertSecretKeeping: 'Keep stored',
     cacheAlertSecretNotConfigured: 'Not configured',
     cacheAlertSecretPlaceholder: 'Enter a new secret',
@@ -191,7 +185,6 @@ export const settingsMessages = {
       'The username and the password go together; a new username needs a new password.',
     cacheAlertSmtpEnabled: 'Enable SMTP email alerts',
     cacheAlertSmtpFrom: 'Sender address',
-    cacheAlertSmtpFromHelp: 'The sender address of the alert email.',
     cacheAlertSmtpFromInvalid:
       'The sender address is not a valid email address.',
     cacheAlertSmtpFromPlaceholder: 'alerts@example.com',
@@ -205,15 +198,14 @@ export const settingsMessages = {
     cacheAlertSmtpHostRequired:
       'The SMTP server is required while SMTP is enabled.',
     cacheAlertSmtpPassword: 'Password',
-    cacheAlertSmtpPasswordHelp:
-      'Leave blank to keep the saved password; the server reports presence only and never echoes it.',
+    cacheAlertSmtpPasswordHelp: 'Leave blank to keep the saved password.',
     cacheAlertSmtpPasswordKeeping: 'Keeping the saved one',
     cacheAlertSmtpPasswordNotSaved: 'Not saved',
     cacheAlertSmtpPasswordPlaceholder: 'Enter a new password',
     cacheAlertSmtpPasswordReplacing: 'Will replace',
     cacheAlertSmtpPasswordSaved: 'Saved',
     cacheAlertSmtpPasswordStored:
-      'The password is stored in plain text in the database, as you chose.',
+      'The database stores the SMTP password in plain text.',
     cacheAlertSmtpPort: 'Port',
     cacheAlertSmtpPortHelp: '1 to 65535.',
     cacheAlertSmtpPortPlaceholder: '465',
@@ -239,10 +231,8 @@ export const settingsMessages = {
     cacheAlertThresholdHelp:
       'Alerts when the fold-aware cache rate in the window drops below this value.',
     cacheAlertThresholdPlaceholder: '0.2',
-    cacheAlertTitle: 'Cache alerts',
     cacheAlertUnavailable: 'Cache alert settings are not available here.',
     cacheAlertWebhookUrl: 'DingTalk webhook',
-    cacheAlertWebhookUrlHelp: 'Webhook URL of the DingTalk robot.',
     cacheAlertWebhookUrlPlaceholder:
       'https://oapi.dingtalk.com/robot/send?access_token=...',
     cacheAlertWindowMinutes: 'Detection window (minutes)',
@@ -267,7 +257,7 @@ export const settingsMessages = {
     configArchiveExportDone: 'Encrypted archive downloaded',
     configArchiveExportFingerprint: 'Fingerprint',
     configArchiveExportFootnote:
-      'The passphrase is used for this export only and cleared immediately afterwards. The archive holds the restorable configuration: accounts, API keys, upstream API and OAuth credentials, model routes, MCP servers with their credentials and personal OAuth grants, redaction rules, settings and the explicit endpoint selection of each user. It holds no database schema, request history, node identity, stored objects or Valkey payload; the target deployment keeps its own Valkey connection and master secret.',
+      'The passphrase is cleared immediately after export. The archive includes accounts, API keys, upstream API and OAuth credentials, model routes, MCP servers and credentials, personal OAuth grants, redaction rules, settings and user-selected endpoints. It excludes database schema, request history, node identities, stored objects and Valkey data. The target keeps its own Valkey connection and master secret.',
     configArchiveExportFormatVersion: 'Format version',
     configArchiveExportSize: 'Size (bytes)',
     configArchiveExportTitle: 'Export configuration archive',
@@ -313,9 +303,8 @@ export const settingsMessages = {
     settingsStorage: 'Shared Valkey',
     settingsCacheAlert: 'Cache alerts',
     settingsConfigArchive: 'Config archive',
-    sharedValkeyTitle: 'Shared Valkey',
     sharedValkeyHint:
-      'Database nodes require shared Valkey; changing its configuration stops nodes on the old revision and requires a coordinated restart, never a hot swap.',
+      'Database nodes require shared Valkey. Changes stop nodes using the old settings. Plan a coordinated restart.',
     sharedValkeyUrl: 'Valkey URL',
     sharedValkeyUrlHelp:
       'Leave blank to keep the stored URL. The URL is encrypted in the database and only a masked address is returned.',

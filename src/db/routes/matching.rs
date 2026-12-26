@@ -5,8 +5,9 @@ pub fn model_pattern_matches(pattern: &str, model: &str) -> bool {
 }
 
 pub async fn get_route(pool: &PgPool, route_id: uuid::Uuid) -> Result<Option<RouteConfig>> {
+    let mut tx = crate::db::endpoints::route_snapshot(pool).await?;
     let route = sqlx::query_file!("src/sql/routes/get_route.sql", route_id,)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?
         .map(|row| RouteConfig {
             embedding_dimensions_override: None,
@@ -37,7 +38,7 @@ pub async fn get_route(pool: &PgPool, route_id: uuid::Uuid) -> Result<Option<Rou
         });
     match route {
         Some(route) => Ok(
-            crate::db::endpoints::attach_route_config_credentials(pool, vec![route])
+            crate::db::endpoints::attach_route_config_credentials(tx, vec![route])
                 .await?
                 .into_iter()
                 .next(),

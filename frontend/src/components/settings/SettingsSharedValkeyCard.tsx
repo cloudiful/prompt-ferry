@@ -1,13 +1,7 @@
 import { Alert } from '@cloudiful/ui/feedback'
-import {
-  Database,
-  LoaderCircle,
-  RefreshCw,
-  Save,
-  TriangleAlert,
-} from 'lucide-react'
+import { LoaderCircle, RefreshCw, Save, TriangleAlert } from 'lucide-react'
 import { Button, Input, Label } from '@cloudiful/ui/controls'
-import { SettingsCard } from '@/components/settings/SettingsCard'
+import { SettingsCard } from '@cloudiful/ui/form'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { useSettingsSharedValkey } from '@/lib/settings-shared-valkey'
@@ -42,7 +36,7 @@ export function SettingsSharedValkeyCard() {
   }
 
   return (
-    <SettingsCard icon={Database} title={t('sharedValkeyTitle')}>
+    <SettingsCard compact>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
           {t('sharedValkeyHint')}

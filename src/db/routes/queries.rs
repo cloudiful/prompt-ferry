@@ -136,10 +136,10 @@ pub async fn list_visible_model_route_endpoints_strict(
     pool: &PgPool,
     user_id: i64,
 ) -> Result<Vec<RouteConfig>> {
-    let db = postgres_connection(pool);
+    let db = crate::db::endpoints::endpoint_snapshot(pool).await?;
     let statement = visible_endpoints_statement(user_id);
     let rows = db.query_all(&statement).await.map_err(native_error)?;
-    let routes = rows
+    let mut routes = rows
         .iter()
         .map(|row| {
             Ok(RouteConfig {
@@ -177,7 +177,19 @@ pub async fn list_visible_model_route_endpoints_strict(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    crate::db::endpoints::attach_route_config_credentials(pool, routes).await
+    let ids = routes
+        .iter()
+        .map(|route| route.route_id)
+        .collect::<Vec<_>>();
+    let mut keys = crate::db::endpoints::list_endpoint_api_keys_native(&db, &ids).await?;
+    let subscriptions = crate::db::endpoints::oauth_token_endpoint_ids_on(&db, Some(&ids)).await?;
+    db.commit().await?;
+    for route in &mut routes {
+        route.api_keys = keys.remove(&route.route_id).unwrap_or_default();
+        crate::db::endpoints::refresh_key_mirror(&mut route.api_key, &route.api_keys);
+        route.has_oauth_token = subscriptions.contains(&route.route_id);
+    }
+    Ok(routes)
 }
 
 /// The native endpoint projection over rules, targets and endpoints.
@@ -243,6 +255,7 @@ fn visible_endpoints_statement(user_id: i64) -> SelectStatement {
         .and_where(Expr::col((rules, model_endpoint_rules::Column::Enabled)).eq(true))
         .and_where(Expr::col((targets, model_route_targets::Column::Enabled)).eq(true))
         .and_where(Expr::col((endpoints.clone(), endpoint_column("enabled"))).eq(true))
+        .cond_where(visible_endpoint(user_id))
         .and_where(
             Expr::col((rules, model_endpoint_rules::Column::Scope))
                 .eq("user")

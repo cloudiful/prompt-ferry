@@ -106,6 +106,22 @@ struct ClientKeyRow {
     user_id: i64,
 }
 
+fn visible_endpoint(user_id: i64) -> sea_orm::Condition {
+    use crate::db::entities::postgres::provider_endpoints::Column;
+    use sea_orm::{ColumnTrait, Condition};
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Column::Scope.eq("user"))
+                .add(Column::OwnerUserId.eq(user_id)),
+        )
+        .add(
+            Condition::all()
+                .add(Column::Scope.eq("admin"))
+                .add(Column::OwnerUserId.is_null()),
+        )
+}
+
 fn fallback_api_keys(
     endpoint_id: uuid::Uuid,
     endpoint_name: &str,

@@ -1,5 +1,5 @@
 import { ExternalLink, LoaderCircle, RefreshCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { OAuthDeviceStartResponse } from '@/generated/admin-api'
 import type { MessageKey } from '@/i18n'
 import {
@@ -19,7 +19,6 @@ import {
 type EndpointOAuthDeviceLoginProps = {
   actionPending: boolean
   captureStatusSnapshot: () => OAuthStatusSnapshot
-  dialogGeneration: number
   endpointId: string
   isSnapshotCurrent: (snapshot: OAuthStatusSnapshot) => boolean
   refreshStatus: () => Promise<void>
@@ -29,7 +28,6 @@ type EndpointOAuthDeviceLoginProps = {
 export function EndpointOAuthDeviceLogin({
   actionPending,
   captureStatusSnapshot,
-  dialogGeneration,
   endpointId,
   isSnapshotCurrent,
   refreshStatus,
@@ -63,14 +61,14 @@ export function EndpointOAuthDeviceLogin({
     }
   }
 
-  function releaseFlow(): void {
+  const releaseFlow = useEffectEvent(() => {
     flowGenerationRef.current += 1
     stopPolling()
     flowEndpointIdRef.current = ''
     deviceRef.current = null
     startingRef.current = false
     pollingRef.current = false
-  }
+  })
 
   useEffect(() => {
     releaseFlow()
@@ -79,7 +77,7 @@ export function EndpointOAuthDeviceLogin({
     setPolling(false)
     setMessage(null)
     return () => releaseFlow()
-  }, [dialogGeneration, endpointId])
+  }, [endpointId])
 
   function currentFlowIsValid(
     snapshot: OAuthStatusSnapshot,
@@ -88,7 +86,6 @@ export function EndpointOAuthDeviceLogin({
   ): boolean {
     return (
       snapshot.endpointId === endpointId &&
-      snapshot.dialogGeneration === dialogGeneration &&
       isCurrentRef.current(snapshot) &&
       flowGenerationRef.current === flowGeneration &&
       flowEndpointIdRef.current === endpointId &&

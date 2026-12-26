@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  BellRing,
   LoaderCircle,
   Mail,
   Plus,
@@ -11,7 +10,7 @@ import {
 } from 'lucide-react'
 import { Button, Input, Label } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
-import { SettingsCard } from '@/components/settings/SettingsCard'
+import { SettingsCard } from '@cloudiful/ui/form'
 import {
   Select,
   SelectContent,
@@ -241,7 +240,7 @@ export function SettingsCacheAlertTab() {
           {t('error')}
         </p>
       ) : null}
-      <SettingsCard icon={BellRing} title={t('cacheAlertTitle')}>
+      <SettingsCard compact>
         <form
           className="grid min-w-0 gap-3"
           noValidate
@@ -278,8 +277,10 @@ export function SettingsCacheAlertTab() {
                   />
                 </span>
               ) : null}
+              <Label className="text-xs" htmlFor="settings-cache-alert-enabled">
+                {t('cacheAlertEnabled')}
+              </Label>
               <Switch
-                aria-label={t('cacheAlertEnabled')}
                 checked={form.enabled}
                 disabled={disabled}
                 id="settings-cache-alert-enabled"
@@ -393,9 +394,6 @@ export function SettingsCacheAlertTab() {
                       placeholder={t('cacheAlertWebhookUrlPlaceholder')}
                       value={form.dingtalk_webhook_url}
                     />
-                    <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
-                      {t('cacheAlertWebhookUrlHelp')}
-                    </p>
                   </div>
 
                   <div className="grid min-w-0 gap-1 sm:col-span-2">
@@ -591,11 +589,7 @@ export function SettingsCacheAlertTab() {
                           id="settings-cache-alert-smtp-from-error"
                           message={issueMessage(issueFor('from'))}
                         />
-                      ) : (
-                        <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
-                          {t('cacheAlertSmtpFromHelp')}
-                        </p>
-                      )}
+                      ) : null}
                     </div>
 
                     <div className="grid min-w-0 gap-1 sm:col-span-2">

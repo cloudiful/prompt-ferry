@@ -12,7 +12,7 @@ export const redactionMessages = {
     ruleEnabled: '启用',
     showRulePattern: '显示匹配内容',
     ruleMetadataHint:
-      '名称和备注仅供管理，不参与匹配。停用不影响其他范围的同名规则。',
+      '匹配时忽略模式首尾空白、名称和备注。停用不影响其他范围的同名规则。',
     ruleReservedToken: '匹配内容不能包含脱敏占位符。',
     updateRuleDraft: '更新草稿',
     contains: '忽略大小写',
@@ -66,8 +66,11 @@ export const redactionMessages = {
     wordMatch: '完整词',
     wholeLineMatch: '整行相等',
     wildcardMatch: '通配符',
-    advancedMatchHint:
-      '忽略模式首尾空白。以下三种区分大小写：完整词首尾须为 Unicode 词字符，dev 不匹配 developer；整行相等要求整行内容完全一致；通配符 api-*-? 中 * 匹配任意个字符，? 匹配一个字符，均不跨行，须含字面量且不能以 * 开头或结尾。',
+    matchTypeWordHint:
+      '区分大小写，首尾须为 Unicode 词字符。dev 不匹配 developer。',
+    matchTypeWholeLineHint: '区分大小写，整行内容须与模式完全一致。',
+    matchTypeWildcardHint:
+      '区分大小写，不跨行。* 匹配零个或多个字符，? 匹配一个字符。须含字面量，首尾不能是 *，例如 api-*-?。',
     discardRules: '放弃未保存的规则更改？',
     savedEffective: '已保存的公共 + 当前所选用户规则（不含草稿）',
     scopeFieldHint: '全文仅替换命中内容；单行将命中扩展为整行替换。',
@@ -111,7 +114,7 @@ export const redactionMessages = {
     ruleEnabled: 'Enabled',
     showRulePattern: 'Show pattern',
     ruleMetadataHint:
-      'Names and notes are not matched. Pausing a rule does not affect other scopes.',
+      'Patterns are trimmed. Names and notes are not matched. Pausing a rule does not affect other scopes.',
     ruleReservedToken: 'Patterns cannot contain redaction tokens.',
     updateRuleDraft: 'Update draft',
     contains: 'Ignore case',
@@ -167,8 +170,11 @@ export const redactionMessages = {
     wordMatch: 'Whole word',
     wholeLineMatch: 'Whole line',
     wildcardMatch: 'Wildcard',
-    advancedMatchHint:
-      'Patterns are trimmed. These three modes are case-sensitive: words must start and end with Unicode word characters (dev excludes developer); whole lines must match literally; in api-*-?, * matches zero or more characters and ? matches one, never across lines. Include literal text and do not start or end with *.',
+    matchTypeWordHint:
+      'Case-sensitive. Start and end with Unicode word characters. dev does not match developer.',
+    matchTypeWholeLineHint: 'The entire line must match, including case.',
+    matchTypeWildcardHint:
+      'Case-sensitive, single line. * matches zero or more characters and ? matches one. Include literal text and never start or end with *, e.g. api-*-?.',
     discardRules: 'Discard unsaved rule changes?',
     savedEffective: 'Saved global + selected user rules (excludes drafts)',
     scopeFieldHint:

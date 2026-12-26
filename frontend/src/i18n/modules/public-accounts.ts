@@ -1,6 +1,8 @@
 export const publicAccountMessages = {
   'en-US': {
-    myUpstreamAccounts: 'My accounts',
+    upstreamAccounts: 'Upstream accounts',
+    myAccounts: 'My accounts',
+    platformAccounts: 'Platform accounts',
     accountPools: 'Account pools',
     poolAdd: 'Add account',
     poolLabel: 'Account label',
@@ -22,10 +24,6 @@ export const publicAccountMessages = {
     poolInvalidMembers:
       'Check the exact usernames and exclude your own account.',
     poolDraftMember: 'Add this username or clear the field.',
-    poolPrivateCost:
-      'Only the owner can use this account. Provider terms and charges still apply.',
-    poolSharedCost:
-      'Other users you allow consume your quota and pay the usual rate, capped at their available balance. You receive 100% of each payment. Your provider may charge you separately.',
     poolAcceptance: 'Contributions',
     poolOwner: 'Owner',
     poolOpen: 'Open pool',
@@ -42,22 +40,12 @@ export const publicAccountMessages = {
     poolEmpty: 'No official pools are accepting accounts.',
     poolUnavailable:
       'This pool is no longer available. Choose another pool and confirm again.',
-    poolWarning:
-      'Share only plans the provider explicitly permits for pooled use.',
-    poolChatWarning:
-      'Personal ChatGPT terms prohibit sharing without special authorization.',
-    poolCost:
-      'Sharing consumes the account’s quota and may incur provider charges.',
-    poolBilling:
-      'Your eligible accounts are used first with no platform fee. When you use someone else’s account, the charge is capped at your available balance. The contributor’s wallet receives 100% of the amount debited.',
     contributionIncome: 'Contribution income',
     poolToday: 'Today',
     poolLifetime: 'Lifetime',
     poolCredits: 'Lifetime credit count',
     poolIncludesDeleted: 'Includes earnings from deleted accounts',
     poolAccountId: 'Pool account ID',
-    poolAgree:
-      'I have provider authorization for this access and accept the costs.',
     poolKey: 'API key',
     poolReplace: 'New API key (leave blank to keep the current key)',
     poolLogin: 'Authorize ChatGPT',
@@ -78,15 +66,17 @@ export const publicAccountMessages = {
     poolAccepting: 'Accepting',
     poolNotAccepting: 'Closed',
     poolFailed: 'Could not load account pools.',
-    poolOpenConfirm: 'Confirm authorization',
-    poolSaved: 'Account pool updated',
+    poolNoContributions: 'No accounts in these pools.',
+    poolNoAccounts: 'No accounts yet.',
     poolApiPlan: 'API key',
     poolChatPlan: 'ChatGPT subscription',
     poolInvalid: 'Authorization revoked',
     poolPending: 'Account saved. Authorize ChatGPT to start using it.',
   },
   'zh-CN': {
-    myUpstreamAccounts: '我的上游账号',
+    upstreamAccounts: '上游账号',
+    myAccounts: '我的账号',
+    platformAccounts: '平台账号',
     accountPools: '账号池管理',
     poolAdd: '添加账号',
     poolLabel: '账号名称',
@@ -105,15 +95,12 @@ export const publicAccountMessages = {
     poolNoMembers: '请至少添加一位成员。',
     poolInvalidMembers: '请核对完整用户名，不要添加自己。',
     poolDraftMember: '请添加该用户名或清空输入框。',
-    poolPrivateCost: '仅账号所有者可用，仍须遵守服务商条款并承担相应费用。',
-    poolSharedCost:
-      '获准使用的其他用户会消耗你的额度，按原价计费，最多扣至余额为零。实扣金额全部转入你的钱包，服务商可能另行收费。',
     poolAcceptance: '接收账号',
     poolOwner: '所有者',
     poolOpen: '开放账号池',
     poolClose: '关闭账号池',
     poolClosed: '账号池已关闭',
-    poolDisabled: '端点已停用',
+    poolDisabled: '上游节点已停用',
     poolPause: '暂停使用',
     poolPaused: '已暂停',
     poolActive: '可用',
@@ -123,19 +110,12 @@ export const publicAccountMessages = {
     poolAllow: '解除禁用',
     poolEmpty: '当前没有接收账号的官方账号池。',
     poolUnavailable: '所选账号池已不可用，请选择其他账号池并重新确认。',
-    poolWarning: '仅可共享服务商明确允许入池的套餐。',
-    poolChatWarning:
-      '普通个人 ChatGPT 条款禁止将账号提供给他人使用，必须另获特别授权。',
-    poolCost: '共享会消耗该账号的额度，服务商可能另行收费。',
-    poolBilling:
-      '优先使用自己的可用账号，免平台费。使用他人账号时，扣费不超过你的可用余额，实扣金额的 100% 转入贡献者钱包。',
     contributionIncome: '贡献收益',
     poolToday: '今日',
     poolLifetime: '累计',
     poolCredits: '累计入账笔数',
     poolIncludesDeleted: '含已删除账号的收益',
     poolAccountId: '池内账号 ID',
-    poolAgree: '我已获得服务商对上述使用范围的授权，并同意承担相应费用。',
     poolKey: 'API 密钥',
     poolReplace: '新 API 密钥（留空保留原密钥）',
     poolLogin: '授权 ChatGPT',
@@ -155,8 +135,8 @@ export const publicAccountMessages = {
     poolAccepting: '已开放',
     poolNotAccepting: '已关闭',
     poolFailed: '无法加载账号池。',
-    poolOpenConfirm: '我确认服务商允许此用途',
-    poolSaved: '账号池已更新',
+    poolNoContributions: '账号池内暂无账号。',
+    poolNoAccounts: '暂无账号',
     poolApiPlan: 'API 密钥',
     poolChatPlan: 'ChatGPT 订阅',
     poolInvalid: '授权已失效',

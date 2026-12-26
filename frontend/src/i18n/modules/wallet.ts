@@ -2,8 +2,7 @@ export const walletMessages = {
   'zh-CN': {
     myWallet: '我的钱包',
     bwTopUp: '充值',
-    bwTopUpGuide:
-      '目前由管理员手动充值。请联系管理员，提供你的用户 ID 和充值金额。',
+    bwTopUpGuide: '请将用户 ID 和充值金额发给管理员办理充值。',
     bwYourId: '你的用户 ID',
     bwCopyId: '复制用户 ID',
     adminBilling: '计费管理',
@@ -102,8 +101,7 @@ export const walletMessages = {
   'en-US': {
     myWallet: 'My wallet',
     bwTopUp: 'Top up',
-    bwTopUpGuide:
-      'For a manual top-up, contact your administrator with your user ID and the amount you want to add.',
+    bwTopUpGuide: 'Send your user ID and top-up amount to your administrator.',
     bwYourId: 'Your user ID',
     bwCopyId: 'Copy user ID',
     adminBilling: 'Billing',

@@ -614,6 +614,13 @@ export type EndpointContributions = {
     open: boolean;
 };
 
+export type EndpointKeysRequest = {
+    admin_api_key?: string | null;
+    api_keys: Array<EndpointApiKeyRequest>;
+    expected_updated_at: string;
+    key_lb_enabled: boolean;
+};
+
 /**
  * Issue #993 P1: the upstream model identifiers one endpoint advertises.
  * Sorted and de-duplicated. A discovery failure is a bounded admin error
@@ -669,29 +676,12 @@ export type EndpointRequest = {
      * means all-day; `Some([...])` replaces after validation.
      */
     active_windows?: Array<ActiveWindow> | null;
-    /**
-     * Issue #589: optional OpenAI Admin API key, accepted only for the
-     * OpenAI provider. `None` (omitted) keeps the stored value on PATCH
-     * (`None` on create means unset); `Some("")`/whitespace clears it;
-     * `Some(key)` replaces it. A non-OpenAI provider rejects a non-empty
-     * value and always clears any stored key. Server-side only: responses
-     * expose just `has_admin_api_key`.
-     */
     admin_api_key?: string | null;
-    /**
-     * Legacy single-key field. Every provider except OpenAI requires at
-     * least one API key; an OpenAI endpoint may be saved without any key so
-     * the ChatGPT device login can be completed first.
-     */
     api_key: string;
-    /**
-     * Per-key rows. Every provider except OpenAI requires at least one key
-     * row; an OpenAI endpoint may be saved with no key row at all, and an
-     * update that submits none keeps the stored keys.
-     */
     api_keys?: Array<EndpointApiKeyRequest>;
     base_url: string;
     enabled?: boolean | null;
+    expected_updated_at?: string | null;
     /**
      * Issue #368 Phase B: carry hint for the proxy secret. Accepted for
      * forward-compat with the masked frontend input; the server ignores it
@@ -3260,9 +3250,17 @@ export type UpdateEndpointData = {
 
 export type UpdateEndpointErrors = {
     /**
+     * Invalid endpoint metadata
+     */
+    400: ErrorEnvelope;
+    /**
      * Endpoint not found
      */
     404: ErrorEnvelope;
+    /**
+     * Endpoint changed or credentials are attached
+     */
+    409: ErrorEnvelope;
 };
 
 export type UpdateEndpointError = UpdateEndpointErrors[keyof UpdateEndpointErrors];
@@ -3293,6 +3291,44 @@ export type SetEndpointContributionsResponses = {
 };
 
 export type SetEndpointContributionsResponse = SetEndpointContributionsResponses[keyof SetEndpointContributionsResponses];
+
+export type UpdateEndpointKeysData = {
+    body: EndpointKeysRequest;
+    path: {
+        /**
+         * Endpoint ID
+         */
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/endpoints/{endpoint_id}/keys';
+};
+
+export type UpdateEndpointKeysErrors = {
+    /**
+     * Invalid endpoint keys
+     */
+    400: ErrorEnvelope;
+    /**
+     * Endpoint not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Endpoint changed
+     */
+    409: ErrorEnvelope;
+};
+
+export type UpdateEndpointKeysError = UpdateEndpointKeysErrors[keyof UpdateEndpointKeysErrors];
+
+export type UpdateEndpointKeysResponses = {
+    /**
+     * Updated endpoint keys
+     */
+    200: ProviderEndpoint;
+};
+
+export type UpdateEndpointKeysResponse = UpdateEndpointKeysResponses[keyof UpdateEndpointKeysResponses];
 
 export type EndpointModelsData = {
     body?: never;

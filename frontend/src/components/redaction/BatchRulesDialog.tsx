@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import type { CustomStringRuleSchema } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
-import type { RedactionWorkspaceView } from '@/models/redaction'
+import { matchTypeHints, type RedactionWorkspaceView } from '@/models/redaction'
 import { prepareRuleBatch } from '@/redaction-rules'
 import { useMutation } from '@tanstack/react-query'
 import { previewRedactionMutation } from '@/generated/admin-api/@tanstack/react-query.gen'
@@ -100,7 +100,7 @@ export function BatchRulesDialog({
           ))}
         </fieldset>
         <p className="text-xs text-muted-foreground">
-          {t('advancedMatchHint')} {t('scopeFieldHint')}
+          {t(matchTypeHints[values.match_type])}
         </p>
         <fieldset className="flex gap-3 text-sm">
           <legend className="mb-2 font-medium">{t('scopeField')}</legend>
@@ -116,6 +116,7 @@ export function BatchRulesDialog({
             </label>
           ))}
         </fieldset>
+        <p className="text-xs text-muted-foreground">{t('scopeFieldHint')}</p>
         <div className="text-sm" aria-live="polite">
           {t('batchNew')} {additions.length} · {t('batchDuplicates')}{' '}
           {duplicates}

@@ -35,7 +35,17 @@ pub struct EndpointApiKeyRequest {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointKeysRequest {
+    pub expected_updated_at: DateTime<Utc>,
+    pub admin_api_key: Option<String>,
+    pub api_keys: Vec<EndpointApiKeyRequest>,
+    pub key_lb_enabled: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct EndpointRequest {
+    pub expected_updated_at: Option<DateTime<Utc>>,
     pub scope: String,
     pub owner_user_id: Option<i64>,
     pub name: String,
@@ -43,10 +53,6 @@ pub struct EndpointRequest {
     pub provider: EndpointProvider,
     #[serde(default)]
     pub provider_region: Option<EndpointRegion>,
-    /// Issue #599 R2a: requested upstream plan. Omitted keeps the stored
-    /// credential state; `platform_api_key` is always accepted (and clears
-    /// any stored OAuth token on update); `chatgpt_subscription` requires
-    /// the R2b OAuth login flow and is rejected until it lands.
     #[serde(default)]
     pub plan: Option<EndpointPlan>,
     /// Issue #637: free-form service-tier override. `None`/blank inherits
@@ -54,22 +60,10 @@ pub struct EndpointRequest {
     #[serde(default)]
     pub service_tier: Option<String>,
     pub base_url: String,
-    /// Legacy single-key field. Every provider except OpenAI requires at
-    /// least one API key; an OpenAI endpoint may be saved without any key so
-    /// the ChatGPT device login can be completed first.
     pub api_key: String,
-    /// Issue #589: optional OpenAI Admin API key, accepted only for the
-    /// OpenAI provider. `None` (omitted) keeps the stored value on PATCH
-    /// (`None` on create means unset); `Some("")`/whitespace clears it;
-    /// `Some(key)` replaces it. A non-OpenAI provider rejects a non-empty
-    /// value and always clears any stored key. Server-side only: responses
-    /// expose just `has_admin_api_key`.
     #[serde(default)]
     pub admin_api_key: Option<String>,
     #[serde(default)]
-    /// Per-key rows. Every provider except OpenAI requires at least one key
-    /// row; an OpenAI endpoint may be saved with no key row at all, and an
-    /// update that submits none keeps the stored keys.
     pub api_keys: Vec<EndpointApiKeyRequest>,
     #[serde(default)]
     pub key_lb_enabled: bool,

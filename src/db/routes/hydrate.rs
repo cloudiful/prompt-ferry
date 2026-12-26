@@ -279,7 +279,6 @@ pub(super) async fn model_route_candidates_by_rule(
     rule_id: Option<uuid::Uuid>,
     user_id: Option<i64>,
 ) -> Result<Vec<ModelRouteCandidate>> {
-    let connection = crate::db::seaorm::postgres_connection(pool);
     let user_id = if rule_id.is_some() {
         None
     } else {
@@ -296,7 +295,7 @@ pub(super) async fn model_route_candidates_by_rule(
         ),
         None => {
             let user_id = user_id.ok_or_else(|| anyhow!("user_id is required"))?;
-            statement.and_where(
+            statement.cond_where(visible_endpoint(user_id)).and_where(
                 Expr::col((
                     model_endpoint_rules::Entity,
                     model_endpoint_rules::Column::Scope,
@@ -344,6 +343,7 @@ pub(super) async fn model_route_candidates_by_rule(
             Order::Asc,
         )
         .to_owned();
+    let connection = crate::db::endpoints::endpoint_snapshot(pool).await?;
     let rows = connection
         .query_all(&statement)
         .await
@@ -352,17 +352,17 @@ pub(super) async fn model_route_candidates_by_rule(
         .iter()
         .map(decode_candidate)
         .collect::<Result<Vec<_>>>()?;
-    let endpoint_api_keys = crate::db::endpoints::list_endpoint_api_keys_by_endpoint_id(
-        pool,
-        &rows.iter().map(|row| row.endpoint_id).collect::<Vec<_>>(),
-    )
-    .await?;
+    let ids = rows.iter().map(|row| row.endpoint_id).collect::<Vec<_>>();
+    let endpoint_api_keys =
+        crate::db::endpoints::list_endpoint_api_keys_native(&connection, &ids).await?;
     // Issue #1004 P1: one existence query hydrates the non-secret
     // subscription eligibility flag for every candidate target.
-    let subscription_endpoints = crate::db::endpoints::list_oauth_token_endpoint_ids(pool).await?;
+    let subscription_endpoints =
+        crate::db::endpoints::oauth_token_endpoint_ids_on(&connection, Some(&ids)).await?;
+    connection.commit().await?;
 
     let mut grouped = Vec::<ModelRouteCandidate>::new();
-    for row in rows {
+    for mut row in rows {
         let api_keys = endpoint_api_keys
             .get(&row.endpoint_id)
             .cloned()
@@ -370,6 +370,7 @@ pub(super) async fn model_route_candidates_by_rule(
             .unwrap_or_else(|| {
                 fallback_api_keys(row.endpoint_id, &row.endpoint_name, &row.api_key)
             });
+        crate::db::endpoints::refresh_key_mirror(&mut row.api_key, &api_keys);
         let provider = crate::db::EndpointProvider::from_str_or_default(&row.provider);
         // Issue #637: target override wins, else the endpoint value, else
         // inherit (both blank/NULL).

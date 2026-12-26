@@ -1,8 +1,9 @@
 use super::*;
 
 pub async fn effective_route(pool: &PgPool, user_id: i64) -> Result<Option<RouteConfig>> {
+    let mut tx = crate::db::endpoints::route_snapshot(pool).await?;
     let route = sqlx::query_file!("src/sql/routes/effective_route.sql", user_id,)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?
         .map(|row| RouteConfig {
             embedding_dimensions_override: None,
@@ -34,7 +35,7 @@ pub async fn effective_route(pool: &PgPool, user_id: i64) -> Result<Option<Route
         });
     match route {
         Some(route) => Ok(
-            crate::db::endpoints::attach_route_config_credentials(pool, vec![route])
+            crate::db::endpoints::attach_route_config_credentials(tx, vec![route])
                 .await?
                 .into_iter()
                 .next(),
