@@ -4491,6 +4491,23 @@ components:
         server_id:
           type: string
           format: uuid
+    ContributionEarnings:
+      type: object
+      required:
+      - total
+      - today
+      - month
+      - count
+      properties:
+        count:
+          type: integer
+          format: int64
+        month:
+          type: string
+        today:
+          type: string
+        total:
+          type: string
     ConversationEndpointOverride:
       type: object
       required:
@@ -7540,6 +7557,10 @@ components:
         created_at:
           type: string
           format: date-time
+        earnings:
+          oneOf:
+          - $ref: '#/components/schemas/ContributionEarnings'
+          - type: 'null'
         enabled:
           type: boolean
         endpoint_enabled:
@@ -7654,6 +7675,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PublicAccount'
+        earnings:
+          oneOf:
+          - $ref: '#/components/schemas/ContributionEarnings'
+          - type: 'null'
         endpoints:
           type: array
           items:
@@ -10465,6 +10490,11 @@ components:
       - after
       - reason
       properties:
+        account_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
         actor:
           type:
           - string
@@ -10497,6 +10527,7 @@ components:
       - balance
       - reserved
       - credits
+      - contribution_income
       - manual_debits
       - consumption
       - today
@@ -10506,6 +10537,8 @@ components:
         balance:
           type: string
         consumption:
+          type: string
+        contribution_income:
           type: string
         credits:
           type: string

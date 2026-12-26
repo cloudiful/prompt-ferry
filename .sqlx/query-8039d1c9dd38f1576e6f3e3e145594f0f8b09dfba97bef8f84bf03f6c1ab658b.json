@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT * FROM wallet_ledger\nWHERE user_id = $1 AND ($2::bigint IS NULL OR entry_id < $2)\nORDER BY entry_id DESC LIMIT $3\n",
+  "query": "SELECT entry_id, user_id, operation_id, kind, delta, balance_before, balance_after,\n       actor_id, reason, request_id, breakdown, created_at, account_id\nFROM wallet_ledger\nWHERE operation_id = $1 AND kind IN ('credit', 'debit')\n",
   "describe": {
     "columns": [
       {
@@ -134,13 +134,22 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "wallet_ledger",
+            "name": "account_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Int8",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -155,8 +164,9 @@
       false,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "3128e9e312e3ff92064b928d666a7951daf5803716fe65add5aea68b78cf4a9d"
+  "hash": "8039d1c9dd38f1576e6f3e3e145594f0f8b09dfba97bef8f84bf03f6c1ab658b"
 }

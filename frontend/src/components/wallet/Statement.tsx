@@ -60,9 +60,10 @@ function Summary({ data: d }: { data: WalletView }) {
         <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
           {t('bwTotals')}
         </summary>
-        <dl className="mt-3 grid gap-2 sm:grid-cols-3">
+        <dl className="mt-3 grid gap-2 sm:grid-cols-4">
           {[
             [t('bwCredit'), d.credits],
+            [t('contributionIncome'), d.contribution_income],
             [t('bwDebit'), d.manual_debits],
             [t('bwAll'), d.consumption],
           ].map(([label, value]) => (
@@ -78,14 +79,12 @@ function Summary({ data: d }: { data: WalletView }) {
 }
 function StatementTable({ lines }: { lines: WalletLine[] }) {
   const { t } = useLocale()
-  const kind = (r: WalletLine) =>
-    t(
-      r.kind === 'credit'
-        ? 'bwCredit'
-        : r.kind === 'debit'
-          ? 'bwDebit'
-          : 'bwSpent',
-    )
+  function kind(r: WalletLine) {
+    if (r.kind === 'contribution_income') return t('contributionIncome')
+    if (r.kind === 'credit') return t('bwCredit')
+    if (r.kind === 'debit') return t('bwDebit')
+    return t('bwSpent')
+  }
   const amount = (r: WalletLine) => (
     <strong className="break-all tabular-nums">
       {walletMoney(r.delta, 'delta')}
@@ -93,10 +92,21 @@ function StatementTable({ lines }: { lines: WalletLine[] }) {
   )
   const type = (r: WalletLine) => (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Badge variant={r.kind === 'credit' ? 'secondary' : 'outline'}>
+      <Badge
+        variant={
+          r.kind === 'credit' || r.kind === 'contribution_income'
+            ? 'secondary'
+            : 'outline'
+        }
+      >
         {kind(r)}
       </Badge>
-      {r.cost && (
+      {r.kind === 'contribution_income' && r.account_id && (
+        <span className="text-xs text-muted-foreground">
+          #{r.account_id.slice(0, 8)}
+        </span>
+      )}
+      {r.kind !== 'contribution_income' && r.cost && (
         <span className="max-w-full break-all whitespace-normal">
           {r.cost.price.rate.model}
         </span>

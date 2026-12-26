@@ -123,13 +123,13 @@ pub(super) async fn select<'a>(
     let model = request_model(request);
     let estimated = estimate_input_tokens(&request.body);
     let admit = async |selection: &SessionAffinitySelection<'_>| -> Result<()> {
-        let own = super::key_pool::is_owned(
+        let contributor = super::selected_contributor(
+            selection.target.endpoint_id,
             &selection.target.api_keys,
             selection.key_selection.key_id,
-            request_ctx.user_id,
         );
         services
-            .authorize_payment(request_ctx, own, false)
+            .authorize_payment(request_ctx, contributor, false)
             .await
             .map_err(anyhow::Error::new)
     };

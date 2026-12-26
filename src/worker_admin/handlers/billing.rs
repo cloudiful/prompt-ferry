@@ -147,6 +147,7 @@ pub struct WalletLine {
     reason: String,
     actor: Option<String>,
     request: Option<String>,
+    account_id: Option<Uuid>,
     cost: Option<CostDetail>,
 }
 fn line(e: wallet::Entry) -> anyhow::Result<WalletLine> {
@@ -160,6 +161,7 @@ fn line(e: wallet::Entry) -> anyhow::Result<WalletLine> {
         reason: e.reason,
         actor: e.actor_id.map(|n| n.to_string()),
         request: e.request_id.map(|n| n.to_string()),
+        account_id: e.account_id,
         cost: e
             .breakdown
             .as_ref()
@@ -172,6 +174,7 @@ pub struct WalletView {
     balance: String,
     reserved: String,
     credits: String,
+    contribution_income: String,
     manual_debits: String,
     consumption: String,
     today: String,
@@ -182,6 +185,11 @@ pub struct WalletView {
 #[into_params(parameter_in=Query)]
 pub struct Cursor {
     before: Option<i64>,
+}
+pub(super) fn aggregate_rmb(s: &AdminState, n: &str) -> Result<String, ApiError> {
+    n.parse::<i128>()
+        .map(|n| decimal(n, 9))
+        .map_err(|e| ApiError::internal(s, e))
 }
 async fn view(s: &AdminState, id: i64, q: Cursor) -> Result<Json<WalletView>, ApiError> {
     let (t, entries) = tokio::try_join!(
@@ -194,19 +202,15 @@ async fn view(s: &AdminState, id: i64, q: Cursor) -> Result<Json<WalletView>, Ap
         .map(line)
         .collect::<anyhow::Result<_>>()
         .map_err(|e| ApiError::internal(s, e))?;
-    let aggregate = |n: &str| {
-        n.parse::<i128>()
-            .map(|n| decimal(n, 9))
-            .map_err(|e| ApiError::internal(s, e))
-    };
     Ok(Json(WalletView {
         balance: rmb(t.balance),
         reserved: rmb(t.reserved),
-        credits: aggregate(&t.credits)?,
-        manual_debits: aggregate(&t.manual_debits)?,
-        consumption: aggregate(&t.consumption)?,
-        today: aggregate(&t.consumption_today)?,
-        month: aggregate(&t.consumption_month)?,
+        credits: aggregate_rmb(s, &t.credits)?,
+        contribution_income: aggregate_rmb(s, &t.contribution_income)?,
+        manual_debits: aggregate_rmb(s, &t.manual_debits)?,
+        consumption: aggregate_rmb(s, &t.consumption)?,
+        today: aggregate_rmb(s, &t.consumption_today)?,
+        month: aggregate_rmb(s, &t.consumption_month)?,
         lines,
     }))
 }

@@ -437,6 +437,13 @@ export type ConsentService = {
     server_id: string;
 };
 
+export type ContributionEarnings = {
+    count: number;
+    month: string;
+    today: string;
+    total: string;
+};
+
 export type ConversationEndpointOverride = {
     conversation_id: string;
     created_at: string;
@@ -1711,6 +1718,7 @@ export type PublicAccount = {
     account_id: string;
     admin_disabled: boolean;
     created_at: string;
+    earnings?: ContributionEarnings | null;
     enabled: boolean;
     endpoint_enabled: boolean;
     endpoint_id: string;
@@ -1755,6 +1763,7 @@ export type PublicAccountOAuthLoginResponse = {
 
 export type PublicAccountPoolResponse = {
     accounts: Array<PublicAccount>;
+    earnings?: ContributionEarnings | null;
     endpoints: Array<PublicAccountEndpoint>;
 };
 
@@ -2772,6 +2781,7 @@ export type WalletChange = {
 };
 
 export type WalletLine = {
+    account_id?: string | null;
     actor?: string | null;
     after: string;
     before: string;
@@ -2787,6 +2797,7 @@ export type WalletLine = {
 export type WalletView = {
     balance: string;
     consumption: string;
+    contribution_income: string;
     credits: string;
     lines: Array<WalletLine>;
     manual_debits: string;
