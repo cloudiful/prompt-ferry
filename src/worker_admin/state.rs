@@ -764,7 +764,8 @@ impl AdminState {
 
     pub fn new(init: AdminStateInit) -> Self {
         let user_store = UserStore::postgres(&init.pool);
-        let config_repository = ConfigRepository::postgres(&init.pool);
+        let mut config_repository = ConfigRepository::postgres(&init.pool);
+        config_repository.account_manager = init.relay_secret_manager.clone();
         let openrouter_catalog = Arc::new(crate::worker::OpenRouterCatalog::new(
             config_repository.clone(),
         ));

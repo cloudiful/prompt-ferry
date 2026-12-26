@@ -36,7 +36,7 @@ impl AttemptFeedbackFactory {
     ) -> Self {
         Self {
             store: cache.map(|cache| cache.feedback.clone()),
-            scope: QuotaFeedbackScope::new(route.route_id, route.endpoint_key_id),
+            scope: QuotaFeedbackScope::new(route.quota_identity(), route.endpoint_key_id),
             probe,
         }
     }
@@ -136,6 +136,16 @@ pub(in crate::worker::runtime) fn schedule_quota_refresh(
     services: &RuntimeServices,
     route: &RouteConfig,
 ) {
+    if route.contributor().is_some() {
+        if let Some(state) = services.admin_state() {
+            state.token_plan_quota.refresh_selected_contribution(
+                state.chatgpt_quota_service.as_ref(),
+                route,
+                true,
+            );
+        }
+        return;
+    }
     if route.provider == EndpointProvider::OpenAi {
         if let Some(service) = services
             .admin_state()

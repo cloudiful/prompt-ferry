@@ -1,33 +1,17 @@
 use super::{
     key_pool::{self, RouteKeyUnit},
-    quota_eligibility::{QuotaContext, QuotaPool, assess, reserve},
+    quota_eligibility::{QuotaContext, QuotaPool, assess},
     quota_probe::{self, ProbeClaim, QuotaProbePermit},
     quota_selection::request_model,
 };
 use crate::{
     db,
     worker::runtime::{prompt_log::RequestPromptLog, request_assembly::BufferedBridgeRequest},
-    worker_admin::token_plan_cache::{TokenPlanQuotaCache, estimate_input_tokens},
+    worker_admin::token_plan_cache::TokenPlanQuotaCache,
 };
 
 pub(super) fn eligible_route_keys(route: &db::RouteConfig) -> Vec<&db::EndpointApiKey> {
-    if route.has_oauth_token {
-        return Vec::new();
-    }
-    let mut keys = route
-        .api_keys
-        .iter()
-        .filter(|key| {
-            key.endpoint_id == route.route_id && key.enabled && !key.api_key.trim().is_empty()
-        })
-        .collect::<Vec<_>>();
-    keys.sort_by(|a, b| {
-        a.position
-            .cmp(&b.position)
-            .then_with(|| a.key_label.cmp(&b.key_label))
-            .then_with(|| a.key_id.cmp(&b.key_id))
-    });
-    keys
+    key_pool::eligible_credentials(&route.api_keys, route.route_id, route.has_oauth_token)
 }
 
 fn route_units(
@@ -42,17 +26,16 @@ fn route_units(
     if route.has_oauth_token {
         let key = crate::routing::subscription_selection();
         pool.consider(
-            key_pool::subscription_eligibility(cache, route.route_id),
+            key_pool::subscription_eligibility(cache, route.route_id, None),
             |weight| RouteKeyUnit {
                 key,
                 unit_id: route.route_id,
                 weight,
             },
         );
-        return pool;
     }
     let keys = eligible_route_keys(route);
-    if keys.is_empty() {
+    if !route.has_oauth_token && keys.is_empty() {
         if !route.api_key.trim().is_empty() {
             let key = db::EndpointApiKeySelection {
                 key_id: route.endpoint_key_id,
@@ -70,13 +53,17 @@ fn route_units(
         }
         return pool;
     }
-    for key in keys
-        .into_iter()
-        .take(if route.key_lb_enabled { usize::MAX } else { 1 })
-    {
+    for key in key_pool::load_balanced(keys, route.key_lb_enabled) {
         let selection = key_pool::selection_from_key(key);
         pool.consider(
-            assess(cache, route.route_id, selection.key_id, context),
+            key_pool::assess_credential(
+                cache,
+                route.route_id,
+                &route.api_keys,
+                route.has_oauth_token,
+                selection.key_id,
+                context,
+            ),
             |weight| RouteKeyUnit {
                 key: selection,
                 unit_id: key.key_id,
@@ -112,6 +99,7 @@ pub(super) fn materialize(
 ) -> anyhow::Result<EndpointApiKeySelectionResult> {
     let model = request_model(request);
     let context = QuotaContext {
+        user_id: request.user_id,
         model: model.as_deref(),
         path: &request.path,
     }
@@ -133,15 +121,28 @@ pub(super) fn materialize(
             })
             .map(key_pool::selection_from_key)
             .filter(|selection| {
-                assess(cache, route.route_id, selection.key_id, context)
-                    .weight()
-                    .is_some()
+                key_pool::assess_credential(
+                    cache,
+                    route.route_id,
+                    &route.api_keys,
+                    route.has_oauth_token,
+                    selection.key_id,
+                    context,
+                )
+                .weight()
+                .is_some()
             });
         let selection = if let Some(selection) = override_selection {
             selection
         } else {
-            let pool = route_units(route, cache, context);
+            let mut pool = route_units(route, cache, context);
             pool.checked()?;
+            let owned = |unit: &RouteKeyUnit| {
+                key_pool::is_owned(&route.api_keys, unit.key.key_id, context.user_id)
+            };
+            if pool.units.iter().any(owned) {
+                pool.units.retain(owned);
+            }
             let unit = match stable.as_deref() {
                 Some(stable) => key_pool::draw_route(&pool.units, stable),
                 None => pool.units.first(),
@@ -149,16 +150,12 @@ pub(super) fn materialize(
             unit.map(|unit| unit.key.clone())
                 .ok_or_else(|| anyhow::anyhow!(missing_credential_message(route)))?
         };
-        match quota_probe::claim(cache, route.route_id, selection.key_id) {
+        match quota_probe::claim(
+            cache,
+            super::quota_identity(route.route_id, &route.api_keys, selection.key_id),
+            selection.key_id,
+        ) {
             ProbeClaim::NotRequired => {
-                if !crate::audio_transcriptions::is_path(&request.path) {
-                    reserve(
-                        cache,
-                        route.route_id,
-                        selection.key_id,
-                        estimate_input_tokens(&request.body),
-                    );
-                }
                 return Ok(EndpointApiKeySelectionResult {
                     selection,
                     invalid_conversation_override: invalid,
@@ -166,14 +163,6 @@ pub(super) fn materialize(
                 });
             }
             ProbeClaim::Reserved(permit) => {
-                if !crate::audio_transcriptions::is_path(&request.path) {
-                    reserve(
-                        cache,
-                        route.route_id,
-                        selection.key_id,
-                        estimate_input_tokens(&request.body),
-                    );
-                }
                 return Ok(EndpointApiKeySelectionResult {
                     selection,
                     invalid_conversation_override: invalid,
@@ -237,6 +226,7 @@ mod tests {
 
     fn context() -> QuotaContext<'static> {
         QuotaContext {
+            user_id: None,
             model: None,
             path: "/v1/responses",
         }

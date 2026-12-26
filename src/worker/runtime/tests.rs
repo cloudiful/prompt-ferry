@@ -406,6 +406,8 @@ fn sample_candidate() -> ModelRouteCandidate {
                 base_url: "https://a.example.com".to_string(),
                 api_key: "key-a".to_string(),
                 api_keys: vec![db::EndpointApiKey {
+                    contributor_user_id: None,
+                    credential_revision: None,
                     key_id: uuid::Uuid::new_v4(),
                     endpoint_id: endpoint_a,
                     key_label: "primary".to_string(),
@@ -443,6 +445,8 @@ fn sample_candidate() -> ModelRouteCandidate {
                 base_url: "https://b.example.com".to_string(),
                 api_key: "key-b".to_string(),
                 api_keys: vec![db::EndpointApiKey {
+                    contributor_user_id: None,
+                    credential_revision: None,
                     key_id: uuid::Uuid::new_v4(),
                     endpoint_id: endpoint_b,
                     key_label: "secondary".to_string(),
@@ -517,6 +521,8 @@ fn endpoint_key_lb_uses_stable_selection_and_first_key_fallback() {
         endpoint_key_label: None,
         api_keys: vec![
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: primary_key_id,
                 endpoint_id,
                 key_label: "primary".to_string(),
@@ -527,6 +533,8 @@ fn endpoint_key_lb_uses_stable_selection_and_first_key_fallback() {
                 updated_at: Utc::now(),
             },
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: secondary_key_id,
                 endpoint_id,
                 key_label: "secondary".to_string(),
@@ -605,6 +613,8 @@ fn endpoint_key_override_wins_and_invalid_override_falls_back() {
         endpoint_key_label: None,
         api_keys: vec![
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: uuid::Uuid::new_v4(),
                 endpoint_id,
                 key_label: "primary".to_string(),
@@ -615,6 +625,8 @@ fn endpoint_key_override_wins_and_invalid_override_falls_back() {
                 updated_at: Utc::now(),
             },
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: fixed_key_id,
                 endpoint_id,
                 key_label: "fixed".to_string(),
@@ -696,6 +708,8 @@ fn endpoint_key_override_wins_and_invalid_override_falls_back() {
 
     let cross_endpoint = db::RouteConfig {
         api_keys: vec![db::EndpointApiKey {
+            contributor_user_id: None,
+            credential_revision: None,
             key_id: fixed_key_id,
             endpoint_id: uuid::Uuid::new_v4(),
             key_label: "other".to_string(),

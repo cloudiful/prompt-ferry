@@ -1,3 +1,4 @@
+mod contributed;
 mod images;
 mod invalid_continuation;
 mod non_stream;
@@ -150,7 +151,12 @@ pub(super) async fn forward_upstream_response(
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    let upstream_response_headers = forwarded_response_headers(response.headers());
+    let contributed = route.contributor().is_some();
+    let upstream_response_headers = if contributed {
+        Vec::new()
+    } else {
+        forwarded_response_headers(response.headers())
+    };
     let status_is_429 = status == http::StatusCode::TOO_MANY_REQUESTS;
     // Retained before the response is consumed for classification: Retry-After
     // is the only header that survives the read.
@@ -192,7 +198,10 @@ pub(super) async fn forward_upstream_response(
             let cause = cause.unwrap_or(UpstreamFailureCause::RateLimited);
             feedback.record_failure(if status_is_429 { retry_after } else { None }, cause);
         }
-        if quota_exhausted && let Some(state) = services.admin_state() {
+        if quota_exhausted
+            && route.contributor().is_none()
+            && let Some(state) = services.admin_state()
+        {
             state.token_plan_quota.invalidate(route.route_id).await;
         }
         if status_is_429 || quota_exhausted {
@@ -202,6 +211,12 @@ pub(super) async fn forward_upstream_response(
         // exhaustion is failover-eligible for streaming requests too: the
         // upstream SSE content type does not mean the client already received
         // a committed stream.
+        let status = if contributed && quota_exhausted {
+            http::StatusCode::TOO_MANY_REQUESTS
+        } else {
+            status
+        };
+        let body = if contributed { Vec::new() } else { body };
         if quota_exhausted && context.quota_failover_enabled {
             return Err(anyhow::Error::new(QuotaFailoverSignal {
                 status,
@@ -233,7 +248,8 @@ pub(super) async fn forward_upstream_response(
         .await;
     }
 
-    if crate::upstream_adapter::is_images_path(&request.path) {
+    let images = crate::upstream_adapter::is_images_path(&request.path);
+    if images && !contributed {
         return Box::pin(images::forward_images_response(response, context)).await;
     }
 
@@ -252,6 +268,27 @@ pub(super) async fn forward_upstream_response(
         sniffed.kind
     };
     let is_sse = resolved_kind.is_event_stream();
+    let upstream_content_type = if contributed {
+        let Some((filtered, content_type)) =
+            contributed::filter_response(response, is_sse, &context).await?
+        else {
+            return Box::pin(respond_with_client_error(
+                services,
+                request,
+                request_ctx,
+                route_ctx,
+                contributed_error(http::StatusCode::BAD_GATEWAY),
+            ))
+            .await;
+        };
+        response = filtered;
+        if images {
+            return Box::pin(images::forward_images_response(response, context)).await;
+        }
+        Some(content_type.to_owned())
+    } else {
+        upstream_content_type
+    };
     // Relay the framing the body actually uses: an event stream that arrived
     // under a missing/generic header must reach the client as SSE.
     let forwarded_content_type = if is_sse && !header_is_sse {
@@ -390,9 +427,19 @@ pub(super) async fn respond_upstream_error(
     let redact_content = context.logging.redact_content;
     let route = &route_ctx.route;
     let body_text = String::from_utf8_lossy(&body).to_string();
+    let client_status = client_status_for_upstream_error(status, &body_text);
+    if route.contributor().is_some() {
+        return Box::pin(respond_with_client_error(
+            services,
+            request,
+            request_ctx,
+            route_ctx,
+            contributed_error(client_status),
+        ))
+        .await;
+    }
     services.observe_payment_body(&body);
     Box::pin(services.finish_payment()).await;
-    let client_status = client_status_for_upstream_error(status, &body_text);
     let error_body = (!body_text.trim().is_empty())
         .then(|| maybe_redact_text(&body_text, redact_content, request_ctx.user_id));
     let mut normalized_error = if request.path == "/v1/messages" {
@@ -451,6 +498,10 @@ pub(super) async fn respond_upstream_error(
         "upstream returned non-success status"
     );
     Ok(())
+}
+
+pub(super) fn contributed_error(status: http::StatusCode) -> crate::openai_compat::CompatError {
+    crate::openai_compat::CompatError::new(status, "upstream_error", "upstream request failed")
 }
 
 fn should_capture_responses_artifact(

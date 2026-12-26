@@ -9,7 +9,7 @@ use std::future::Future;
 pub(super) struct RefreshState {
     pub(super) attempted_at: Option<Instant>,
     pub(super) completed_at: Option<Instant>,
-    background_pending: bool,
+    pub(super) background_pending: bool,
 }
 
 async fn fetch_live(
@@ -184,12 +184,38 @@ impl TokenPlanQuotaCache {
     }
 
     pub(crate) fn refresh_in_background(&self, pool: PgPool, endpoint_id: Uuid) {
+        let Some(lock) = self.claim_background(endpoint_id, MIN_ATTEMPT) else {
+            return;
+        };
+        let cache = self.clone();
+        tokio::spawn(async move {
+            let _ = cache.refresh(&pool, endpoint_id, true).await;
+            lock.lock().await.background_pending = false;
+        });
+    }
+
+    pub(super) fn claim_background(
+        &self,
+        endpoint_id: Uuid,
+        throttle: Duration,
+    ) -> Option<Arc<Mutex<RefreshState>>> {
         let lock = {
-            let Ok(mut locks) = self.refresh_locks.try_lock() else {
-                return;
-            };
+            let mut locks = self.refresh_locks.try_lock().ok()?;
             if !locks.contains_key(&endpoint_id) && locks.len() >= 4096 {
-                return;
+                locks.retain(|_, lock| {
+                    Arc::strong_count(lock) > 1
+                        || lock
+                            .try_lock()
+                            .map(|s| {
+                                s.background_pending
+                                    || s.attempted_at
+                                        .is_some_and(|at| at.elapsed() < REFRESH_AFTER)
+                            })
+                            .unwrap_or(true)
+                });
+                if locks.len() >= 4096 {
+                    return None;
+                }
             }
             locks
                 .entry(endpoint_id)
@@ -197,23 +223,15 @@ impl TokenPlanQuotaCache {
                 .clone()
         };
         {
-            let Ok(mut state) = lock.try_lock() else {
-                return;
-            };
+            let mut state = lock.try_lock().ok()?;
             if state.background_pending
-                || state
-                    .attempted_at
-                    .is_some_and(|at| at.elapsed() < MIN_ATTEMPT)
+                || state.attempted_at.is_some_and(|at| at.elapsed() < throttle)
             {
-                return;
+                return None;
             }
             state.background_pending = true;
         }
-        let cache = self.clone();
-        tokio::spawn(async move {
-            let _ = cache.refresh(&pool, endpoint_id, true).await;
-            lock.lock().await.background_pending = false;
-        });
+        Some(lock)
     }
 
     pub(super) async fn refresh_with<F, Fut>(

@@ -82,13 +82,13 @@ pub(super) fn candidate_claim_limit(candidate: &crate::db::ModelRouteCandidate) 
     candidate
         .targets
         .iter()
-        .map(|target| target.api_keys.len().max(1))
+        .map(|target| (target.api_keys.len() + usize::from(target.has_oauth_token)).max(1))
         .sum::<usize>()
         .max(1)
 }
 
 pub(super) fn route_claim_limit(route: &crate::db::RouteConfig) -> usize {
-    route.api_keys.len().max(1)
+    (route.api_keys.len() + usize::from(route.has_oauth_token)).max(1)
 }
 
 #[cfg(test)]

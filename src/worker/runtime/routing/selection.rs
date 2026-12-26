@@ -20,6 +20,7 @@ use tracing::{info, warn};
 
 pub(in crate::worker::runtime) struct SelectedRoute {
     pub(in crate::worker::runtime) route: db::RouteConfig,
+    pub(in crate::worker::runtime) invalid_override: bool,
     pub(in crate::worker::runtime) quota_probe: Option<QuotaProbePermit>,
 }
 
@@ -119,6 +120,7 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
                 selected.key_selection,
                 selected.route_selection_reason,
             ),
+            invalid_override: false,
             quota_probe: selected.quota_probe,
         }));
     }
@@ -141,16 +143,18 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
         };
         match quota_probe::claim(
             quota_cache,
-            selected.target.endpoint_id,
+            super::quota_identity(
+                selected.target.endpoint_id,
+                &selected.target.api_keys,
+                selected.key.key_id,
+            ),
             selected.key.key_id,
         ) {
             ProbeClaim::NotRequired => {
-                reserve_selected_key(quota_cache, request, &selected);
                 selected_with_probe = Some((selected, None));
                 break;
             }
             ProbeClaim::Reserved(permit) => {
-                reserve_selected_key(quota_cache, request, &selected);
                 selected_with_probe = Some((selected, Some(permit)));
                 break;
             }
@@ -160,13 +164,8 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
     let Some((selected, quota_probe)) = selected_with_probe else {
         return Err(super::quota_unavailable::QuotaUnavailableError.into());
     };
-    clear_invalid_conversation_endpoint_key_override(
-        services,
-        &request_ctx.request_prompt_log,
-        selected.invalid_override,
-    )
-    .await;
     Ok(Some(SelectedRoute {
+        invalid_override: selected.invalid_override,
         route: route_from_target(
             selected.target,
             user_id,
@@ -178,18 +177,19 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
     }))
 }
 
-fn reserve_selected_key(
-    quota_cache: Option<&TokenPlanQuotaCache>,
+pub(in crate::worker::runtime) fn reserve_route(
+    services: &RuntimeServices,
     request: &BufferedBridgeRequest,
-    selected: &CandidateSelection<'_>,
+    route: &db::RouteConfig,
 ) {
-    if crate::audio_transcriptions::is_path(&request.path) {
+    if crate::audio_transcriptions::is_path(&request.path) || route.has_oauth_token {
         return;
     }
+    let id = route.quota_identity();
     reserve(
-        quota_cache,
-        selected.target.endpoint_id,
-        selected.key.key_id,
+        services.admin_state().map(|state| &state.token_plan_quota),
+        id,
+        route.endpoint_key_id,
         estimate_input_tokens(&request.body),
     );
 }
@@ -207,6 +207,7 @@ fn select_unified_candidate<'a>(
         candidate,
         quota_cache,
         QuotaContext {
+            user_id: request.user_id,
             model,
             path: &request.path,
         },

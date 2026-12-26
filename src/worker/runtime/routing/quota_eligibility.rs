@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy)]
 pub(super) struct QuotaContext<'a> {
+    pub user_id: Option<i64>,
     pub model: Option<&'a str>,
     pub path: &'a str,
 }
@@ -50,12 +51,8 @@ pub(super) fn assess(
     };
     // Issue #1179 P1: the assessment core is shared with the builtin MCP
     // providers; this mapping keeps the worker-specific verdicts.
-    let assessment = cache.assess_scope(QuotaScope::new(
-        endpoint,
-        key,
-        context.model,
-        context.allow_general(),
-    ));
+    let scope = QuotaScope::new(endpoint, key, context.model, context.allow_general());
+    let assessment = cache.assess_scope(scope);
     match assessment {
         QuotaAssessment::Eligible(weight) => Eligibility::Eligible(weight),
         QuotaAssessment::Exhausted => Eligibility::Exhausted,

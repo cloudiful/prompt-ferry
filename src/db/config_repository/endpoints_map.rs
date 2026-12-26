@@ -110,6 +110,8 @@ pub(super) fn unified_to_pg(endpoint: UnifiedProviderEndpoint) -> crate::db::Pro
             .api_keys
             .into_iter()
             .map(|key| crate::db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: key.key_id,
                 endpoint_id: key.endpoint_id,
                 key_label: key.key_label,

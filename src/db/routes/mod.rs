@@ -115,6 +115,8 @@ fn fallback_api_keys(
         return Vec::new();
     }
     vec![EndpointApiKey {
+        contributor_user_id: None,
+        credential_revision: None,
         key_id: uuid::Uuid::nil(),
         endpoint_id,
         key_label: endpoint_name.to_string(),

@@ -58,6 +58,30 @@ pub(super) fn client_for_proxy(proxy_url: &str, base_url: &str) -> Result<Client
 /// proxy routes use the pooled client. Invalid proxy is an error
 /// (never silent direct fallback) with userinfo already scrubbed.
 pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Result<Client, String> {
+    if route.contributor().is_some() {
+        if !route.has_oauth_token
+            && crate::upstream_presets::derive_route_base(
+                route.provider.into(),
+                &route.base_url,
+                route.native_api.into(),
+            )
+            .is_none()
+        {
+            return Err("contributed credentials require an official upstream".into());
+        }
+        static DIRECT: OnceLock<Result<Client, String>> = OnceLock::new();
+        return DIRECT
+            .get_or_init(|| {
+                Client::builder()
+                    .connect_timeout(Duration::from_secs(30))
+                    .https_only(true)
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|_| "failed to build direct upstream client".to_string())
+            })
+            .clone();
+    }
     let Some(proxy_url) = route
         .proxy_url
         .as_deref()
@@ -72,6 +96,9 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
 /// Redacted proxy for `tracing` fields. `None`/empty maps to `""`
 /// so callers can skip the field for direct routes.
 pub(super) fn redacted_proxy_for_log(route: &db::RouteConfig) -> String {
+    if route.contributor().is_some() {
+        return String::new();
+    }
     route
         .proxy_url
         .as_deref()

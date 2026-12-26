@@ -316,6 +316,68 @@ async fn fetch_deepseek_endpoint_usage(
     ))
 }
 
+pub(super) async fn fetch_contribution(
+    client: Client,
+    provider: EndpointProvider,
+    base: &str,
+    key: db::EndpointApiKey,
+) -> Option<TokenPlanUsageResponse> {
+    use crate::upstream_presets as preset;
+    let id = key.key_id;
+    let label = key.key_label;
+    let secret = key.api_key;
+    let mut region = None;
+    let usage = match provider {
+        EndpointProvider::Minimax => {
+            let location = match base {
+                preset::MINIMAX_CN_BASE_URL => EndpointRegion::Cn,
+                preset::MINIMAX_GLOBAL_BASE_URL => EndpointRegion::Global,
+                _ => return None,
+            };
+            region = Some(location);
+            fetch_minimax_key_usage(client, usage_url(location), id, label, secret).await
+        }
+        EndpointProvider::CommandCode => {
+            fetch_command_code_key_usage(client, COMMAND_CODE_BASE, id, label, secret).await
+        }
+        EndpointProvider::OpencodeGo => {
+            fetch_opencode_go_key_usage(client, OPENCODE_GO_BASE, id, label, secret).await
+        }
+        EndpointProvider::OpenRouter => {
+            fetch_openrouter_key_usage(
+                client,
+                preset::OPENROUTER_BASE_URL.to_owned(),
+                id,
+                label,
+                secret,
+            )
+            .await
+        }
+        EndpointProvider::Glm => {
+            fetch_glm_key_usage(
+                client,
+                preset::GLM_CHAT_BASE_URL.to_owned(),
+                id,
+                label,
+                secret,
+            )
+            .await
+        }
+        EndpointProvider::DeepSeek => {
+            fetch_deepseek_key_usage(
+                client,
+                preset::DEEPSEEK_BASE_URL.to_owned(),
+                id,
+                label,
+                secret,
+            )
+            .await
+        }
+        EndpointProvider::OpenAi | EndpointProvider::Generic => return None,
+    };
+    Some(provider_usage_response(provider, region, vec![usage]))
+}
+
 fn usage_url(region: EndpointRegion) -> &'static str {
     match region {
         EndpointRegion::Cn => MINIMAX_CN_USAGE_URL,
@@ -597,6 +659,8 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(position, (key_id, enabled, secret))| db::EndpointApiKey {
+                    contributor_user_id: None,
+                    credential_revision: None,
                     key_id,
                     endpoint_id: Uuid::nil(),
                     key_label: format!("key-{position}"),

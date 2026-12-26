@@ -595,6 +595,10 @@ export type EndpointCatalogRow = {
     visibility: CatalogVisibility;
 };
 
+export type EndpointContributions = {
+    open: boolean;
+};
+
 /**
  * Issue #993 P1: the upstream model identifiers one endpoint advertises.
  * Sorted and de-duplicated. A discovery failure is a bounded admin error
@@ -1687,6 +1691,63 @@ export type ProviderEndpoint = {
      */
     service_tier?: string | null;
     updated_at: string;
+};
+
+export type PublicAccount = {
+    account_id: string;
+    admin_disabled: boolean;
+    created_at: string;
+    enabled: boolean;
+    endpoint_enabled: boolean;
+    endpoint_id: string;
+    endpoint_name: string;
+    endpoint_open: boolean;
+    expires_at?: string | null;
+    label: string;
+    oauth_state?: EndpointOAuthState | null;
+    owner_user_id: number;
+    owner_username: string;
+    plan: EndpointPlan;
+    provider: EndpointProvider;
+    provider_region?: EndpointRegion | null;
+    updated_at: string;
+};
+
+export type PublicAccountCreate = {
+    api_key?: string | null;
+    endpoint_id: string;
+    label: string;
+};
+
+export type PublicAccountEndpoint = {
+    enabled: boolean;
+    endpoint_id: string;
+    name: string;
+    open: boolean;
+    plan: EndpointPlan;
+    provider: EndpointProvider;
+    provider_region?: EndpointRegion | null;
+};
+
+export type PublicAccountModeration = {
+    admin_disabled: boolean;
+};
+
+export type PublicAccountOAuthLoginResponse = {
+    account?: PublicAccount | null;
+    flow_id: string;
+    status: OAuthLoginStatus;
+};
+
+export type PublicAccountPoolResponse = {
+    accounts: Array<PublicAccount>;
+    endpoints: Array<PublicAccountEndpoint>;
+};
+
+export type PublicAccountUpdate = {
+    api_key?: string | null;
+    enabled?: boolean | null;
+    label?: string | null;
 };
 
 export type QuotaKeyObservationHistoryItem = {
@@ -3182,6 +3243,24 @@ export type UpdateEndpointResponses = {
 
 export type UpdateEndpointResponse = UpdateEndpointResponses[keyof UpdateEndpointResponses];
 
+export type SetEndpointContributionsData = {
+    body: EndpointContributions;
+    path: {
+        endpoint_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/endpoints/{endpoint_id}/contributions';
+};
+
+export type SetEndpointContributionsResponses = {
+    /**
+     * Updated endpoint contribution settings
+     */
+    200: PublicAccountEndpoint;
+};
+
+export type SetEndpointContributionsResponse = SetEndpointContributionsResponses[keyof SetEndpointContributionsResponses];
+
 export type EndpointModelsData = {
     body?: never;
     path: {
@@ -4264,6 +4343,40 @@ export type RefreshOpenrouterModelsResponses = {
 };
 
 export type RefreshOpenrouterModelsResponse = RefreshOpenrouterModelsResponses[keyof RefreshOpenrouterModelsResponses];
+
+export type AdminPublicAccountsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/admin/public-accounts';
+};
+
+export type AdminPublicAccountsResponses = {
+    /**
+     * Visible account pools and contributions
+     */
+    200: PublicAccountPoolResponse;
+};
+
+export type AdminPublicAccountsResponse = AdminPublicAccountsResponses[keyof AdminPublicAccountsResponses];
+
+export type ModeratePublicAccountData = {
+    body: PublicAccountModeration;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/public-accounts/{account_id}';
+};
+
+export type ModeratePublicAccountResponses = {
+    /**
+     * Saved public account
+     */
+    200: PublicAccount;
+};
+
+export type ModeratePublicAccountResponse = ModeratePublicAccountResponses[keyof ModeratePublicAccountResponses];
 
 export type ListRequestRecordsData = {
     body?: never;
@@ -5383,6 +5496,146 @@ export type MeListModelsResponses = {
 };
 
 export type MeListModelsResponse = MeListModelsResponses[keyof MeListModelsResponses];
+
+export type MyPublicAccountsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/public-accounts';
+};
+
+export type MyPublicAccountsResponses = {
+    /**
+     * Visible account pools and contributions
+     */
+    200: PublicAccountPoolResponse;
+};
+
+export type MyPublicAccountsResponse = MyPublicAccountsResponses[keyof MyPublicAccountsResponses];
+
+export type CreatePublicAccountData = {
+    body: PublicAccountCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/public-accounts';
+};
+
+export type CreatePublicAccountResponses = {
+    /**
+     * Saved public account
+     */
+    200: PublicAccount;
+};
+
+export type CreatePublicAccountResponse = CreatePublicAccountResponses[keyof CreatePublicAccountResponses];
+
+export type DeletePublicAccountData = {
+    body?: never;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}';
+};
+
+export type DeletePublicAccountResponses = {
+    /**
+     * Public account deleted
+     */
+    204: void;
+};
+
+export type DeletePublicAccountResponse = DeletePublicAccountResponses[keyof DeletePublicAccountResponses];
+
+export type UpdatePublicAccountData = {
+    body: PublicAccountUpdate;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}';
+};
+
+export type UpdatePublicAccountResponses = {
+    /**
+     * Saved public account
+     */
+    200: PublicAccount;
+};
+
+export type UpdatePublicAccountResponse = UpdatePublicAccountResponses[keyof UpdatePublicAccountResponses];
+
+export type PublicAccountBrowserStartData = {
+    body?: never;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/browser';
+};
+
+export type PublicAccountBrowserStartResponses = {
+    /**
+     * Browser login started
+     */
+    200: OAuthBrowserStartResponse;
+};
+
+export type PublicAccountBrowserStartResponse = PublicAccountBrowserStartResponses[keyof PublicAccountBrowserStartResponses];
+
+export type PublicAccountBrowserCompleteData = {
+    body: OAuthBrowserCompleteRequest;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/browser/complete';
+};
+
+export type PublicAccountBrowserCompleteResponses = {
+    /**
+     * Public account login status
+     */
+    200: PublicAccountOAuthLoginResponse;
+};
+
+export type PublicAccountBrowserCompleteResponse = PublicAccountBrowserCompleteResponses[keyof PublicAccountBrowserCompleteResponses];
+
+export type PublicAccountDeviceStartData = {
+    body?: never;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/device';
+};
+
+export type PublicAccountDeviceStartResponses = {
+    /**
+     * Device login started
+     */
+    200: OAuthDeviceStartResponse;
+};
+
+export type PublicAccountDeviceStartResponse = PublicAccountDeviceStartResponses[keyof PublicAccountDeviceStartResponses];
+
+export type PublicAccountDevicePollData = {
+    body: OAuthFlowRequest;
+    path: {
+        account_id: string;
+    };
+    query?: never;
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/device/poll';
+};
+
+export type PublicAccountDevicePollResponses = {
+    /**
+     * Public account login status
+     */
+    200: PublicAccountOAuthLoginResponse;
+};
+
+export type PublicAccountDevicePollResponse = PublicAccountDevicePollResponses[keyof PublicAccountDevicePollResponses];
 
 export type TotpStatusData = {
     body?: never;

@@ -255,6 +255,8 @@ mod tests {
             base_url: "https://example.invalid".into(),
             api_key: "unused".into(),
             api_keys: vec![db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: uuid::Uuid::new_v4(),
                 endpoint_id,
                 key_label: "unused".into(),

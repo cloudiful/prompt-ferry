@@ -45,6 +45,7 @@ pub(super) fn selection_for_binding<'a>(
     };
     let model = request_model(request);
     let context = super::quota_eligibility::QuotaContext {
+        user_id: request.user_id,
         model: model.as_deref(),
         path: &request.path,
     }
@@ -106,9 +107,16 @@ pub(super) fn quota_failover_selection<'a>(
 ) -> Option<(SessionAffinitySelection<'a>, ResponseAffinityBinding)> {
     let model = request_model(request);
     let context = super::quota_eligibility::QuotaContext {
+        user_id: request.user_id,
         model: model.as_deref(),
         path: &request.path,
     };
+    if request_prompt_log
+        .conversation_override_endpoint_key_id
+        .is_some()
+    {
+        return None;
+    }
     let exclude = bound_unit_id(candidate, binding);
     let chained = previous_response_chain(request_prompt_log);
     let mut pool = key_pool::candidate_units(candidate, Some(quota_cache), context, exclude, true);
@@ -127,6 +135,11 @@ pub(super) fn quota_failover_selection<'a>(
                 .retain(|unit| unit.target.endpoint_id == binding.endpoint_id),
         }
     }
+    if let Some(endpoint) = request_prompt_log.conversation_override_endpoint_id {
+        pool.units
+            .retain(|unit| unit.target.endpoint_id == endpoint);
+    }
+    key_pool::prefer_owned(&mut pool.units, request.user_id);
     let unit = key_pool::draw(&pool.units, stable_key)?;
     Some((
         SessionAffinitySelection {

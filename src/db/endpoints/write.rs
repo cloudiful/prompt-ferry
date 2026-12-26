@@ -77,6 +77,7 @@ pub async fn update_endpoint(
         tx.rollback().await.map_err(native_error)?;
         return Ok(None);
     };
+    crate::db::public_accounts::revoke_changed_pools(&tx, Some(endpoint_id)).await?;
     replace_endpoint_api_keys(&tx, endpoint.endpoint_id, &input.api_keys).await?;
     let endpoint = attach_endpoint_api_keys(&tx, vec![endpoint])
         .await?
@@ -86,11 +87,26 @@ pub async fn update_endpoint(
 }
 
 pub async fn delete_endpoint(pool: &PgPool, endpoint_id: Uuid) -> Result<bool> {
-    let result = Entity::delete_many()
-        .filter(Column::EndpointId.eq(endpoint_id))
-        .exec(&postgres_connection(pool))
+    use crate::db::entities::postgres::{public_account_pools, public_accounts};
+    let tx = postgres_connection(pool)
+        .begin()
         .await
         .map_err(native_error)?;
+    let result = Entity::delete_many()
+        .filter(Column::EndpointId.eq(endpoint_id))
+        .exec(&tx)
+        .await
+        .map_err(native_error)?;
+    public_account_pools::Entity::delete_by_id(endpoint_id)
+        .exec(&tx)
+        .await
+        .map_err(native_error)?;
+    public_accounts::Entity::delete_many()
+        .filter(public_accounts::Column::EndpointId.eq(endpoint_id))
+        .exec(&tx)
+        .await
+        .map_err(native_error)?;
+    tx.commit().await.map_err(native_error)?;
     if result.rows_affected > 0 {
         super::super::routes::cleanup_orphan_model_routes(pool).await?;
     }
@@ -275,6 +291,8 @@ where
             .unwrap_or_default();
         if endpoint.api_keys.is_empty() && !endpoint.api_key.trim().is_empty() {
             endpoint.api_keys.push(EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: Uuid::nil(),
                 endpoint_id: endpoint.endpoint_id,
                 key_label: endpoint.name.clone(),

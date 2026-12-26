@@ -33,6 +33,7 @@ async fn subscription_initial_and_bound_selection_share_endpoint_quota() {
         )
         .await;
     let context = QuotaContext {
+        user_id: None,
         model: Some("gpt-5.4"),
         path: "/v1/responses",
     };
@@ -217,6 +218,8 @@ async fn none_binding_fingerprint_migrates_off_exhausted_key() {
     let bound_key_id = target.api_keys[0].key_id;
     let alternate_key_id = uuid::Uuid::new_v4();
     target.api_keys.push(db::EndpointApiKey {
+        contributor_user_id: None,
+        credential_revision: None,
         key_id: alternate_key_id,
         endpoint_id,
         key_label: "alternate".to_string(),

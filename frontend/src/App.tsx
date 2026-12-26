@@ -9,6 +9,7 @@ import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { AvailableModelsPage } from '@/pages/AvailableModelsPage'
 import { WalletPage, BillingPage } from '@/pages/WalletPage'
 import { UsersPage } from '@/pages/UsersPage'
+import { PublicAccountsPage } from '@/pages/PublicAccountsPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
 import { McpPage } from '@/pages/McpPage'
@@ -49,6 +50,14 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       )
     case 'R-ENDPOINTS-UPSTREAMS':
       return <EndpointsPage />
+    case 'R-PUBLIC-ACCOUNTS':
+      return <PublicAccountsPage key="mine" admin={false} />
+    case 'R-ACCOUNT-POOLS':
+      return (
+        <AdminGuard>
+          <PublicAccountsPage key="admin" admin />
+        </AdminGuard>
+      )
     case 'R-ENDPOINTS-ROUTES':
       return <ModelRoutesPage />
     case 'R-MCP':

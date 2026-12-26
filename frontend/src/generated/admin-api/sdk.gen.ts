@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AdjustWalletData, AdjustWalletResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, BillingCasesData, BillingCasesResponses, BillingUsersData, BillingUsersResponses, BridgeStatusData, BridgeStatusResponses, ClearRequestRecordsData, ClearRequestRecordsResponses, ConfigExportMetadataData, ConfigExportMetadataErrors, ConfigExportMetadataResponses, CreateClientKeyData, CreateClientKeyErrors, CreateClientKeyResponses, CreateEndpointData, CreateEndpointErrors, CreateEndpointResponses, CreateMcpServerData, CreateMcpServerResponses, CreateModelRouteData, CreateModelRouteResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteClientKeyData, DeleteClientKeyErrors, DeleteClientKeyResponses, DeleteConversationEndpointOverrideData, DeleteConversationEndpointOverrideErrors, DeleteConversationEndpointOverrideResponses, DeleteEndpointData, DeleteEndpointErrors, DeleteEndpointResponses, DeleteMcpServerData, DeleteMcpServerResponses, DeleteModelRouteData, DeleteModelRouteErrors, DeleteModelRouteResponses, DeleteNodeRoutingPolicyData, DeleteNodeRoutingPolicyErrors, DeleteNodeRoutingPolicyResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DisconnectMcpOauthData, DisconnectMcpOauthResponses, DownstreamCatalogData, DownstreamCatalogResponses, DownstreamDecideData, DownstreamDecideResponses, DownstreamDetailsData, DownstreamDetailsResponses, DownstreamListData, DownstreamListResponses, DownstreamNarrowData, DownstreamNarrowResponses, DownstreamRemoveData, DownstreamRemoveResponses, EndpointModelsData, EndpointModelsErrors, EndpointModelsResponses, ExportConfigData, ExportConfigErrors, ExportConfigResponses, GetCacheAlertSettingData, GetCacheAlertSettingResponses, GetConversationEndpointOverrideData, GetConversationEndpointOverrideErrors, GetConversationEndpointOverrideResponses, GetEndpointSettingData, GetEndpointSettingResponses, GetMcpCatalogData, GetMcpCatalogResponses, GetMcpOauthStatusData, GetMcpOauthStatusResponses, GetMcpProviderUsageData, GetMcpProviderUsageResponses, GetModelCatalogData, GetModelCatalogResponses, GetModelRouteWhitelistData, GetModelRouteWhitelistResponses, GetNodeRoutingPolicyData, GetNodeRoutingPolicyErrors, GetNodeRoutingPolicyResponses, GetRedactionSettingData, GetRedactionSettingResponses, GetRelayIpWhitelistData, GetRelayIpWhitelistResponses, GetRequestContentLoggingData, GetRequestContentLoggingResponses, GetSharedValkeyData, GetSharedValkeyResponses, GetStreamDeltaBatchingData, GetStreamDeltaBatchingResponses, GetUsageRetentionData, GetUsageRetentionResponses, ImportConfigData, ImportConfigErrors, ImportConfigResponses, ListClientKeysData, ListClientKeysErrors, ListClientKeysResponses, ListConfigAuditData, ListConfigAuditErrors, ListConfigAuditResponses, ListEndpointsData, ListEndpointsResponses, ListMcpProvidersData, ListMcpProvidersResponses, ListMcpServersData, ListMcpServersResponses, ListModelRoutesData, ListModelRoutesResponses, ListNodesData, ListNodesErrors, ListNodesResponses, ListOpenrouterModelsData, ListOpenrouterModelsResponses, ListRedactionCustomStringsData, ListRedactionCustomStringsResponses, ListRequestRecordsData, ListRequestRecordsResponses, ListUserOptionsData, ListUserOptionsErrors, ListUserOptionsResponses, ListUsersData, ListUsersErrors, ListUsersResponses, McpOauthCallbackData, McpOauthCallbackResponses, MeCreateClientKeyData, MeCreateClientKeyErrors, MeCreateClientKeyResponses, MeDeleteClientKeyData, MeDeleteClientKeyErrors, MeDeleteClientKeyResponses, MeEndpointQuotaData, MeEndpointQuotaErrors, MeEndpointQuotaResponses, MeListClientKeysData, MeListClientKeysErrors, MeListClientKeysResponses, MeListEndpointCatalogData, MeListEndpointCatalogErrors, MeListEndpointCatalogResponses, MeListModelRouteCatalogData, MeListModelRouteCatalogErrors, MeListModelRouteCatalogResponses, MeListModelsData, MeListModelsErrors, MeListModelsResponses, MeUpdateClientKeyData, MeUpdateClientKeyErrors, MeUpdateClientKeyResponses, MyWalletData, MyWalletResponses, NodeStatusData, NodeStatusErrors, NodeStatusResponses, OauthBrowserCompleteData, OauthBrowserCompleteErrors, OauthBrowserCompleteResponses, OauthBrowserStartData, OauthBrowserStartErrors, OauthBrowserStartResponses, OauthClearData, OauthClearErrors, OauthClearResponses, OauthDevicePollData, OauthDevicePollErrors, OauthDevicePollResponses, OauthDeviceStartData, OauthDeviceStartErrors, OauthDeviceStartResponses, OauthRefreshData, OauthRefreshErrors, OauthRefreshResponses, OauthStatusData, OauthStatusErrors, OauthStatusResponses, OrganizationUsageData, OrganizationUsageErrors, OrganizationUsageResponses, PreviewConfigImportData, PreviewConfigImportErrors, PreviewConfigImportResponses, PreviewModelRoutesData, PreviewModelRoutesResponses, PreviewRedactionData, PreviewRedactionResponses, PriceHistoryData, PriceHistoryResponses, PruneRequestRecordsData, PruneRequestRecordsResponses, QuotaKeyObservationHistoryData, QuotaKeyObservationHistoryErrors, QuotaKeyObservationHistoryResponses, QuotaKeyObservationTrendData, QuotaKeyObservationTrendErrors, QuotaKeyObservationTrendResponses, RefreshMcpCatalogData, RefreshMcpCatalogErrors, RefreshMcpCatalogResponses, RefreshMcpOauthData, RefreshMcpOauthResponses, RefreshOpenrouterModelsData, RefreshOpenrouterModelsErrors, RefreshOpenrouterModelsResponses, RequestRecordDetailData, RequestRecordDetailResponses, RequestRecordFacetsData, RequestRecordFacetsResponses, RequestRecordFullData, RequestRecordFullResponses, RequestRecordOverviewData, RequestRecordOverviewResponses, RequestRecordResetSessionAffinityData, RequestRecordResetSessionAffinityErrors, RequestRecordResetSessionAffinityResponses, RequestRecordSeriesData, RequestRecordSeriesResponses, RequestRecordSessionRouteOptionsData, RequestRecordSessionRouteOptionsResponses, RequestRecordSummaryData, RequestRecordSummaryResponses, ResetPasswordData, ResetPasswordErrors, ResetPasswordResponses, SavePriceData, SavePriceResponses, SetCacheAlertSettingData, SetCacheAlertSettingResponses, SetConversationEndpointOverrideData, SetConversationEndpointOverrideErrors, SetConversationEndpointOverrideResponses, SetEndpointSettingData, SetEndpointSettingResponses, SetModelCatalogData, SetModelCatalogErrors, SetModelCatalogResponses, SetModelRouteWhitelistData, SetModelRouteWhitelistResponses, SetNodeRoutingPolicyData, SetNodeRoutingPolicyErrors, SetNodeRoutingPolicyResponses, SetRedactionSettingData, SetRedactionSettingResponses, SetRelayIpWhitelistData, SetRelayIpWhitelistResponses, SetRequestContentLoggingData, SetRequestContentLoggingResponses, SetSharedValkeyData, SetSharedValkeyResponses, SetStreamDeltaBatchingData, SetStreamDeltaBatchingResponses, SetupInitializeData, SetupInitializeErrors, SetupInitializeResponses, SetupStatusData, SetupStatusErrors, SetupStatusResponses, SetUsageRetentionData, SetUsageRetentionResponses, StartMcpOauthData, StartMcpOauthResponses, TestEndpointData, TestEndpointErrors, TestEndpointResponses, TestMcpServerData, TestMcpServerResponses, TestModelRouteData, TestModelRouteResponses, TokenPlanUsageData, TokenPlanUsageResponses, TotpConfirmData, TotpConfirmResponses, TotpDisableData, TotpDisableResponses, TotpRegenerateData, TotpRegenerateResponses, TotpStartData, TotpStartResponses, TotpStatusData, TotpStatusResponses, UpdateClientKeyData, UpdateClientKeyErrors, UpdateClientKeyResponses, UpdateEndpointData, UpdateEndpointErrors, UpdateEndpointResponses, UpdateMcpServerData, UpdateMcpServerResponses, UpdateModelRouteData, UpdateModelRouteResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UserWalletData, UserWalletResponses } from './types.gen';
+import type { AdjustWalletData, AdjustWalletResponses, AdminPublicAccountsData, AdminPublicAccountsResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, AuthMeData, AuthMeErrors, AuthMeResponses, BillingCasesData, BillingCasesResponses, BillingUsersData, BillingUsersResponses, BridgeStatusData, BridgeStatusResponses, ClearRequestRecordsData, ClearRequestRecordsResponses, ConfigExportMetadataData, ConfigExportMetadataErrors, ConfigExportMetadataResponses, CreateClientKeyData, CreateClientKeyErrors, CreateClientKeyResponses, CreateEndpointData, CreateEndpointErrors, CreateEndpointResponses, CreateMcpServerData, CreateMcpServerResponses, CreateModelRouteData, CreateModelRouteResponses, CreatePublicAccountData, CreatePublicAccountResponses, CreateUserData, CreateUserErrors, CreateUserResponses, DeleteClientKeyData, DeleteClientKeyErrors, DeleteClientKeyResponses, DeleteConversationEndpointOverrideData, DeleteConversationEndpointOverrideErrors, DeleteConversationEndpointOverrideResponses, DeleteEndpointData, DeleteEndpointErrors, DeleteEndpointResponses, DeleteMcpServerData, DeleteMcpServerResponses, DeleteModelRouteData, DeleteModelRouteErrors, DeleteModelRouteResponses, DeleteNodeRoutingPolicyData, DeleteNodeRoutingPolicyErrors, DeleteNodeRoutingPolicyResponses, DeletePublicAccountData, DeletePublicAccountResponses, DeleteUserData, DeleteUserErrors, DeleteUserResponses, DisconnectMcpOauthData, DisconnectMcpOauthResponses, DownstreamCatalogData, DownstreamCatalogResponses, DownstreamDecideData, DownstreamDecideResponses, DownstreamDetailsData, DownstreamDetailsResponses, DownstreamListData, DownstreamListResponses, DownstreamNarrowData, DownstreamNarrowResponses, DownstreamRemoveData, DownstreamRemoveResponses, EndpointModelsData, EndpointModelsErrors, EndpointModelsResponses, ExportConfigData, ExportConfigErrors, ExportConfigResponses, GetCacheAlertSettingData, GetCacheAlertSettingResponses, GetConversationEndpointOverrideData, GetConversationEndpointOverrideErrors, GetConversationEndpointOverrideResponses, GetEndpointSettingData, GetEndpointSettingResponses, GetMcpCatalogData, GetMcpCatalogResponses, GetMcpOauthStatusData, GetMcpOauthStatusResponses, GetMcpProviderUsageData, GetMcpProviderUsageResponses, GetModelCatalogData, GetModelCatalogResponses, GetModelRouteWhitelistData, GetModelRouteWhitelistResponses, GetNodeRoutingPolicyData, GetNodeRoutingPolicyErrors, GetNodeRoutingPolicyResponses, GetRedactionSettingData, GetRedactionSettingResponses, GetRelayIpWhitelistData, GetRelayIpWhitelistResponses, GetRequestContentLoggingData, GetRequestContentLoggingResponses, GetSharedValkeyData, GetSharedValkeyResponses, GetStreamDeltaBatchingData, GetStreamDeltaBatchingResponses, GetUsageRetentionData, GetUsageRetentionResponses, ImportConfigData, ImportConfigErrors, ImportConfigResponses, ListClientKeysData, ListClientKeysErrors, ListClientKeysResponses, ListConfigAuditData, ListConfigAuditErrors, ListConfigAuditResponses, ListEndpointsData, ListEndpointsResponses, ListMcpProvidersData, ListMcpProvidersResponses, ListMcpServersData, ListMcpServersResponses, ListModelRoutesData, ListModelRoutesResponses, ListNodesData, ListNodesErrors, ListNodesResponses, ListOpenrouterModelsData, ListOpenrouterModelsResponses, ListRedactionCustomStringsData, ListRedactionCustomStringsResponses, ListRequestRecordsData, ListRequestRecordsResponses, ListUserOptionsData, ListUserOptionsErrors, ListUserOptionsResponses, ListUsersData, ListUsersErrors, ListUsersResponses, McpOauthCallbackData, McpOauthCallbackResponses, MeCreateClientKeyData, MeCreateClientKeyErrors, MeCreateClientKeyResponses, MeDeleteClientKeyData, MeDeleteClientKeyErrors, MeDeleteClientKeyResponses, MeEndpointQuotaData, MeEndpointQuotaErrors, MeEndpointQuotaResponses, MeListClientKeysData, MeListClientKeysErrors, MeListClientKeysResponses, MeListEndpointCatalogData, MeListEndpointCatalogErrors, MeListEndpointCatalogResponses, MeListModelRouteCatalogData, MeListModelRouteCatalogErrors, MeListModelRouteCatalogResponses, MeListModelsData, MeListModelsErrors, MeListModelsResponses, MeUpdateClientKeyData, MeUpdateClientKeyErrors, MeUpdateClientKeyResponses, ModeratePublicAccountData, ModeratePublicAccountResponses, MyPublicAccountsData, MyPublicAccountsResponses, MyWalletData, MyWalletResponses, NodeStatusData, NodeStatusErrors, NodeStatusResponses, OauthBrowserCompleteData, OauthBrowserCompleteErrors, OauthBrowserCompleteResponses, OauthBrowserStartData, OauthBrowserStartErrors, OauthBrowserStartResponses, OauthClearData, OauthClearErrors, OauthClearResponses, OauthDevicePollData, OauthDevicePollErrors, OauthDevicePollResponses, OauthDeviceStartData, OauthDeviceStartErrors, OauthDeviceStartResponses, OauthRefreshData, OauthRefreshErrors, OauthRefreshResponses, OauthStatusData, OauthStatusErrors, OauthStatusResponses, OrganizationUsageData, OrganizationUsageErrors, OrganizationUsageResponses, PreviewConfigImportData, PreviewConfigImportErrors, PreviewConfigImportResponses, PreviewModelRoutesData, PreviewModelRoutesResponses, PreviewRedactionData, PreviewRedactionResponses, PriceHistoryData, PriceHistoryResponses, PruneRequestRecordsData, PruneRequestRecordsResponses, PublicAccountBrowserCompleteData, PublicAccountBrowserCompleteResponses, PublicAccountBrowserStartData, PublicAccountBrowserStartResponses, PublicAccountDevicePollData, PublicAccountDevicePollResponses, PublicAccountDeviceStartData, PublicAccountDeviceStartResponses, QuotaKeyObservationHistoryData, QuotaKeyObservationHistoryErrors, QuotaKeyObservationHistoryResponses, QuotaKeyObservationTrendData, QuotaKeyObservationTrendErrors, QuotaKeyObservationTrendResponses, RefreshMcpCatalogData, RefreshMcpCatalogErrors, RefreshMcpCatalogResponses, RefreshMcpOauthData, RefreshMcpOauthResponses, RefreshOpenrouterModelsData, RefreshOpenrouterModelsErrors, RefreshOpenrouterModelsResponses, RequestRecordDetailData, RequestRecordDetailResponses, RequestRecordFacetsData, RequestRecordFacetsResponses, RequestRecordFullData, RequestRecordFullResponses, RequestRecordOverviewData, RequestRecordOverviewResponses, RequestRecordResetSessionAffinityData, RequestRecordResetSessionAffinityErrors, RequestRecordResetSessionAffinityResponses, RequestRecordSeriesData, RequestRecordSeriesResponses, RequestRecordSessionRouteOptionsData, RequestRecordSessionRouteOptionsResponses, RequestRecordSummaryData, RequestRecordSummaryResponses, ResetPasswordData, ResetPasswordErrors, ResetPasswordResponses, SavePriceData, SavePriceResponses, SetCacheAlertSettingData, SetCacheAlertSettingResponses, SetConversationEndpointOverrideData, SetConversationEndpointOverrideErrors, SetConversationEndpointOverrideResponses, SetEndpointContributionsData, SetEndpointContributionsResponses, SetEndpointSettingData, SetEndpointSettingResponses, SetModelCatalogData, SetModelCatalogErrors, SetModelCatalogResponses, SetModelRouteWhitelistData, SetModelRouteWhitelistResponses, SetNodeRoutingPolicyData, SetNodeRoutingPolicyErrors, SetNodeRoutingPolicyResponses, SetRedactionSettingData, SetRedactionSettingResponses, SetRelayIpWhitelistData, SetRelayIpWhitelistResponses, SetRequestContentLoggingData, SetRequestContentLoggingResponses, SetSharedValkeyData, SetSharedValkeyResponses, SetStreamDeltaBatchingData, SetStreamDeltaBatchingResponses, SetupInitializeData, SetupInitializeErrors, SetupInitializeResponses, SetupStatusData, SetupStatusErrors, SetupStatusResponses, SetUsageRetentionData, SetUsageRetentionResponses, StartMcpOauthData, StartMcpOauthResponses, TestEndpointData, TestEndpointErrors, TestEndpointResponses, TestMcpServerData, TestMcpServerResponses, TestModelRouteData, TestModelRouteResponses, TokenPlanUsageData, TokenPlanUsageResponses, TotpConfirmData, TotpConfirmResponses, TotpDisableData, TotpDisableResponses, TotpRegenerateData, TotpRegenerateResponses, TotpStartData, TotpStartResponses, TotpStatusData, TotpStatusResponses, UpdateClientKeyData, UpdateClientKeyErrors, UpdateClientKeyResponses, UpdateEndpointData, UpdateEndpointErrors, UpdateEndpointResponses, UpdateMcpServerData, UpdateMcpServerResponses, UpdateModelRouteData, UpdateModelRouteResponses, UpdatePublicAccountData, UpdatePublicAccountResponses, UpdateUserData, UpdateUserErrors, UpdateUserResponses, UserWalletData, UserWalletResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -151,6 +151,16 @@ export const deleteEndpoint = <ThrowOnError extends boolean = false>(options: Op
 export const updateEndpoint = <ThrowOnError extends boolean = false>(options: Options<UpdateEndpointData, ThrowOnError>): RequestResult<UpdateEndpointResponses, UpdateEndpointErrors, ThrowOnError, 'data'> => (options.client ?? client).patch<UpdateEndpointResponses, UpdateEndpointErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
     url: '/api/v1/admin/endpoints/{endpoint_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const setEndpointContributions = <ThrowOnError extends boolean = false>(options: Options<SetEndpointContributionsData, ThrowOnError>): RequestResult<SetEndpointContributionsResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).put<SetEndpointContributionsResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/admin/endpoints/{endpoint_id}/contributions',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -442,6 +452,22 @@ export const refreshOpenrouterModels = <ThrowOnError extends boolean = false>(op
     responseStyle: 'data',
     url: '/api/v1/admin/openrouter-models/refresh',
     ...options
+});
+
+export const adminPublicAccounts = <ThrowOnError extends boolean = false>(options?: Options<AdminPublicAccountsData, ThrowOnError>): RequestResult<AdminPublicAccountsResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<AdminPublicAccountsResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/admin/public-accounts',
+    ...options
+});
+
+export const moderatePublicAccount = <ThrowOnError extends boolean = false>(options: Options<ModeratePublicAccountData, ThrowOnError>): RequestResult<ModeratePublicAccountResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).put<ModeratePublicAccountResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/admin/public-accounts/{account_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 export const listRequestRecords = <ThrowOnError extends boolean = false>(options?: Options<ListRequestRecordsData, ThrowOnError>): RequestResult<ListRequestRecordsResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<ListRequestRecordsResponses, unknown, ThrowOnError, 'data'>({
@@ -768,6 +794,70 @@ export const meListModels = <ThrowOnError extends boolean = false>(options?: Opt
     responseStyle: 'data',
     url: '/api/v1/me/models',
     ...options
+});
+
+export const myPublicAccounts = <ThrowOnError extends boolean = false>(options?: Options<MyPublicAccountsData, ThrowOnError>): RequestResult<MyPublicAccountsResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<MyPublicAccountsResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts',
+    ...options
+});
+
+export const createPublicAccount = <ThrowOnError extends boolean = false>(options: Options<CreatePublicAccountData, ThrowOnError>): RequestResult<CreatePublicAccountResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).post<CreatePublicAccountResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const deletePublicAccount = <ThrowOnError extends boolean = false>(options: Options<DeletePublicAccountData, ThrowOnError>): RequestResult<DeletePublicAccountResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).delete<DeletePublicAccountResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}',
+    ...options
+});
+
+export const updatePublicAccount = <ThrowOnError extends boolean = false>(options: Options<UpdatePublicAccountData, ThrowOnError>): RequestResult<UpdatePublicAccountResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).patch<UpdatePublicAccountResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const publicAccountBrowserStart = <ThrowOnError extends boolean = false>(options: Options<PublicAccountBrowserStartData, ThrowOnError>): RequestResult<PublicAccountBrowserStartResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).post<PublicAccountBrowserStartResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/browser',
+    ...options
+});
+
+export const publicAccountBrowserComplete = <ThrowOnError extends boolean = false>(options: Options<PublicAccountBrowserCompleteData, ThrowOnError>): RequestResult<PublicAccountBrowserCompleteResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).post<PublicAccountBrowserCompleteResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/browser/complete',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const publicAccountDeviceStart = <ThrowOnError extends boolean = false>(options: Options<PublicAccountDeviceStartData, ThrowOnError>): RequestResult<PublicAccountDeviceStartResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).post<PublicAccountDeviceStartResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/device',
+    ...options
+});
+
+export const publicAccountDevicePoll = <ThrowOnError extends boolean = false>(options: Options<PublicAccountDevicePollData, ThrowOnError>): RequestResult<PublicAccountDevicePollResponses, unknown, ThrowOnError, 'data'> => (options.client ?? client).post<PublicAccountDevicePollResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/me/public-accounts/{account_id}/oauth/device/poll',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 export const totpStatus = <ThrowOnError extends boolean = false>(options?: Options<TotpStatusData, ThrowOnError>): RequestResult<TotpStatusResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<TotpStatusResponses, unknown, ThrowOnError, 'data'>({

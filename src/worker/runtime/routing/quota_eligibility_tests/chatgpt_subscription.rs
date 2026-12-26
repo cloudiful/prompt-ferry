@@ -37,6 +37,7 @@ fn window(
 
 fn text_context() -> QuotaContext<'static> {
     QuotaContext {
+        user_id: None,
         model: Some("gpt-arbitrary-alias"),
         path: "/v1/responses",
     }

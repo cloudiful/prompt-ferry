@@ -134,6 +134,16 @@ pub(super) async fn forward_non_stream_chat_response(
     let transformed = match chat_response_to_responses(&body) {
         Ok(transformed) => transformed,
         Err(err) => {
+            if route_ctx.route.contributor().is_some() {
+                return Box::pin(respond_with_client_error(
+                    services,
+                    request,
+                    request_ctx,
+                    route_ctx,
+                    super::contributed_error(reqwest::StatusCode::BAD_GATEWAY),
+                ))
+                .await;
+            }
             let provider_response_id = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|value| {
@@ -449,8 +459,13 @@ pub(super) async fn forward_non_stream_anthropic_response(
     .await
     .map_err(map_body_read_error)?;
     services.observe_payment_body(&body);
-    let transformed = anthropic_response_to_responses(&body)
-        .map_err(|err| anyhow::anyhow!("failed translating anthropic response: {}", err.message))?;
+    let transformed = anthropic_response_to_responses(&body).map_err(|err| {
+        if route_ctx.route.contributor().is_some() {
+            anyhow::anyhow!("failed translating anthropic response")
+        } else {
+            anyhow::anyhow!("failed translating anthropic response: {}", err.message)
+        }
+    })?;
     let restored_body = if let Some(session) = upstream_restore_session.clone() {
         restore_ai_response_json_blocking(request.path.clone(), transformed, session).await?
     } else {

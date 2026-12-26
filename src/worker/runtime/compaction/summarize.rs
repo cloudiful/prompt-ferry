@@ -243,7 +243,10 @@ pub(super) async fn self_compact_via_upstream(
         let cause = cause.unwrap_or(UpstreamFailureCause::RateLimited);
         attempt_feedback.record_failure(if status_is_429 { retry_after } else { None }, cause);
     }
-    if quota_exhausted && let Some(state) = services.admin_state() {
+    if quota_exhausted
+        && route.contributor().is_none()
+        && let Some(state) = services.admin_state()
+    {
         state.token_plan_quota.invalidate(route.route_id).await;
     }
     if status_is_429 || quota_exhausted {

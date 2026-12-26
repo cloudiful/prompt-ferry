@@ -9,7 +9,9 @@ use super::{
     errors::{respond_with_affinity_error, respond_with_client_error, respond_with_local_error},
     images,
     models::{ModelsRequestContext, process_models_request},
-    request_attempts::{ForwardOutcome, RouteForwardRequest, forward_route_request_with_probe},
+    request_attempts::{
+        ForwardOutcome, RouteForwardRequest, forward_route_request_with_probe, route_error,
+    },
     request_init::initialize_request,
     request_routes::{RouteResolution, resolve_route},
     request_support::mark_function_call_outputs_received,
@@ -48,6 +50,7 @@ pub(in crate::worker::runtime) async fn process_request(
     let method = initialized.method;
     let redact_content = initialized.redact_content;
     let mut request_ctx = initialized.request_ctx;
+    request.user_id = request_ctx.user_id;
     let _request_lease = services.runtime_state.spawn_request_lease_guard(
         services.admin_state(),
         request_ctx.request_id,
@@ -126,62 +129,44 @@ pub(in crate::worker::runtime) async fn process_request(
         .await;
     }
 
-    use super::super::billing::Payment;
-    let rejection = match request_ctx
+    if request_ctx
         .request_model
         .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
+        .is_none_or(|model| model.trim().is_empty())
     {
-        None => Some((
-            StatusCode::BAD_REQUEST,
-            "missing_model",
-            "A public model is required",
-        )),
-        Some(model) => {
-            match Box::pin(services.admit_payment(&request_ctx, model, json_transcription)).await {
-                Ok(Payment::Accepted) => None,
-                Ok(Payment::Unsupported) => Some((
-                    StatusCode::BAD_REQUEST,
-                    "hourly_transcription_required",
-                    "Hourly pricing requires audio transcription with json or verbose_json output",
-                )),
-                Ok(Payment::Denied) => Some((
-                    StatusCode::PAYMENT_REQUIRED,
-                    "insufficient_balance",
-                    "Insufficient available wallet balance",
-                )),
-                Err(error) => {
-                    tracing::error!(%error,request_id=%request_ctx.request_id,"wallet admission failed");
-                    Some((
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "billing_unavailable",
-                        "Billing unavailable",
-                    ))
-                }
-            }
-        }
-    };
-    if let Some((status, code, message)) = rejection {
         return Box::pin(respond_with_local_error(
             services,
             &request,
             &request_ctx,
             FailurePayload {
-                status,
-                error_code: code.into(),
-                error_message: message.into(),
+                status: StatusCode::BAD_REQUEST,
+                error_code: "missing_model".into(),
+                error_message: "A public model is required".into(),
                 upstream_error_body: None,
                 response_body: None,
             },
         ))
         .await;
     }
+    use super::super::billing::PaymentRejection;
 
-    let (mut route, quota_probe) =
+    let (mut route, mut quota_probe, invalid_override) =
         match Box::pin(resolve_route(&request, config, services, &request_ctx)).await {
-            Ok(RouteResolution::Ready { route, quota_probe }) => (*route, quota_probe),
+            Ok(RouteResolution::Ready {
+                route,
+                quota_probe,
+                invalid_override,
+            }) => (*route, quota_probe, invalid_override),
             Err(err) => {
+                if let Some(PaymentRejection(rejection)) = err.downcast_ref::<PaymentRejection>() {
+                    return Box::pin(respond_with_local_error(
+                        services,
+                        &request,
+                        &request_ctx,
+                        rejection.clone(),
+                    ))
+                    .await;
+                }
                 if err
                     .downcast_ref::<super::super::routing::QuotaUnavailableError>()
                     .is_some()
@@ -215,36 +200,26 @@ pub(in crate::worker::runtime) async fn process_request(
             }
         };
 
-    if let Err(err) = resolve_auto_protocol(&mut route, &request.path) {
-        let route_ctx = RouteExecutionContext::new(&route);
-        return Box::pin(respond_with_client_error(
-            services,
-            &request,
+    let mut quota_failovers = 0;
+    let mut attempt_offset = 0;
+    let err = loop {
+        if let Err(PaymentRejection(rejection)) = Box::pin(services.authorize_payment(
             &request_ctx,
-            &route_ctx,
-            err,
+            route.own_account(request_ctx.user_id),
+            json_transcription,
         ))
-        .await;
-    }
-
-    let outcome = Box::pin(forward_route_request_with_probe(
-        RouteForwardRequest {
-            services,
-            request: &request,
-            request_ctx: &mut request_ctx,
-            route: &route,
-            method: &method,
-            redact_content,
-            content_logging_enabled,
-            raw_content_logging_enabled,
-        },
-        quota_probe,
-    ))
-    .await?;
-    let route_ctx = RouteExecutionContext::new(&route);
-    let err = match outcome {
-        ForwardOutcome::Handled => return Ok(()),
-        ForwardOutcome::CompatError(err) => {
+        .await
+        {
+            return Box::pin(respond_with_local_error(
+                services,
+                &request,
+                &request_ctx,
+                rejection,
+            ))
+            .await;
+        }
+        if let Err(err) = resolve_auto_protocol(&mut route, &request.path) {
+            let route_ctx = RouteExecutionContext::new(&route);
             return Box::pin(respond_with_client_error(
                 services,
                 &request,
@@ -254,32 +229,94 @@ pub(in crate::worker::runtime) async fn process_request(
             ))
             .await;
         }
-        ForwardOutcome::TransportError {
-            error,
-            terminal_recorded,
-        } => {
-            if terminal_recorded {
-                return Ok(());
+
+        if invalid_override && quota_failovers == 0 {
+            super::super::routing::clear_invalid_conversation_endpoint_key_override(
+                services,
+                &request_ctx.request_prompt_log,
+                true,
+            )
+            .await;
+        }
+        super::super::routing::reserve_route(services, &request, &route);
+        let outcome = Box::pin(forward_route_request_with_probe(
+            RouteForwardRequest {
+                services,
+                request: &request,
+                request_ctx: &mut request_ctx,
+                route: &route,
+                method: &method,
+                redact_content,
+                content_logging_enabled,
+                raw_content_logging_enabled,
+            },
+            quota_probe,
+            quota_failovers,
+            attempt_offset,
+        ))
+        .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                if let Some(PaymentRejection(rejection)) = err.downcast_ref::<PaymentRejection>() {
+                    return Box::pin(respond_with_local_error(
+                        services,
+                        &request,
+                        &request_ctx,
+                        rejection.clone(),
+                    ))
+                    .await;
+                }
+                return Err(route_error(&route, err));
             }
-            if error.to_string().contains("upstream_response_too_large") {
-                return Box::pin(respond_with_local_error(
+        };
+        let route_ctx = RouteExecutionContext::new(&route);
+        match outcome {
+            ForwardOutcome::Retry(next, probe, attempts) => {
+                attempt_offset = attempts;
+                quota_failovers += 1;
+                route = *next;
+                quota_probe = probe;
+            }
+            ForwardOutcome::Handled => return Ok(()),
+            ForwardOutcome::CompatError(err) => {
+                return Box::pin(respond_with_client_error(
                     services,
                     &request,
                     &request_ctx,
-                    FailurePayload {
-                        status: reqwest::StatusCode::BAD_GATEWAY,
-                        error_code: "upstream_response_too_large".to_string(),
-                        error_message: "upstream response exceeded the configured size limit"
-                            .to_string(),
-                        upstream_error_body: None,
-                        response_body: None,
-                    },
+                    &route_ctx,
+                    err,
                 ))
                 .await;
             }
-            error
+            ForwardOutcome::TransportError {
+                error,
+                terminal_recorded,
+            } => {
+                if terminal_recorded {
+                    return Ok(());
+                }
+                if error.to_string().contains("upstream_response_too_large") {
+                    return Box::pin(respond_with_local_error(
+                        services,
+                        &request,
+                        &request_ctx,
+                        FailurePayload {
+                            status: reqwest::StatusCode::BAD_GATEWAY,
+                            error_code: "upstream_response_too_large".to_string(),
+                            error_message: "upstream response exceeded the configured size limit"
+                                .to_string(),
+                            upstream_error_body: None,
+                            response_body: None,
+                        },
+                    ))
+                    .await;
+                }
+                break route_error(&route, error);
+            }
         }
     };
+    let route_ctx = RouteExecutionContext::new(&route);
     let error_code = if is_bridge_send_error(&err) {
         "relay_bridge_error"
     } else {

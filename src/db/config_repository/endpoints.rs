@@ -248,20 +248,27 @@ impl super::ConfigRepository {
         endpoint_id: Uuid,
         token: Option<EndpointOAuthTokenSet>,
     ) -> Result<()> {
-        let endpoint = self
-            .get_endpoint(endpoint_id)
-            .await?
+        use sea_orm::TransactionTrait;
+        let tx = postgres_connection(&self.pool)
+            .begin()
+            .await
+            .map_err(native_error)?;
+        let provider = provider_endpoints::Entity::find_by_id(endpoint_id)
+            .select_only()
+            .column(provider_endpoints::Column::Provider)
+            .lock_exclusive()
+            .into_tuple::<String>()
+            .one(&tx)
+            .await
+            .map_err(native_error)?
             .ok_or_else(|| anyhow::anyhow!("endpoint {endpoint_id} not found"))?;
-        if token.is_some() && !endpoint.provider.supports_chatgpt_subscription_plan() {
-            anyhow::bail!(
-                "chatgpt oauth token requires an openai endpoint (found {:?})",
-                endpoint.provider
-            );
+        let provider = crate::db::EndpointProvider::from_str_or_default(&provider);
+        if token.is_some() && !provider.supports_chatgpt_subscription_plan() {
+            anyhow::bail!("chatgpt oauth token requires an openai endpoint (found {provider:?})");
         }
-        {
-            self.postgres_set_endpoint_oauth_token(endpoint_id, token)
-                .await
-        }
+        Self::postgres_set_endpoint_oauth_token(&tx, endpoint_id, token).await?;
+        crate::db::public_accounts::revoke_changed_pools(&tx, Some(endpoint_id)).await?;
+        tx.commit().await.map_err(native_error)
     }
 
     /// Issue #599 R2a: drop the stored OAuth token (plan-switch hygiene).
@@ -299,10 +306,11 @@ impl super::ConfigRepository {
             .await
             .map_err(native_error)?;
         let Some((access_token, refresh_token, expires_at, invalidated_at)) = row else {
-            return Ok(None);
+            return self.public_oauth_token(endpoint_id).await;
         };
         match (access_token, refresh_token) {
             (Some(access_token), Some(refresh_token)) => Ok(Some(EndpointOAuthToken {
+                contributed: false,
                 endpoint_id,
                 access_token,
                 refresh_token,
@@ -408,7 +416,7 @@ impl ConfigRepository {
     /// OAuth token row. The caller (`ConfigRepository::set_...`) enforces the
     /// OpenAI-only gate, so this stays a plain secret write.
     async fn postgres_set_endpoint_oauth_token(
-        &self,
+        tx: &sea_orm::DatabaseTransaction,
         endpoint_id: Uuid,
         token: Option<EndpointOAuthTokenSet>,
     ) -> Result<()> {
@@ -440,7 +448,7 @@ impl ConfigRepository {
                 .value(Column::UpdatedAt, Expr::current_timestamp())
                 .to_owned(),
         )
-        .exec(&postgres_connection(&self.pool))
+        .exec(tx)
         .await
         .map_err(native_error)?;
         Ok(())
@@ -452,6 +460,11 @@ impl ConfigRepository {
         expected: &EndpointOAuthToken,
         token: EndpointOAuthTokenSet,
     ) -> Result<bool> {
+        if expected.contributed {
+            return self
+                .change_public_oauth_if_current(endpoint_id, expected, Ok(&token))
+                .await;
+        }
         use endpoint_oauth_tokens::{Column, Entity};
         let result = Entity::update_many()
             .col_expr(Column::AccessToken, Expr::val(Some(token.access_token)))
@@ -478,6 +491,11 @@ impl ConfigRepository {
         expected: &EndpointOAuthToken,
         invalidated_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool> {
+        if expected.contributed {
+            return self
+                .change_public_oauth_if_current(endpoint_id, expected, Err(invalidated_at))
+                .await;
+        }
         use endpoint_oauth_tokens::{Column, Entity};
         let result = Entity::update_many()
             .col_expr(Column::InvalidatedAt, Expr::val(Some(invalidated_at)))

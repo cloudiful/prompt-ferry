@@ -1,3 +1,39 @@
+pub(in crate::worker::runtime) fn quota_identity(
+    endpoint: uuid::Uuid,
+    keys: &[crate::db::EndpointApiKey],
+    key_id: Option<uuid::Uuid>,
+) -> uuid::Uuid {
+    key_id
+        .and_then(|id| {
+            keys.iter()
+                .find(|key| {
+                    key.endpoint_id == endpoint
+                        && key.key_id == id
+                        && key.contributor_user_id.is_some()
+                })
+                .map(|key| key.credential_revision.unwrap_or(id))
+        })
+        .unwrap_or(endpoint)
+}
+
+impl crate::db::RouteConfig {
+    pub(in crate::worker::runtime) fn quota_identity(&self) -> uuid::Uuid {
+        quota_identity(self.route_id, &self.api_keys, self.endpoint_key_id)
+    }
+
+    pub(in crate::worker::runtime) fn contributor(&self) -> Option<i64> {
+        let id = self.endpoint_key_id?;
+        self.api_keys
+            .iter()
+            .find(|key| key.endpoint_id == self.route_id && key.key_id == id)?
+            .contributor_user_id
+    }
+
+    pub(in crate::worker::runtime) fn own_account(&self, user: Option<i64>) -> bool {
+        user.is_some_and(|id| id > 0 && self.contributor() == Some(id))
+    }
+}
+
 mod candidate_quota_selection;
 mod key_pool;
 mod quota_eligibility;
@@ -32,7 +68,7 @@ mod unified_pool_fixtures;
 pub(in crate::worker::runtime) use selection::materialize_route_api_key_selection;
 pub(in crate::worker::runtime) use selection::{
     clear_invalid_conversation_endpoint_key_override, discover_dynamic_model_route,
-    materialize_route_api_key_selection_with_quota, select_route_for_candidate,
+    materialize_route_api_key_selection_with_quota, reserve_route, select_route_for_candidate,
 };
 pub(in crate::worker::runtime) use session_affinity::RouteAffinityError;
 

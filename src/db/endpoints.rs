@@ -23,7 +23,7 @@ mod write;
 mod keys_diff_tests;
 
 // Read paths outside this module hydrate endpoint key sets too.
-pub(crate) use keys::list_endpoint_api_keys_by_endpoint_id;
+pub(crate) use keys::{list_endpoint_api_keys_by_endpoint_id, lock_endpoint_for_update};
 use write::attach_endpoint_api_keys;
 
 pub use write::{
@@ -282,13 +282,24 @@ pub(crate) async fn attach_route_config_credentials(
 /// only — no secret is read, and the query reuses the existing token-id
 /// listing so no schema or SQL change is needed.
 pub(crate) async fn list_oauth_token_endpoint_ids(pool: &PgPool) -> Result<HashSet<uuid::Uuid>> {
+    oauth_token_endpoint_ids_on(&postgres_connection(pool), None).await
+}
+
+pub(crate) async fn oauth_token_endpoint_ids_on(
+    db: &impl ConnectionTrait,
+    ids: Option<&[uuid::Uuid]>,
+) -> Result<HashSet<uuid::Uuid>> {
     use crate::db::entities::postgres::endpoint_oauth_tokens as tokens;
-    let rows = tokens::Entity::find()
+    let mut query = tokens::Entity::find()
         .select_only()
         .column(tokens::Column::EndpointId)
-        .filter(tokens::Column::RefreshToken.is_not_null())
+        .filter(tokens::Column::RefreshToken.is_not_null());
+    if let Some(ids) = ids {
+        query = query.filter(tokens::Column::EndpointId.is_in(ids.to_vec()));
+    }
+    let rows = query
         .into_tuple::<uuid::Uuid>()
-        .all(&postgres_connection(pool))
+        .all(db)
         .await
         .map_err(crate::db::seaorm::native_error)?;
     Ok(rows.into_iter().collect())

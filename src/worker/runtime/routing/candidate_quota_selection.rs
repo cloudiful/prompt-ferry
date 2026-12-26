@@ -1,6 +1,6 @@
 use super::{
     key_pool::{self, PoolUnit},
-    quota_eligibility::{QuotaContext, QuotaPool, assess},
+    quota_eligibility::{QuotaContext, QuotaPool},
     quota_unavailable::QuotaUnavailableError,
 };
 use crate::{db, worker_admin::token_plan_cache::TokenPlanQuotaCache};
@@ -24,9 +24,9 @@ pub(super) fn target_pool<'a>(
     }
     if let Some(id) = override_id
         && let Some(key) = key_pool::override_key(target, id)
-        && let Some(weight) = assess(
+        && let Some(weight) = key_pool::assess_target_credential(
             cache,
-            target.endpoint_id,
+            target,
             key.key_id,
             context.effective(target.upstream_model.as_deref()),
         )
@@ -57,7 +57,8 @@ pub(super) fn select<'a>(
             .iter()
             .find(|target| target.endpoint_id == id)
     }) {
-        let pool = target_pool(target, cache, context, key_override);
+        let mut pool = target_pool(target, cache, context, key_override);
+        key_pool::prefer_owned(&mut pool.units, context.user_id);
         if let Some(unit) = key_pool::draw(&pool.units, stable) {
             return Ok(Some(selection(
                 candidate,
@@ -72,6 +73,7 @@ pub(super) fn select<'a>(
         pool.extend(target_pool(target, cache, context, key_override));
     }
     pool.checked()?;
+    key_pool::prefer_owned(&mut pool.units, context.user_id);
     Ok(key_pool::draw(&pool.units, stable).map(|unit| {
         selection(
             candidate,

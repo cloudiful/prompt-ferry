@@ -33,6 +33,7 @@ pub mod oauth;
 mod oauth_client;
 mod oauth_session;
 pub(crate) mod openapi_paths;
+mod public_accounts;
 mod quota_key_observations;
 mod route_capabilities;
 mod server;

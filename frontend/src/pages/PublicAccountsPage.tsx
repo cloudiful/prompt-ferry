@@ -1,0 +1,359 @@
+import { useEffect, useRef, useState } from 'react'
+import { useSessionStore } from '@/lib/session'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button } from '@cloudiful/ui/controls'
+import { ConfirmDialog } from '@cloudiful/ui/overlay'
+import { HeaderActions } from '@/components/layout/HeaderActions'
+import { DataTable } from '@/components/shared/DataTable'
+import {
+  AccountTable,
+  accountMenuButton,
+  destination,
+} from '@/components/public-accounts/AccountTable'
+import {
+  AccountEditor,
+  SharingWarning,
+} from '@/components/public-accounts/AccountEditor'
+import { AccountLogin } from '@/components/public-accounts/AccountLogin'
+import type {
+  PublicAccount,
+  PublicAccountEndpoint,
+} from '@/generated/admin-api'
+import {
+  adminPublicAccountsOptions,
+  myPublicAccountsOptions,
+  createPublicAccountMutation,
+  updatePublicAccountMutation,
+  deletePublicAccountMutation,
+  moderatePublicAccountMutation,
+  setEndpointContributionsMutation,
+} from '@/generated/admin-api/@tanstack/react-query.gen'
+import { useLocale } from '@/lib/i18n'
+import { useNotifier } from '@/lib/notifier'
+import { useAsyncAction } from '@/lib/use-async-action'
+import { formatApiError } from '@/api'
+
+export type AccountAction =
+  | 'edit'
+  | 'poolLogin'
+  | 'poolPause'
+  | 'poolResume'
+  | 'poolRemove'
+  | 'poolBlock'
+  | 'poolAllow'
+type Selection =
+  | { action: 'poolAdd' }
+  | { action: 'poolOpen' | 'poolClose'; endpoint: PublicAccountEndpoint }
+  | { action: AccountAction; account: PublicAccount }
+
+class PoolAccessDenied extends Error {}
+
+const poolFetch: typeof fetch = async (...args) => {
+  const response = await fetch(...args)
+  if (response.status === 401 || response.status === 403)
+    throw new PoolAccessDenied()
+  return response
+}
+
+export function PublicAccountsPage({ admin }: { admin: boolean }) {
+  const { t } = useLocale()
+  const { notifySuccess } = useNotifier()
+  const client = useQueryClient()
+  const pool = useQuery(
+    admin
+      ? adminPublicAccountsOptions({ fetch: poolFetch })
+      : myPublicAccountsOptions({ fetch: poolFetch }),
+  )
+  const revoked = pool.isRefetchError && pool.error instanceof PoolAccessDenied
+  useEffect(() => {
+    if (revoked) void useSessionStore.getState().bootstrapAuth(true)
+  }, [revoked])
+  const create = useMutation({ ...createPublicAccountMutation(), gcTime: 0 })
+  const update = useMutation({ ...updatePublicAccountMutation(), gcTime: 0 })
+  const remove = useMutation(deletePublicAccountMutation())
+  const moderate = useMutation(moderatePublicAccountMutation())
+  const accept = useMutation(setEndpointContributionsMutation())
+  const guard = useAsyncAction()
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const [error, setError] = useState('')
+  const opener = useRef<HTMLElement | null>(null)
+  const fallback = useRef<HTMLButtonElement>(null)
+  if (revoked) return null
+  const endpoints = pool.data?.endpoints ?? []
+  const open = endpoints.filter((e) => e.open && e.enabled)
+  const action = selection?.action
+  const account =
+    selection && 'account' in selection ? selection.account : undefined
+  const endpoint =
+    selection && 'endpoint' in selection ? selection.endpoint : undefined
+  const key = account
+    ? `public-account:${account.account_id}`
+    : endpoint
+      ? `contributions:${endpoint.endpoint_id}`
+      : 'public-account:create'
+  const pending = guard.isPending(key)
+  function show(next: Selection, trigger: HTMLElement | null) {
+    opener.current = trigger
+    setError('')
+    setSelection(next)
+  }
+  const dialog = {
+    open: true,
+    pending,
+    onOpenChange: (value: boolean) => {
+      if (!value && !pending) setSelection(null)
+    },
+    onCloseAutoFocus: (event: Event) => {
+      event.preventDefault()
+      const target = opener.current
+      if (target?.isConnected) target.focus()
+      else if (account)
+        (accountMenuButton(account) ?? fallback.current)?.focus()
+      else fallback.current?.focus()
+    },
+  }
+  async function refresh() {
+    await Promise.all(
+      [myPublicAccountsOptions(), adminPublicAccountsOptions()].map(
+        ({ queryKey }) => client.invalidateQueries({ queryKey }),
+      ),
+    )
+  }
+  async function save(
+    write: () => Promise<PublicAccount | PublicAccountEndpoint | void>,
+    login = false,
+  ) {
+    if (!action) return
+    try {
+      const outcome = await guard.run(
+        key,
+        async () => {
+          setError('')
+          const value = await write()
+          await refresh()
+          return value
+        },
+        action,
+      )
+      if (!outcome.executed) return
+      if (
+        login &&
+        outcome.value &&
+        typeof outcome.value === 'object' &&
+        'account_id' in outcome.value
+      ) {
+        setSelection({
+          action: 'poolLogin',
+          account: outcome.value,
+        })
+        notifySuccess(t('poolPending'))
+      } else {
+        setSelection(null)
+        notifySuccess(t('saved'))
+      }
+    } catch (cause) {
+      setError(formatApiError(cause))
+    } finally {
+      create.reset()
+      update.reset()
+    }
+  }
+  function confirm() {
+    if (endpoint)
+      return save(() =>
+        accept.mutateAsync({
+          path: { endpoint_id: endpoint.endpoint_id },
+          body: { open: action === 'poolOpen' },
+        }),
+      )
+    if (!account) return
+    const path = { account_id: account.account_id }
+    if (action === 'poolRemove') return save(() => remove.mutateAsync({ path }))
+    if (action === 'poolBlock' || action === 'poolAllow')
+      return save(() =>
+        moderate.mutateAsync({
+          path,
+          body: { admin_disabled: action === 'poolBlock' },
+        }),
+      )
+    return save(() =>
+      update.mutateAsync({ path, body: { enabled: action === 'poolResume' } }),
+    )
+  }
+  function toggle(e: PublicAccountEndpoint) {
+    return (
+      <Button
+        variant="secondary"
+        disabled={
+          guard.isPending(`contributions:${e.endpoint_id}`) ||
+          (!e.enabled && !e.open)
+        }
+        onClick={(event) =>
+          show(
+            { action: e.open ? 'poolClose' : 'poolOpen', endpoint: e },
+            event.currentTarget,
+          )
+        }
+      >
+        {t(e.open ? 'poolClose' : 'poolOpen')}
+      </Button>
+    )
+  }
+  function status(e: PublicAccountEndpoint) {
+    return [
+      t(e.open ? 'poolAccepting' : 'poolNotAccepting'),
+      !e.enabled && t('poolDisabled'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  return (
+    <section className="grid min-w-0 max-w-full gap-4 text-sm">
+      <HeaderActions>
+        <Button
+          ref={fallback}
+          variant="secondary"
+          loading={pool.isFetching}
+          onClick={() => pool.refetch()}
+        >
+          {t('refresh')}
+        </Button>
+        {!admin && (
+          <Button
+            disabled={!open.length || guard.isPending('public-account:create')}
+            onClick={(event) =>
+              show({ action: 'poolAdd' }, event.currentTarget)
+            }
+          >
+            {t('poolAdd')}
+          </Button>
+        )}
+      </HeaderActions>
+      {pool.isError && (
+        <div role="alert">
+          {t('poolFailed')}{' '}
+          <Button disabled={pool.isFetching} onClick={() => pool.refetch()}>
+            {t('retry')}
+          </Button>
+        </div>
+      )}
+      {!admin && (
+        <div className="grid gap-1">
+          <p>{t('poolCost')}</p>
+          <p className="text-muted-foreground">{t('poolBilling')}</p>
+          {pool.data && !open.length && <p>{t('poolEmpty')}</p>}
+        </div>
+      )}
+      {(!pool.isError || pool.data) && (
+        <>
+          {admin && (
+            <>
+              <DataTable<PublicAccountEndpoint>
+                label={t('accountPools')}
+                data={endpoints}
+                loading={pool.isPending}
+                busy={pool.isFetching}
+                getRowId={(e) => e.endpoint_id}
+                columns={[
+                  {
+                    id: 'pool',
+                    header: t('poolDestination'),
+                    cell: ({ row }) => destination(row.original, t),
+                  },
+                  {
+                    id: 'state',
+                    header: t('poolAcceptance'),
+                    cell: ({ row }) => status(row.original),
+                  },
+                  {
+                    id: 'toggle',
+                    header: '',
+                    cell: ({ row }) => toggle(row.original),
+                  },
+                ]}
+                renderCard={(e) => (
+                  <div className="grid justify-items-start gap-2 rounded-md border p-3 wrap-anywhere">
+                    <strong>{destination(e, t)}</strong>
+                    {status(e)}
+                    {toggle(e)}
+                  </div>
+                )}
+              />
+              <h2 className="font-semibold">{t('poolContributions')}</h2>
+            </>
+          )}
+          <AccountTable
+            admin={admin}
+            accounts={pool.data?.accounts ?? []}
+            loading={pool.isPending}
+            busy={pool.isFetching}
+            onAction={(action, account, trigger) =>
+              show({ action, account }, trigger)
+            }
+          />
+        </>
+      )}
+      {action === 'poolLogin' && account ? (
+        <AccountLogin
+          {...dialog}
+          account={account}
+          refresh={refresh}
+          onComplete={() => {
+            setSelection(null)
+            notifySuccess(t('saved'))
+          }}
+        />
+      ) : action === 'poolAdd' || action === 'edit' ? (
+        <AccountEditor
+          {...dialog}
+          account={account}
+          endpoints={open}
+          error={error}
+          submit={async (label, api_key, selected) => {
+            if (account)
+              await save(() =>
+                update.mutateAsync({
+                  path: { account_id: account.account_id },
+                  body: { label, api_key },
+                }),
+              )
+            else if (selected)
+              await save(
+                () =>
+                  create.mutateAsync({
+                    body: { endpoint_id: selected.endpoint_id, label, api_key },
+                  }),
+                selected.plan === 'chatgpt_subscription',
+              )
+          }}
+        />
+      ) : (
+        action && (
+          <ConfirmDialog
+            {...dialog}
+            className="wrap-anywhere"
+            title={`${t(action)} · ${endpoint?.name ?? account?.label}`}
+            cancelLabel={t('cancel')}
+            confirmLabel={
+              action === 'poolOpen' ? t('poolOpenConfirm') : t(action)
+            }
+            destructive={action === 'poolRemove' || action === 'poolBlock'}
+            onConfirm={confirm}
+          >
+            {account && (
+              <p className="break-all">
+                {admin && `${account.owner_username} · `}
+                {account.endpoint_name}
+              </p>
+            )}
+            {action === 'poolRemove' && <p>{t('poolDeleteWarning')}</p>}
+            {(action === 'poolOpen' ||
+              action === 'poolResume' ||
+              action === 'poolAllow') && <SharingWarning admin={admin} />}
+            {error && <p role="alert">{error}</p>}
+          </ConfirmDialog>
+        )
+      )}
+    </section>
+  )
+}
