@@ -1,13 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
-import {
-  Button,
-  Checkbox,
-  Input,
-  Label,
-  Select,
-  Textarea,
-} from '@cloudiful/ui/controls'
+import { Button, Input, Label, Select, Textarea } from '@cloudiful/ui/controls'
 import { Dialog, type DialogProps } from '@cloudiful/ui/overlay'
 import { useLocale } from '@/lib/i18n'
 import type {
@@ -17,33 +10,6 @@ import type {
 import { destination, scopeLabels } from './AccountTable'
 
 type Scope = PublicAccount['sharing_scope']
-
-export function SharingWarning({
-  scope,
-  plan,
-  admin = false,
-}: {
-  scope?: Scope
-  plan: PublicAccount['plan'] | undefined
-  admin?: boolean
-}) {
-  const { t } = useLocale()
-  return (
-    <div className="grid gap-2 rounded-md bg-muted p-3 text-sm">
-      {scope === 'private' ? (
-        <p>{t('poolPrivateCost')}</p>
-      ) : (
-        <>
-          <strong>
-            {t('poolWarning')}
-            {plan === 'chatgpt_subscription' && ` ${t('poolChatWarning')}`}
-          </strong>
-          <p>{t(admin ? 'poolCost' : 'poolSharedCost')}</p>
-        </>
-      )}
-    </div>
-  )
-}
 
 export function sameMembers(account: PublicAccount, names: string[]) {
   const members = new Set(names)
@@ -101,13 +67,6 @@ export function AccountEditor({
     account?.endpoint_id ?? endpoints[0]?.endpoint_id ?? '',
   )
   const [unavailable, setUnavailable] = useState(false)
-  function needsConsent(scope: Scope, members: string[], key: string) {
-    return (
-      !account ||
-      !!key.trim() ||
-      (scope !== 'private' && !!sharingChanges(account, scope, members))
-    )
-  }
   const form = useForm({
     defaultValues: {
       scope: account?.sharing_scope ?? 'private',
@@ -116,7 +75,6 @@ export function AccountEditor({
       endpoint: initialEndpoint,
       label: account?.label ?? '',
       key: '',
-      agree: false,
     },
     onSubmit: async ({ value }) => {
       const selected = endpoints.find((e) => e.endpoint_id === value.endpoint)
@@ -128,8 +86,7 @@ export function AccountEditor({
         !value.label.trim() ||
         (!account && !selected) ||
         (!account && selected?.plan === 'platform_api_key' && !apiKey) ||
-        incompleteMembers(value.scope, value.members, value.username) ||
-        (needsConsent(value.scope, value.members, value.key) && !value.agree)
+        incompleteMembers(value.scope, value.members, value.username)
       )
         return
       await submit(
@@ -150,7 +107,6 @@ export function AccountEditor({
       return
     form.setFieldValue('endpoint', '')
     form.setFieldValue('key', '')
-    form.setFieldValue('agree', false)
     setUnavailable(true)
   }, [account, endpoints, form])
   return (
@@ -209,7 +165,6 @@ export function AccountEditor({
                     field.handleChange(event.target.value)
                     setUnavailable(false)
                     form.setFieldValue('key', '')
-                    form.setFieldValue('agree', false)
                   }}
                 >
                   <option value="" disabled>
@@ -281,7 +236,6 @@ export function AccountEditor({
                 value={field.state.value}
                 onChange={(event) => {
                   field.handleChange(event.target.value as Scope)
-                  form.setFieldValue('agree', false)
                 }}
               >
                 {Object.entries(scopeLabels).map(([scope, label]) => (
@@ -327,7 +281,6 @@ export function AccountEditor({
                     value={username}
                     onChange={({ target }) => {
                       form.setFieldValue('username', target.value)
-                      form.setFieldValue('agree', false)
                     }}
                   />
                   <Button
@@ -336,7 +289,6 @@ export function AccountEditor({
                     onClick={() => {
                       form.setFieldValue('members', [...members, username])
                       form.setFieldValue('username', '')
-                      form.setFieldValue('agree', false)
                     }}
                   >
                     {t('poolAddMember')}
@@ -365,7 +317,6 @@ export function AccountEditor({
                           'members',
                           members.filter((member) => member !== name),
                         )
-                        form.setFieldValue('agree', false)
                       }}
                     >
                       {t('poolRemoveMember')}
@@ -375,43 +326,6 @@ export function AccountEditor({
               </div>
             )
           }}
-        </form.Subscribe>
-        <form.Subscribe selector={({ values }) => values}>
-          {({ scope, endpoint }) => (
-            <SharingWarning
-              scope={scope}
-              plan={
-                account?.plan ??
-                endpoints.find((e) => e.endpoint_id === endpoint)?.plan
-              }
-            />
-          )}
-        </form.Subscribe>
-        <form.Subscribe
-          selector={({ values }) =>
-            !incompleteMembers(values.scope, values.members, values.username) &&
-            needsConsent(values.scope, values.members, values.key)
-          }
-        >
-          {(required) =>
-            required && (
-              <form.Field name="agree">
-                {(field) => (
-                  <label className="flex items-start gap-2">
-                    <Checkbox
-                      required
-                      disabled={dialog.pending || unavailable}
-                      checked={field.state.value}
-                      onChange={(event) =>
-                        field.handleChange(event.target.checked)
-                      }
-                    />
-                    {t('poolAgree')}
-                  </label>
-                )}
-              </form.Field>
-            )
-          }
         </form.Subscribe>
         {error && <p role="alert">{error}</p>}
       </form>

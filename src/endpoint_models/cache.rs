@@ -520,6 +520,9 @@ impl EndpointModelCache {
         F: Fn(&RouteConfig) -> Fut,
         Fut: Future<Output = anyhow::Result<EndpointModelSnapshot>>,
     {
+        if route.api_key.trim().is_empty() {
+            return Ok(None);
+        }
         let key = CatalogKey::for_route(route);
         match self
             .get_or_fetch(&key, || async {

@@ -1,10 +1,4 @@
-import type {
-  EndpointOAuthStatusResponse,
-  EndpointPlan,
-  EndpointProvider,
-} from '@/generated/admin-api'
 import type { MessageKey } from '@/i18n'
-import type { EndpointForm } from '@/models'
 import type { AsyncActionOutcome } from '@/lib/async-action'
 
 export type RunOAuthAction = <T>(
@@ -15,58 +9,10 @@ export type RunOAuthAction = <T>(
 
 export type OAuthStatusSnapshot = {
   endpointId: string
-  dialogGeneration: number
-  provider: EndpointProvider
-  plan: EndpointPlan
-  has_oauth_token: boolean
-  userPlanRevision: number
 }
-
-export type OAuthStatusContext = Pick<
-  OAuthStatusSnapshot,
-  'endpointId' | 'dialogGeneration' | 'userPlanRevision'
->
-
-export type OAuthStatusValue = Pick<
-  EndpointOAuthStatusResponse,
-  'has_oauth_token' | 'plan'
->
 
 export type OAuthRedirectValidation =
   { ok: true; value: string } | { ok: false; messageKey: MessageKey }
-
-export function applyOAuthStatusToForm(
-  form: EndpointForm,
-  snapshot: OAuthStatusSnapshot,
-  status: OAuthStatusValue,
-  current: OAuthStatusContext,
-): EndpointForm | null {
-  if (
-    snapshot.provider !== 'openai' ||
-    form.provider !== 'openai' ||
-    current.endpointId !== snapshot.endpointId ||
-    current.dialogGeneration !== snapshot.dialogGeneration
-  ) {
-    return null
-  }
-
-  let plan = form.plan
-  if (!status.has_oauth_token) {
-    plan = 'platform_api_key'
-  } else if (
-    !snapshot.has_oauth_token &&
-    current.userPlanRevision === snapshot.userPlanRevision &&
-    form.plan === snapshot.plan
-  ) {
-    plan = status.plan
-  }
-
-  if (form.has_oauth_token === status.has_oauth_token && form.plan === plan) {
-    return form
-  }
-
-  return { ...form, has_oauth_token: status.has_oauth_token, plan }
-}
 
 function apiErrorEnvelope(cause: unknown): unknown {
   if (!cause || typeof cause !== 'object') return null

@@ -177,6 +177,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/admin/endpoints/{endpoint_id}",
             patch(update_endpoint).delete(delete_endpoint),
         )
+        .route(
+            "/admin/endpoints/{endpoint_id}/keys",
+            axum::routing::put(update_endpoint_keys),
+        )
         .route("/admin/endpoints/{endpoint_id}/test", post(test_endpoint))
         .route(
             "/admin/endpoints/{endpoint_id}/models",

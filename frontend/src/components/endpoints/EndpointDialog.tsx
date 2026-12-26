@@ -2,10 +2,8 @@ import { Alert } from '@cloudiful/ui/feedback'
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
 import { ArrowLeft, LoaderCircle, Save, Settings2 } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
-import { EndpointApiKeysEditor } from '@/components/endpoints/EndpointApiKeysEditor'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { EndpointProviderFields } from '@/components/endpoints/EndpointProviderFields'
-import { EndpointOAuthSection } from '@/components/endpoints/EndpointOAuthSection'
 import {
   ProxySettingsFields,
   isProxyUrlValid,
@@ -26,19 +24,12 @@ import type { User } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
 import type { EndpointForm } from '@/models'
 import {
-  applyOAuthStatusToForm,
-  type OAuthStatusSnapshot,
-  type RunOAuthAction,
-} from '@/models/endpoints/oauth'
-import { normalizeProviderPlan } from '@/admin-mappers/forms/endpoint'
-import {
   endpointFormProtocol,
   supportsServiceTierFor,
 } from '@/models/endpoints/service-tier'
 import { isScheduleRowValid } from '@/models/endpoints/schedule-windows'
 
 type EndpointDialogProps = {
-  dialogGeneration: number
   endpointId: string | null
   initialForm: EndpointForm
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
@@ -46,12 +37,10 @@ type EndpointDialogProps = {
   onSubmit: (form: EndpointForm) => void | Promise<void>
   open: boolean
   pending: boolean
-  runOAuthAction: RunOAuthAction
   users: User[]
 }
 
 export function EndpointDialog({
-  dialogGeneration,
   endpointId,
   initialForm,
   onCloseAutoFocus,
@@ -59,15 +48,9 @@ export function EndpointDialog({
   onSubmit,
   open,
   pending,
-  runOAuthAction,
   users,
 }: EndpointDialogProps) {
   const { t } = useLocale()
-  const userPlanRevisionRef = useRef(0)
-  const providerPlanRef = useRef({
-    provider: initialForm.provider,
-    plan: initialForm.plan,
-  })
   const [view, setView] = useState<'main' | 'settings'>('main')
 
   const form = useForm<
@@ -119,9 +102,6 @@ export function EndpointDialog({
       ? form.store.state.errorMap.onSubmit
       : undefined
 
-  const isSubscription =
-    normalizeProviderPlan(values.provider, values.plan) ===
-    'chatgpt_subscription'
   const serviceTierEligible = supportsServiceTierFor(
     endpointFormProtocol(values),
   )
@@ -145,60 +125,6 @@ export function EndpointDialog({
   useEffect(() => {
     if (!open) setView('main')
   }, [open])
-
-  useEffect(() => {
-    const previous = providerPlanRef.current
-    if (
-      previous.provider !== values.provider ||
-      previous.plan !== values.plan
-    ) {
-      userPlanRevisionRef.current += 1
-      providerPlanRef.current = {
-        provider: values.provider,
-        plan: values.plan,
-      }
-    }
-  }, [values.provider, values.plan])
-
-  function captureStatusSnapshot(): OAuthStatusSnapshot {
-    return {
-      endpointId: endpointId ?? '',
-      dialogGeneration,
-      provider: values.provider,
-      plan: values.plan,
-      has_oauth_token: values.has_oauth_token,
-      userPlanRevision: userPlanRevisionRef.current,
-    }
-  }
-
-  function isOAuthSnapshotCurrent(snapshot: OAuthStatusSnapshot): boolean {
-    return (
-      open &&
-      endpointId !== null &&
-      snapshot.endpointId === endpointId &&
-      snapshot.dialogGeneration === dialogGeneration &&
-      values.provider === 'openai'
-    )
-  }
-
-  function applyOAuthStatus(
-    snapshot: OAuthStatusSnapshot,
-    status: { has_oauth_token: boolean; plan: EndpointForm['plan'] },
-  ): void {
-    if (!isOAuthSnapshotCurrent(snapshot)) return
-    const next = applyOAuthStatusToForm(values, snapshot, status, {
-      endpointId: endpointId ?? '',
-      dialogGeneration,
-      userPlanRevision: userPlanRevisionRef.current,
-    })
-    if (!next || next === values) return
-    providerPlanRef.current = {
-      provider: next.provider,
-      plan: next.plan,
-    }
-    form.setFieldValue('has_oauth_token', next.has_oauth_token)
-    form.setFieldValue('plan', next.plan)
-  }
 
   return (
     <Dialog
@@ -243,29 +169,7 @@ export function EndpointDialog({
             ) : null}
             <fieldset className="grid min-w-0 gap-4" disabled={pending}>
               {view === 'main' ? (
-                <>
-                  <EndpointProviderFields form={form} users={users} />
-                  {values.provider === 'openai' ? (
-                    endpointId ? (
-                      <EndpointOAuthSection
-                        actionPending={pending}
-                        captureStatusSnapshot={captureStatusSnapshot}
-                        dialogGeneration={dialogGeneration}
-                        endpointId={endpointId}
-                        isSnapshotCurrent={isOAuthSnapshotCurrent}
-                        onStatus={applyOAuthStatus}
-                        runAction={runOAuthAction}
-                      />
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        {t('endpointOAuthSaveFirst')}
-                      </p>
-                    )
-                  ) : null}
-                  {!isSubscription ? (
-                    <EndpointApiKeysEditor form={form} />
-                  ) : null}
-                </>
+                <EndpointProviderFields form={form} users={users} />
               ) : (
                 <>
                   <Button

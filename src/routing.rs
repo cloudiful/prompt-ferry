@@ -179,6 +179,7 @@ pub fn select_bound_credential(
         })
         .or_else(|| {
             (binding.endpoint_key_id.is_none()
+                && !target.api_key.trim().is_empty()
                 && api_key_fingerprint(&target.api_key) == binding.endpoint_key_fingerprint)
                 .then(|| EndpointApiKeySelection {
                     key_id: None,

@@ -12,10 +12,12 @@ import {
   accountMenuButton,
   destination,
 } from '@/components/public-accounts/AccountTable'
+import { Tabs, TabsList, TabsContent, TabsTrigger } from '@cloudiful/ui/tabs'
+import { useSearchParams } from 'react-router'
+import { PlatformAccounts } from '@/components/endpoints/PlatformAccounts'
 import {
   AccountEditor,
   sameMembers,
-  SharingWarning,
 } from '@/components/public-accounts/AccountEditor'
 import { AccountLogin } from '@/components/public-accounts/AccountLogin'
 import type {
@@ -67,6 +69,53 @@ const poolFetch: typeof fetch = async (...args) => {
 }
 
 export function PublicAccountsPage({ admin }: { admin: boolean }) {
+  const isAdmin = useSessionStore((state) => state.me?.is_admin === true)
+  if (admin) return isAdmin ? <PoolAccounts admin /> : null
+  return isAdmin ? <AccountTabs /> : <PoolAccounts admin={false} />
+}
+
+function AccountTabs() {
+  const { t } = useLocale()
+  const [params, setParams] = useSearchParams()
+  const [personalDialog, setPersonalDialog] = useState(false)
+  const [platformDialog, setPlatformDialog] = useState(false)
+  const tab =
+    platformDialog || (!personalDialog && params.get('tab') === 'platform')
+      ? 'platform'
+      : 'mine'
+  return (
+    <Tabs
+      className="grid min-w-0 gap-4 text-sm"
+      value={tab}
+      activationMode="manual"
+      onValueChange={(value) => {
+        const next = new URLSearchParams(params)
+        if (value === 'platform') next.set('tab', value)
+        else next.delete('tab')
+        setParams(next)
+      }}
+    >
+      <TabsList aria-label={t('upstreamAccounts')}>
+        <TabsTrigger value="mine">{t('myAccounts')}</TabsTrigger>
+        <TabsTrigger value="platform">{t('platformAccounts')}</TabsTrigger>
+      </TabsList>
+      <TabsContent className="min-w-0" value="mine">
+        <PoolAccounts admin={false} onDialogOpenChange={setPersonalDialog} />
+      </TabsContent>
+      <TabsContent className="min-w-0" value="platform">
+        <PlatformAccounts onDialogOpenChange={setPlatformDialog} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+function PoolAccounts({
+  admin,
+  onDialogOpenChange,
+}: {
+  admin: boolean
+  onDialogOpenChange?: (open: boolean) => void
+}) {
   const { t } = useLocale()
   const { notifyError, notifySuccess } = useNotifier()
   const client = useQueryClient()
@@ -89,7 +138,11 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
   const moderate = useMutation(moderatePublicAccountMutation())
   const accept = useMutation(setEndpointContributionsMutation())
   const guard = useAsyncAction()
-  const [selection, setSelection] = useState<Selection | null>(null)
+  const [selection, updateSelection] = useState<Selection | null>(null)
+  function setSelection(next: Selection | null) {
+    updateSelection(next)
+    onDialogOpenChange?.(next !== null)
+  }
   const [error, setError] = useState('')
   const opener = useRef<HTMLElement | null>(null)
   const fallback = useRef<HTMLButtonElement>(null)
@@ -308,24 +361,21 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
           </Button>
         </div>
       )}
-      {!admin && (
-        <div className="grid gap-2">
-          {pool.data?.earnings && (
-            <>
-              <div className="flex flex-wrap items-baseline gap-x-3">
-                <h2 className="font-semibold">{t('contributionIncome')}</h2>
-                <span className="text-xs text-muted-foreground">
-                  {t('bwZone')}
-                  {includesDeleted && ` · ${t('poolIncludesDeleted')}`}
-                </span>
-              </div>
-              <Earnings data={pool.data.earnings} />
-            </>
-          )}
-          <p className="text-muted-foreground">{t('poolBilling')}</p>
-          {pool.data && !open.length && <p>{t('poolEmpty')}</p>}
-        </div>
-      )}
+      {!admin &&
+        pool.data?.earnings &&
+        (accounts.length > 0 || pool.data.earnings.count > 0) && (
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h2 className="font-semibold">{t('contributionIncome')}</h2>
+              <span className="text-xs text-muted-foreground">
+                {t('bwZone')}
+                {includesDeleted && ` · ${t('poolIncludesDeleted')}`}
+              </span>
+            </div>
+            <Earnings data={pool.data.earnings} />
+          </div>
+        )}
+      {!admin && !!accounts.length && !open.length && <p>{t('poolEmpty')}</p>}
       {(!pool.isError || pool.data) && (
         <>
           {admin && (
@@ -367,6 +417,13 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
           <AccountTable
             admin={admin}
             accounts={accounts}
+            emptyLabel={t(
+              admin
+                ? 'poolNoContributions'
+                : open.length
+                  ? 'poolNoAccounts'
+                  : 'poolEmpty',
+            )}
             loading={pool.isPending}
             busy={pool.isFetching}
             onAction={(action, account, trigger) =>
@@ -428,9 +485,7 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
             className="wrap-anywhere"
             title={`${t(action)} · ${endpoint?.name ?? account?.label}`}
             cancelLabel={t('cancel')}
-            confirmLabel={
-              action === 'poolOpen' ? t('poolOpenConfirm') : t(action)
-            }
+            confirmLabel={t(action)}
             destructive={action === 'poolRemove' || action === 'poolBlock'}
             onConfirm={confirm}
           >
@@ -444,15 +499,6 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
               <OwnerAccess account={account} />
             )}
             {action === 'poolRemove' && <p>{t('poolDeleteWarning')}</p>}
-            {(action === 'poolOpen' ||
-              action === 'poolResume' ||
-              action === 'poolAllow') && (
-              <SharingWarning
-                admin={admin}
-                scope={account?.sharing_scope}
-                plan={account?.plan ?? endpoint?.plan}
-              />
-            )}
             {error && <p role="alert">{error}</p>}
           </ConfirmDialog>
         )

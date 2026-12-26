@@ -212,6 +212,7 @@ pub(super) async fn process_models_request(
 
     let catalog_requests = routes
         .into_iter()
+        .filter(|route| !route.api_key.trim().is_empty())
         .flat_map(|route| {
             // Issue #1032: an Auto OpenRouter endpoint serves chat and
             // embeddings, so its listing is the deduplicated union of both

@@ -20,7 +20,6 @@ import {
 type EndpointOAuthBrowserLoginProps = {
   actionPending: boolean
   captureStatusSnapshot: () => OAuthStatusSnapshot
-  dialogGeneration: number
   endpointId: string
   isSnapshotCurrent: (snapshot: OAuthStatusSnapshot) => boolean
   refreshStatus: () => Promise<void>
@@ -30,7 +29,6 @@ type EndpointOAuthBrowserLoginProps = {
 export function EndpointOAuthBrowserLogin({
   actionPending,
   captureStatusSnapshot,
-  dialogGeneration,
   endpointId,
   isSnapshotCurrent,
   refreshStatus,
@@ -75,7 +73,7 @@ export function EndpointOAuthBrowserLogin({
     setMessage(null)
     setInputError(null)
     return clearFlow
-  }, [dialogGeneration, endpointId])
+  }, [endpointId])
 
   function currentFlowIsValid(
     snapshot: OAuthStatusSnapshot,
@@ -84,7 +82,6 @@ export function EndpointOAuthBrowserLogin({
   ): boolean {
     return (
       snapshot.endpointId === endpointId &&
-      snapshot.dialogGeneration === dialogGeneration &&
       isCurrentRef.current(snapshot) &&
       flowGenerationRef.current === flowGeneration &&
       flowEndpointIdRef.current === endpointId &&

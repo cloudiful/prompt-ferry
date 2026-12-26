@@ -17,7 +17,6 @@ import {
   publicAccountBrowserStartMutation,
   publicAccountBrowserCompleteMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
-import { SharingWarning } from './AccountEditor'
 import { destination, OwnerAccess } from './AccountTable'
 
 type Props = Omit<DialogProps, 'title'> & {
@@ -141,26 +140,23 @@ export function AccountLogin({
       <div className="grid gap-3 text-sm">
         <OwnerAccess account={account} />
         {!flow ? (
-          <>
-            <SharingWarning scope={account.sharing_scope} plan={account.plan} />
-            <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={dialog.pending}
-                loading={guard.pendingOrigin(key) === 'browser'}
-                onClick={() => start('browser')}
-              >
-                {t('poolBrowser')}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={dialog.pending}
-                loading={guard.pendingOrigin(key) === 'device'}
-                onClick={() => start('device')}
-              >
-                {t('poolDevice')}
-              </Button>
-            </div>
-          </>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={dialog.pending}
+              loading={guard.pendingOrigin(key) === 'browser'}
+              onClick={() => start('browser')}
+            >
+              {t('poolBrowser')}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={dialog.pending}
+              loading={guard.pendingOrigin(key) === 'device'}
+              onClick={() => start('device')}
+            >
+              {t('poolDevice')}
+            </Button>
+          </div>
         ) : (
           <>
             {expired ? (

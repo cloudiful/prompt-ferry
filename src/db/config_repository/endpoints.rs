@@ -22,6 +22,12 @@ use crate::{
     },
 };
 
+pub(crate) struct EndpointProbe {
+    pub endpoint: UnifiedProviderEndpoint,
+    pub api_key: String,
+    pub proxy_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UnifiedProviderEndpoint {
     pub endpoint_id: Uuid,
@@ -203,29 +209,121 @@ impl super::ConfigRepository {
 
     pub async fn update_endpoint(
         &self,
-        endpoint_id: Uuid,
+        existing: &UnifiedProviderEndpoint,
         input: EndpointCreate,
+        mcp_enabled: bool,
     ) -> Result<Option<UnifiedProviderEndpoint>> {
-        Ok(crate::db::update_endpoint(&self.pool, endpoint_id, input)
-            .await?
-            .map(endpoints_map::from_postgres))
+        Ok(crate::db::update_endpoint(
+            &self.pool,
+            existing.endpoint_id,
+            input,
+            mcp_enabled,
+            existing.updated_at,
+        )
+        .await?
+        .map(endpoints_map::from_postgres))
     }
 
-    pub async fn set_endpoint_mcp_enabled(&self, endpoint_id: Uuid, enabled: bool) -> Result<()> {
-        crate::db::set_endpoint_mcp_enabled(self.pool(), endpoint_id, enabled).await
+    pub(crate) async fn update_endpoint_keys(
+        &self,
+        existing: &PgProviderEndpoint,
+        keys: &[crate::db::EndpointApiKeyCreate],
+        key_lb_enabled: bool,
+        admin_api_key: Option<&str>,
+    ) -> Result<Option<UnifiedProviderEndpoint>> {
+        use crate::db::endpoints;
+        use provider_endpoints::{Column, Entity};
+        use sea_orm::TransactionTrait;
+
+        let endpoint_id = existing.endpoint_id;
+        let tx = postgres_connection(&self.pool)
+            .begin()
+            .await
+            .map_err(native_error)?;
+        let mut update = Entity::update_many();
+        if let Some(key) = admin_api_key {
+            update = update.col_expr(
+                Column::AdminApiKey,
+                Expr::value(normalize_admin_api_key(Some(key))),
+            );
+        }
+        let updated = update
+            .col_expr(
+                Column::ApiKey,
+                Expr::value(
+                    keys.iter()
+                        .find(|key| key.enabled)
+                        .map(|key| key.api_key.clone())
+                        .unwrap_or_default(),
+                ),
+            )
+            .col_expr(Column::KeyLbEnabled, Expr::value(key_lb_enabled))
+            .col_expr(Column::UpdatedAt, Expr::current_timestamp())
+            .filter(Column::EndpointId.eq(endpoint_id))
+            .filter(Column::Scope.eq(existing.scope.clone()))
+            .filter(Column::UpdatedAt.eq(existing.updated_at))
+            .exec(&tx)
+            .await
+            .map_err(native_error)?;
+        if updated.rows_affected == 0 {
+            tx.rollback().await.map_err(native_error)?;
+            return Ok(None);
+        }
+        endpoints::replace_endpoint_api_keys(&tx, endpoint_id, keys).await?;
+        let endpoint = endpoints::load_endpoint_projection(&tx, endpoint_id)
+            .await?
+            .context("missing locked endpoint")?;
+        let endpoint = endpoints::attach_endpoint_api_keys(&tx, vec![endpoint])
+            .await?
+            .remove(0);
+        let mut endpoint = endpoints_map::from_postgres(endpoint);
+        stamp_oauth_presence(
+            &mut endpoint,
+            &endpoints::oauth_token_endpoint_ids_on(&tx, Some(&[endpoint_id])).await?,
+        );
+        endpoint.has_admin_api_key = Entity::find_by_id(endpoint_id)
+            .select_only()
+            .column(Column::EndpointId)
+            .filter(Column::AdminApiKey.is_not_null())
+            .filter(Column::AdminApiKey.ne(""))
+            .into_tuple::<Uuid>()
+            .one(&tx)
+            .await
+            .map_err(native_error)?
+            .is_some();
+        tx.commit().await.map_err(native_error)?;
+        Ok(Some(endpoint))
     }
 
     pub async fn delete_endpoint(&self, endpoint_id: Uuid) -> Result<bool> {
         crate::db::delete_endpoint(self.pool(), endpoint_id).await
     }
 
-    /// Issue #1004 P1: an empty stored secret is the absence of a key, never a
-    /// usable credential. A keyless OpenAI endpoint stores the empty string
-    /// (the legacy column is `NOT NULL`), so the read never hands an empty
-    /// bearer to an upstream.
-    pub async fn first_endpoint_api_key(&self, endpoint_id: Uuid) -> Result<Option<String>> {
-        let key = { self.postgres_first_endpoint_api_key(endpoint_id).await? };
-        Ok(key.filter(|value| !value.trim().is_empty()))
+    pub(crate) async fn endpoint_probe(&self, endpoint_id: Uuid) -> Result<Option<EndpointProbe>> {
+        use crate::db::endpoints;
+        let tx = endpoints::endpoint_snapshot(&self.pool).await?;
+        let Some(mut endpoint) = endpoints::load_endpoint_projection(&tx, endpoint_id).await?
+        else {
+            return Ok(None);
+        };
+        endpoint.has_oauth_token = endpoint.provider.supports_chatgpt_subscription_plan()
+            && endpoints::oauth_token_endpoint_ids_on(&tx, Some(&[endpoint_id]))
+                .await?
+                .contains(&endpoint_id);
+        endpoint.plan = EndpointPlan::resolve(endpoint.provider, endpoint.has_oauth_token);
+        if endpoint.has_oauth_token {
+            tx.commit().await.map_err(native_error)?;
+            endpoint.api_key.clear();
+        } else {
+            endpoint = endpoints::hydrate_endpoint_snapshot(tx, vec![endpoint])
+                .await?
+                .remove(0);
+        }
+        Ok(Some(EndpointProbe {
+            api_key: std::mem::take(&mut endpoint.api_key),
+            proxy_url: endpoint.proxy_url.take(),
+            endpoint: endpoints_map::from_postgres(endpoint),
+        }))
     }
 
     /// Issue #368 Phase A: decrypted outbound proxy default for an endpoint.
@@ -267,6 +365,15 @@ impl super::ConfigRepository {
             anyhow::bail!("chatgpt oauth token requires an openai endpoint (found {provider:?})");
         }
         Self::postgres_set_endpoint_oauth_token(&tx, endpoint_id, token).await?;
+        provider_endpoints::Entity::update_many()
+            .col_expr(
+                provider_endpoints::Column::UpdatedAt,
+                Expr::current_timestamp(),
+            )
+            .filter(provider_endpoints::Column::EndpointId.eq(endpoint_id))
+            .exec(&tx)
+            .await
+            .map_err(native_error)?;
         crate::db::public_accounts::revoke_changed_pools(&tx, Some(endpoint_id)).await?;
         tx.commit().await.map_err(native_error)
     }
@@ -287,8 +394,43 @@ impl super::ConfigRepository {
         &self,
         endpoint_id: Uuid,
     ) -> Result<Option<EndpointOAuthToken>> {
+        self.read_endpoint_oauth_token(endpoint_id, None).await
+    }
+
+    pub(crate) async fn read_endpoint_oauth_token(
+        &self,
+        endpoint_id: Uuid,
+        probe: Option<(chrono::DateTime<chrono::Utc>, Option<Uuid>)>,
+    ) -> Result<Option<EndpointOAuthToken>> {
+        use crate::db::entities::postgres::model_route_targets as targets;
         use endpoint_oauth_tokens::{Column, Entity};
-        let row = Entity::find_by_id(endpoint_id)
+        use sea_orm::sea_query::Query;
+        let mut query = Entity::find_by_id(endpoint_id);
+        if let Some((updated_at, target_id)) = probe {
+            query = query.filter(
+                Column::EndpointId.in_subquery(
+                    Query::select()
+                        .column(provider_endpoints::Column::EndpointId)
+                        .from(provider_endpoints::Entity)
+                        .and_where(provider_endpoints::Column::EndpointId.eq(endpoint_id))
+                        .and_where(provider_endpoints::Column::UpdatedAt.eq(updated_at))
+                        .to_owned(),
+                ),
+            );
+            if let Some(id) = target_id {
+                query = query.filter(
+                    Column::EndpointId.in_subquery(
+                        Query::select()
+                            .column(targets::Column::EndpointId)
+                            .from(targets::Entity)
+                            .and_where(targets::Column::TargetId.eq(id))
+                            .and_where(targets::Column::Enabled.eq(true))
+                            .to_owned(),
+                    ),
+                );
+            }
+        }
+        let row = query
             .select_only()
             .columns([
                 Column::AccessToken,
@@ -306,6 +448,9 @@ impl super::ConfigRepository {
             .await
             .map_err(native_error)?;
         let Some((access_token, refresh_token, expires_at, invalidated_at)) = row else {
+            if probe.is_some() {
+                return Ok(None);
+            }
             return self.public_oauth_token(endpoint_id).await;
         };
         match (access_token, refresh_token) {
@@ -340,29 +485,6 @@ impl super::ConfigRepository {
         )
     }
 
-    /// Issue #589: store (`Some`) or clear (`None`, empty) the optional OpenAI
-    /// Admin API key for an endpoint. The provider gate lives in the admin
-    /// handler, so this stays a plain secret write; admin responses expose
-    /// only `has_admin_api_key`.
-    pub async fn set_endpoint_admin_api_key(
-        &self,
-        endpoint_id: Uuid,
-        admin_api_key: Option<&str>,
-    ) -> Result<()> {
-        use provider_endpoints::{Column, Entity};
-        Entity::update_many()
-            .col_expr(
-                Column::AdminApiKey,
-                Expr::value(normalize_admin_api_key(admin_api_key)),
-            )
-            .col_expr(Column::UpdatedAt, Expr::current_timestamp())
-            .filter(Column::EndpointId.eq(endpoint_id))
-            .exec(&postgres_connection(&self.pool))
-            .await
-            .map_err(native_error)?;
-        Ok(())
-    }
-
     /// Issue #589: decrypted Admin API key for the server-side PATCH carry and
     /// the organization usage read. Crate-private on purpose: the return value
     /// is a secret, so no admin response type may contain it. `None` means not
@@ -391,27 +513,9 @@ impl super::ConfigRepository {
     ) -> Result<()> {
         crate::db::set_user_endpoint_setting(self.pool(), user_id, endpoint_id).await
     }
-
-    /// Look up existing API-key rows (including plaintext secrets) so a PATCH
-    /// handler can carry forward unchanged secrets when the request omits
-    /// them. Only the first API key value is ever exposed by this helper.
-    pub async fn endpoint_api_keys_for_update(
-        &self,
-        endpoint_id: Uuid,
-    ) -> Result<Vec<crate::db::EndpointApiKey>> {
-        let rows =
-            crate::db::endpoints::list_endpoint_api_keys_by_endpoint_id(&self.pool, &[endpoint_id])
-                .await?;
-        Ok(rows.get(&endpoint_id).cloned().unwrap_or_default())
-    }
 }
 
 impl ConfigRepository {
-    async fn postgres_first_endpoint_api_key(&self, endpoint_id: Uuid) -> Result<Option<String>> {
-        let endpoint = crate::db::get_endpoint(&self.pool, endpoint_id).await?;
-        Ok(endpoint.map(|e| e.api_key))
-    }
-
     /// Issue #599 R2a: upsert (`Some`) or clear (`None`, NULL convention) the
     /// OAuth token row. The caller (`ConfigRepository::set_...`) enforces the
     /// OpenAI-only gate, so this stays a plain secret write.

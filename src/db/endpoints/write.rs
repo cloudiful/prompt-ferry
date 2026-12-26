@@ -11,7 +11,7 @@ use crate::db::{
 };
 use anyhow::Result;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set,
     TransactionTrait, sea_query::Expr,
 };
 use sqlx::PgPool;
@@ -19,9 +19,7 @@ use uuid::Uuid;
 
 use crate::db::types::{EndpointApiKey, EndpointCreate, ProviderEndpoint, normalize_service_tier};
 
-use super::keys::{
-    list_endpoint_api_keys_native, lock_endpoint_for_update, replace_endpoint_api_keys,
-};
+use super::keys::{list_endpoint_api_keys_native, replace_endpoint_api_keys};
 use super::load_endpoint_projection;
 
 pub async fn create_endpoint(pool: &PgPool, input: EndpointCreate) -> Result<ProviderEndpoint> {
@@ -62,23 +60,61 @@ pub async fn update_endpoint(
     pool: &PgPool,
     endpoint_id: Uuid,
     input: EndpointCreate,
+    mcp_enabled: bool,
+    expected_updated_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<ProviderEndpoint>> {
     let db = postgres_connection(pool);
     let tx = db.begin().await.map_err(native_error)?;
     // Take the parent row's lock before the key set is read, so a second save
     // of the same endpoint waits here rather than planning its writes against
     // rows this transaction has not finished moving.
-    if !lock_endpoint_for_update(&tx, endpoint_id).await? {
+    let Some(stored) = Entity::find_by_id(endpoint_id)
+        .filter(Column::UpdatedAt.eq(expected_updated_at))
+        .lock_exclusive()
+        .one(&tx)
+        .await
+        .map_err(native_error)?
+    else {
+        tx.rollback().await.map_err(native_error)?;
+        return Ok(None);
+    };
+    let destination_changed = stored.scope != input.scope
+        || stored.owner_user_id != input.owner_user_id
+        || stored.provider != input.provider.as_str()
+        || stored.provider_region.as_deref() != input.provider_region.map(|region| region.as_str())
+        || stored.base_url != input.base_url;
+    if destination_changed
+        && (!stored.api_key.trim().is_empty()
+            || stored
+                .admin_api_key
+                .is_some_and(|key| !key.trim().is_empty())
+            || !list_endpoint_api_keys_native(&tx, &[endpoint_id])
+                .await?
+                .is_empty()
+            || !super::oauth_token_endpoint_ids_on(&tx, Some(&[endpoint_id]))
+                .await?
+                .is_empty())
+    {
         tx.rollback().await.map_err(native_error)?;
         return Ok(None);
     }
-    let endpoint = update_endpoint_row(&tx, endpoint_id, &input).await?;
+    let endpoint = update_endpoint_row(&tx, endpoint_id, &input, mcp_enabled).await?;
     let Some(endpoint) = endpoint else {
         tx.rollback().await.map_err(native_error)?;
         return Ok(None);
     };
+    if stored.owner_user_id != input.owner_user_id
+        && let Some(owner) = input.owner_user_id
+    {
+        use crate::db::entities::postgres::user_endpoint_settings as settings;
+        settings::Entity::delete_many()
+            .filter(settings::Column::EndpointId.eq(endpoint_id))
+            .filter(settings::Column::UserId.ne(owner))
+            .exec(&tx)
+            .await
+            .map_err(native_error)?;
+    }
     crate::db::public_accounts::revoke_changed_pools(&tx, Some(endpoint_id)).await?;
-    replace_endpoint_api_keys(&tx, endpoint.endpoint_id, &input.api_keys).await?;
     let endpoint = attach_endpoint_api_keys(&tx, vec![endpoint])
         .await?
         .remove(0);
@@ -111,21 +147,6 @@ pub async fn delete_endpoint(pool: &PgPool, endpoint_id: Uuid) -> Result<bool> {
         super::super::routes::cleanup_orphan_model_routes(pool).await?;
     }
     Ok(result.rows_affected > 0)
-}
-
-pub async fn set_endpoint_mcp_enabled(
-    pool: &PgPool,
-    endpoint_id: Uuid,
-    enabled: bool,
-) -> Result<()> {
-    Entity::update_many()
-        .col_expr(Column::McpEnabled, Expr::value(enabled))
-        .col_expr(Column::UpdatedAt, Expr::current_timestamp())
-        .filter(Column::EndpointId.eq(endpoint_id))
-        .exec(&postgres_connection(pool))
-        .await
-        .map_err(native_error)?;
-    Ok(())
 }
 
 pub async fn set_user_endpoint_setting(
@@ -199,6 +220,7 @@ async fn insert_endpoint(
         native_api: Set(input.native_api.as_str().to_string()),
         native_api_source: Set(input.native_api_source.as_str().to_string()),
         api_key: Set(input.api_key.clone()),
+        admin_api_key: Set(input.admin_api_key.clone()),
         proxy_url: Set(form.proxy_url.clone()),
         active_windows: Set(form.active_windows.clone()),
         key_lb_enabled: Set(input.key_lb_enabled),
@@ -222,6 +244,7 @@ async fn update_endpoint_row(
     tx: &DatabaseTransaction,
     endpoint_id: Uuid,
     input: &EndpointCreate,
+    mcp_enabled: bool,
 ) -> Result<Option<ProviderEndpoint>> {
     let form = normalize_endpoint(input);
     let updated = Entity::update_many()
@@ -246,14 +269,13 @@ async fn update_endpoint_row(
             Column::NativeApiSource,
             Expr::value(input.native_api_source.as_str().to_string()),
         )
-        .col_expr(Column::ApiKey, Expr::value(input.api_key.clone()))
         .col_expr(Column::ProxyUrl, Expr::value(form.proxy_url.clone()))
         .col_expr(
             Column::ActiveWindows,
             Expr::value(form.active_windows.clone()),
         )
-        .col_expr(Column::KeyLbEnabled, Expr::value(input.key_lb_enabled))
         .col_expr(Column::Enabled, Expr::value(input.enabled))
+        .col_expr(Column::McpEnabled, Expr::value(mcp_enabled))
         .col_expr(Column::UpdatedAt, Expr::current_timestamp())
         .filter(Column::EndpointId.eq(endpoint_id))
         .exec(tx)

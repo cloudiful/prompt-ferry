@@ -1,13 +1,14 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { duplicateEndpointApiKeyLabelIndexes } from '@/admin-mappers/forms/endpoint'
-import { Button, Input } from '@cloudiful/ui/controls'
+import { Button, Checkbox, Input } from '@cloudiful/ui/controls'
 import { Switch } from '@/components/ui/switch'
 import { useLocale } from '@/lib/i18n'
 import type { EndpointApiKeyForm } from '@/models'
-import type { EndpointFormApi } from '@/models/endpoints/form-api'
+import type { EndpointKeysFormApi } from '@/models/endpoints/form-api'
 
 type EndpointApiKeysEditorProps = {
-  form: EndpointFormApi
+  form: EndpointKeysFormApi
+  organizationKeySaved?: boolean
 }
 
 function newApiKey(): EndpointApiKeyForm {
@@ -20,7 +21,10 @@ function newApiKey(): EndpointApiKeyForm {
   }
 }
 
-export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
+export function EndpointApiKeysEditor({
+  form,
+  organizationKeySaved,
+}: EndpointApiKeysEditorProps) {
   const { t } = useLocale()
 
   return (
@@ -34,7 +38,7 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
 
           function canDelete(index: number): boolean {
             return (
-              keys.length > 1 &&
+              keys.length === 1 ||
               keys.some((key, keyIndex) => keyIndex !== index && key.enabled)
             )
           }
@@ -52,12 +56,7 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
           return (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-medium">{t('apiKeys')}</div>
-                  <p className="text-xs text-muted-foreground">
-                    {t('endpointApiKeysHint')}
-                  </p>
-                </div>
+                <div className="font-medium">{t('apiKeys')}</div>
                 <label className="inline-flex min-h-8 items-center gap-2 text-xs">
                   <span>{t('endpointKeyLbEnabled')}</span>
                   <form.Field name="key_lb_enabled">
@@ -186,6 +185,50 @@ export function EndpointApiKeysEditor({ form }: EndpointApiKeysEditorProps) {
           )
         }}
       </form.Field>
+      {organizationKeySaved !== undefined && (
+        <details className="mt-2 border-t pt-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {t('platformOrgKey')}
+            {organizationKeySaved && ` · ${t('saved')}`}
+          </summary>
+          <form.Field name="admin_api_key_clear">
+            {(clear) => (
+              <div className="mt-2 grid gap-2">
+                <form.Field name="admin_api_key">
+                  {(field) => (
+                    <Input
+                      aria-label={t('platformOrgKey')}
+                      autoComplete="new-password"
+                      disabled={clear.state.value}
+                      onChange={(event) =>
+                        field.handleChange(event.currentTarget.value)
+                      }
+                      placeholder={
+                        organizationKeySaved
+                          ? t('apiKeyOptionalOnEdit')
+                          : t('platformOrgKey')
+                      }
+                      type="password"
+                      value={field.state.value}
+                    />
+                  )}
+                </form.Field>
+                {organizationKeySaved && (
+                  <label className="inline-flex items-center gap-2">
+                    <Checkbox
+                      checked={clear.state.value}
+                      onChange={(event) =>
+                        clear.handleChange(event.currentTarget.checked)
+                      }
+                    />
+                    {t('platformOrgClear')}
+                  </label>
+                )}
+              </div>
+            )}
+          </form.Field>
+        </details>
+      )}
     </section>
   )
 }

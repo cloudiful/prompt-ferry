@@ -4,6 +4,15 @@ import type {
   RedactionPreviewSchema,
 } from '../generated/admin-api'
 
+export const matchTypeHints = {
+  exact: 'matchTypeExactHint',
+  contains: 'matchTypeContainsHint',
+  regex: 'matchTypeRegexHint',
+  word: 'matchTypeWordHint',
+  whole_line: 'matchTypeWholeLineHint',
+  wildcard: 'matchTypeWildcardHint',
+} as const
+
 export type RedactionRuleOptionView = {
   key: keyof RedactionConfigSchema['rules']
   label: string

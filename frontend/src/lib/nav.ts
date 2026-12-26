@@ -99,7 +99,7 @@ export const navSections: NavSection[] = [
   },
   {
     id: 'endpoints',
-    labelKey: 'endpoint',
+    labelKey: 'upstream',
     icon: Cable,
     routes: [
       {
@@ -111,7 +111,7 @@ export const navSections: NavSection[] = [
       {
         id: 'R-PUBLIC-ACCOUNTS',
         path: '/endpoints/accounts',
-        titleKey: 'myUpstreamAccounts',
+        titleKey: 'upstreamAccounts',
         adminOnly: false,
       },
       {

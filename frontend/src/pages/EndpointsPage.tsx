@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { CatalogQuota } from '@/components/endpoints/CatalogQuota'
+import { EndpointAccess } from '@/components/endpoints/EndpointAccess'
 import { EndpointDialog } from '@/components/endpoints/EndpointDialog'
 import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
 import { TokenPlanUsageDialog } from '@/components/endpoints/TokenPlanUsageDialog'
@@ -58,7 +59,6 @@ import {
   type EndpointListItemView,
 } from '@/models/endpoints'
 import type { EndpointForm } from '@/models'
-import type { RunOAuthAction } from '@/models/endpoints/oauth'
 import type { TablePageChange } from '@/models/pagination'
 import { useStoredPageSize } from '@/components/shared/TablePagination'
 
@@ -73,6 +73,14 @@ const EMPTY_ENDPOINTS: ProviderEndpoint[] = []
 const EMPTY_CATALOG_ENDPOINTS: EndpointCatalogRow[] = []
 
 export function EndpointsPage() {
+  return (
+    <EndpointAccess>
+      <EndpointRecords />
+    </EndpointAccess>
+  )
+}
+
+function EndpointRecords() {
   const { t } = useLocale()
   const queryClient = useQueryClient()
   const asyncAction = useAsyncAction()
@@ -135,11 +143,6 @@ export function EndpointsPage() {
       notifyApiError(cause)
     },
     [notifyApiError],
-  )
-  const runOAuthAction = useCallback<RunOAuthAction>(
-    (endpointId, action, label) =>
-      asyncAction.run(endpointActionKey(endpointId), action, label),
-    [asyncAction.run],
   )
 
   useEffect(() => {
@@ -622,7 +625,6 @@ export function EndpointsPage() {
       />
       {readOnly ? null : dialogInitialForm ? (
         <EndpointDialog
-          dialogGeneration={dialogGenerationRef.current}
           endpointId={dialogEndpointId}
           initialForm={dialogInitialForm}
           key={dialogGenerationRef.current}
@@ -638,7 +640,6 @@ export function EndpointsPage() {
           onSubmit={(form) => submitEndpoint(form)}
           open={dialogOpen}
           pending={dialogPending}
-          runOAuthAction={runOAuthAction}
           users={users}
         />
       ) : null}

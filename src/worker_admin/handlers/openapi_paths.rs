@@ -20,7 +20,7 @@ pub(crate) use super::endpoint_usage::{__path_organization_usage, __path_token_p
 pub(crate) use super::endpoints::{
     __path_create_endpoint, __path_delete_endpoint,
     __path_list_endpoint_models as __path_endpoint_models, __path_list_endpoints,
-    __path_test_endpoint, __path_update_endpoint,
+    __path_test_endpoint, __path_update_endpoint, __path_update_endpoint_keys,
 };
 pub(crate) use super::init::{__path_setup_initialize, __path_setup_status};
 pub(crate) use super::mcp::{

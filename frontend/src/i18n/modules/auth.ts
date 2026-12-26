@@ -32,8 +32,7 @@ export const authMessages = {
     grantNeverUsed: '尚未使用',
     grantServices: '授权服务',
     grantWholeService: '整个服务',
-    grantWholeServiceHint:
-      '整个服务包括现有及未来的工具。工具可能读写数据。',
+    grantWholeServiceHint: '整个服务包括现有及未来的工具。工具可能读写数据。',
     grantSpecificTools: '指定工具',
     grantToolCount: '{count} 个工具',
     grantToolCountOne: '1 个工具',
@@ -49,8 +48,7 @@ export const authMessages = {
     grantAllServices: '所有 MCP 服务',
     grantAllServicesHint:
       '包含当前及未来可访问的服务，以及其中的工具、资源和提示。工具可能读写数据。',
-    grantAllServicesConsentHint:
-      '包括以后新增的服务。工具可能读写数据。',
+    grantAllServicesConsentHint: '包括以后新增的服务。工具可能读写数据。',
     grantExplicitSelection: '仅限所选服务或工具，不含未来新增。',
     grantReturnToAll: '允许所有服务',
     grantExpandAllServices: '展开当前可访问服务的选项',
@@ -105,13 +103,12 @@ export const authMessages = {
     sessionLoadFailed: '无法加载会话，请重试',
     showPassword: '显示密码',
     setupTitle: '初始化管理员',
-    setupIntro: '首次运行需要创建管理员账号；创建后使用该账号登录。',
     setupMasterSecret: '部署主密钥',
     setupMasterSecretRequired: '请输入部署主密钥',
     setupSubmit: '创建管理员',
     setupTransportWarning:
       '主密钥只通过当前连接提交一次。请使用 HTTPS 或可信的本地连接完成初始化。',
-    setupSharedDatabaseNote: '管理员账号保存在共享数据库，而不是当前节点。',
+    setupSharedDatabaseNote: '此管理员账号适用于共享同一数据库的所有节点。',
     setupDisplayNameHelp: '留空时使用登录名。',
     setupUnavailable: '初始化不可用',
     setupUnavailableDesc:
@@ -237,15 +234,13 @@ export const authMessages = {
     sessionLoadFailed: 'Could not load session. Please try again.',
     showPassword: 'Show password',
     setupTitle: 'Set up administrator',
-    setupIntro:
-      'Create the administrator account on first run, then sign in with it.',
     setupMasterSecret: 'Deployment master secret',
     setupMasterSecretRequired: 'Please enter the deployment master secret',
     setupSubmit: 'Create administrator',
     setupTransportWarning:
       'The master secret is submitted once over this connection. Use HTTPS or a trusted local connection for setup.',
     setupSharedDatabaseNote:
-      'The administrator account is stored in the shared database, not on this node.',
+      'This administrator account applies to all nodes sharing the database.',
     setupDisplayNameHelp: 'Defaults to the login name.',
     setupUnavailable: 'Setup unavailable',
     setupUnavailableDesc:

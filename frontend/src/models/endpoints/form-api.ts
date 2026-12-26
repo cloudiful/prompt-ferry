@@ -1,6 +1,10 @@
 import type { ReactFormExtendedApi } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
-import type { EndpointForm, ModelRouteForm } from '../../models'
+import type {
+  EndpointForm,
+  EndpointKeysForm,
+  ModelRouteForm,
+} from '../../models'
 
 /**
  * The form API a child editor may consume.
@@ -26,5 +30,6 @@ type FormApi<TFormData> = ReactFormExtendedApi<
 >
 
 export type EndpointFormApi = FormApi<EndpointForm>
+export type EndpointKeysFormApi = FormApi<EndpointKeysForm>
 
 export type ModelRouteFormApi = FormApi<ModelRouteForm>

@@ -1,9 +1,13 @@
 import type {
-  EndpointPlan,
+  EndpointKeysRequest,
   EndpointRequest,
   ProviderEndpoint,
 } from '../../generated/admin-api'
-import type { EndpointApiKeyForm, EndpointForm } from '../../models'
+import type {
+  EndpointApiKeyForm,
+  EndpointForm,
+  EndpointKeysForm,
+} from '../../models'
 import { normalizeScheduleWindowTimes } from '../../models/endpoints/schedule-windows'
 
 // Issue #637: service tiers are free-form strings, not a fixed enum. Trim the
@@ -15,58 +19,6 @@ export function normalizeServiceTier(
 ): string | null {
   const trimmed = value?.trim() ?? ''
   return trimmed === '' ? null : trimmed
-}
-
-// Issue #599 R2c: the plan axis is derived server-side (token presence on an
-// OpenAI endpoint). Unknown/legacy values fall back to the platform plan so a
-// save never accidentally requests the subscription plan.
-export function normalizeEndpointPlan(
-  value: EndpointPlan | string | null | undefined,
-): EndpointPlan {
-  return value === 'chatgpt_subscription'
-    ? 'chatgpt_subscription'
-    : 'platform_api_key'
-}
-
-// Issue #599 R2c: only OpenAI endpoints carry the plan axis; every provider
-// switch away from OpenAI forces the platform plan back so a stale
-// subscription selection is never submitted.
-export function normalizeProviderPlan(
-  provider: EndpointForm['provider'],
-  plan: EndpointPlan | string | null | undefined,
-): EndpointPlan {
-  if (provider !== 'openai') return 'platform_api_key'
-  return normalizeEndpointPlan(plan)
-}
-
-// Issue #589 P2c: only OpenAI endpoints carry the Admin API Key; switching
-// away drops the typed secret and any pending clear so the form never carries
-// a stale value across providers (the server clears the stored key itself).
-export function clearAdminApiKeyOutsideOpenAi(
-  form: Pick<
-    EndpointForm,
-    'provider' | 'admin_api_key' | 'admin_api_key_clear'
-  >,
-): void {
-  if (form.provider === 'openai') return
-  form.admin_api_key = ''
-  form.admin_api_key_clear = false
-}
-
-// Issue #589 P2c: Admin API Key save/keep/clear per the generated contract.
-// `""` clears the stored value, a non-empty value replaces it, and omitting
-// the field keeps it on PATCH (`None` on create). Non-OpenAI endpoints never
-// send the field; the server rejects non-empty values and clears any stored
-// key when the provider moves away.
-export function resolveAdminApiKeyRequest(form: {
-  provider?: EndpointForm['provider'] | null
-  admin_api_key?: string | null
-  admin_api_key_clear?: boolean | null
-}): string | undefined {
-  if ((form.provider ?? 'generic') !== 'openai') return undefined
-  if (form.admin_api_key_clear) return ''
-  const trimmed = (form.admin_api_key ?? '').trim()
-  return trimmed !== '' ? trimmed : undefined
 }
 
 // Issue #34 P1: `key_label` is the operator-facing nickname shown in token plan
@@ -138,22 +90,8 @@ export function createEmptyEndpointForm(): EndpointForm {
     // Issue #637: inherit until the operator configures an override.
     service_tier: null,
     base_url: '',
-    api_keys: [
-      {
-        key_label: '',
-        api_key: '',
-        has_saved_key: false,
-        enabled: true,
-        key_id: '',
-      },
-    ],
-    key_lb_enabled: false,
     protocol_mode: 'auto',
     native_api_override: null,
-    // Issue #599 R2c: platform plan until the operator logs in and selects the
-    // ChatGPT subscription plan.
-    plan: 'platform_api_key',
-    has_oauth_token: false,
     enabled: true,
     mcp_enabled: false,
     // Issue #368 Phase C: masked proxy default; empty + no saved means direct.
@@ -162,24 +100,34 @@ export function createEmptyEndpointForm(): EndpointForm {
     // Issue #392 Phase L: untouched all-day endpoint schedule.
     active_windows: [],
     active_windows_touched: false,
-    // Issue #589 P2c: Admin API Key starts unset and is never prefilled.
+  }
+}
+
+export function endpointKeysToForm(
+  endpoint: ProviderEndpoint,
+): EndpointKeysForm {
+  return {
     admin_api_key: '',
-    has_admin_api_key: false,
     admin_api_key_clear: false,
+    api_keys: (endpoint.api_keys ?? []).map((key) => ({
+      key_label: key.key_label ?? '',
+      api_key: '',
+      has_saved_key: true,
+      enabled: key.enabled ?? true,
+      key_id: key.key_id ?? '',
+    })),
+    key_lb_enabled: endpoint.key_lb_enabled ?? false,
   }
 }
 
 export function endpointToForm(endpoint: ProviderEndpoint): EndpointForm {
-  // INLINE-proxy-ui-a1 BUG fix: upstream edit showed only the modal overlay.
-  // Legacy/cached payloads can omit Phase C fields or carry empty api_keys;
-  // normalize everything so the dialog always has a renderable form.
   const source = (endpoint ?? {}) as Partial<ProviderEndpoint>
-  const endpointApiKeys = source.api_keys ?? []
   const nativeApiOverride = normalizeEndpointNativeApiOverride(
     source.native_api,
   )
   return {
     endpoint_id: source.endpoint_id ?? '',
+    expected_updated_at: source.updated_at,
     scope: source.scope === 'user' ? 'user' : 'admin',
     owner_user_id: source.owner_user_id ?? null,
     name: source.name ?? '',
@@ -187,22 +135,11 @@ export function endpointToForm(endpoint: ProviderEndpoint): EndpointForm {
     provider_region: source.provider_region ?? null,
     service_tier: normalizeServiceTier(source.service_tier),
     base_url: source.base_url ?? '',
-    api_keys: endpointApiKeys.map((key) => ({
-      key_label: key.key_label ?? '',
-      api_key: '',
-      has_saved_key: true,
-      enabled: key.enabled ?? true,
-      key_id: key.key_id ?? '',
-    })),
-    key_lb_enabled: source.key_lb_enabled ?? false,
     protocol_mode:
       source.native_api_source === 'auto' && source.native_api === 'auto'
         ? 'auto'
         : 'manual',
     native_api_override: nativeApiOverride,
-    // Issue #599 R2c: the derived plan and token presence gate the selector.
-    plan: normalizeProviderPlan(source.provider ?? 'generic', source.plan),
-    has_oauth_token: source.has_oauth_token ?? false,
     enabled: source.enabled ?? true,
     mcp_enabled: source.mcp_enabled ?? false,
     // Issue #368 Phase C: masked proxy input; never echo the secret.
@@ -219,12 +156,37 @@ export function endpointToForm(endpoint: ProviderEndpoint): EndpointForm {
         : {}),
     })),
     active_windows_touched: false,
-    // Issue #589 P2c: the response only reports whether an Admin API Key is
-    // saved; the input value stays empty and the secret is never echoed.
-    admin_api_key: '',
-    has_admin_api_key: source.has_admin_api_key ?? false,
-    admin_api_key_clear: false,
   }
+}
+
+export function endpointKeysToRequest(
+  endpoint: ProviderEndpoint,
+  value: EndpointKeysForm,
+): EndpointKeysRequest {
+  const adminKey = value.admin_api_key_clear
+    ? ''
+    : value.admin_api_key.trim() || undefined
+  return {
+    expected_updated_at: endpoint.updated_at,
+    api_keys: endpointKeyRows(value.api_keys),
+    key_lb_enabled: value.key_lb_enabled,
+    admin_api_key: endpoint.provider === 'openai' ? adminKey : undefined,
+  }
+}
+
+function endpointKeyRows(apiKeys: EndpointApiKeyForm[]) {
+  return (
+    apiKeys
+      // Issue #34 P1: keep the row before mapping so `has_saved_key` still
+      // tells a cleared-label saved key apart from an empty new row.
+      .filter(isSubmittedEndpointApiKey)
+      .map((key) => ({
+        key_label: (key.key_label ?? '').trim(),
+        api_key: key.api_key ?? '',
+        enabled: key.enabled ?? true,
+        key_id: key.key_id || undefined,
+      }))
+  )
 }
 
 export function endpointFormToRequest(form: EndpointForm): EndpointRequest {
@@ -241,7 +203,6 @@ export function endpointFormToRequest(form: EndpointForm): EndpointRequest {
       : safe.has_saved_proxy_url
         ? undefined
         : ''
-  const apiKeys = safe.api_keys ?? []
   // Issue #392 Phase L: omit-when-untouched for endpoint schedules.
   // Untouched omits the key (PATCH keeps the stored value); touched sends
   // the edited array (empty = all-day, sorted).
@@ -279,20 +240,11 @@ export function endpointFormToRequest(form: EndpointForm): EndpointRequest {
         )
     : undefined
   return {
-    api_key: apiKeys[0]?.api_key ?? '',
-    // Issue #589 P2c: Admin API Key save/keep/clear, OpenAI-only.
-    admin_api_key: resolveAdminApiKeyRequest(safe),
-    api_keys: apiKeys
-      // Issue #34 P1: keep the row before mapping so `has_saved_key` still
-      // tells a cleared-label saved key apart from an empty new row.
-      .filter(isSubmittedEndpointApiKey)
-      .map((key) => ({
-        key_label: (key.key_label ?? '').trim(),
-        api_key: key.api_key ?? '',
-        enabled: key.enabled ?? true,
-        key_id: key.key_id || undefined,
-      })),
-    key_lb_enabled: safe.key_lb_enabled ?? false,
+    ...(safe.endpoint_id
+      ? { expected_updated_at: safe.expected_updated_at }
+      : {}),
+    api_key: '',
+    api_keys: [],
     base_url: (safe.base_url ?? '').trim(),
     enabled: safe.enabled ?? true,
     name: (safe.name ?? '').trim(),
@@ -309,8 +261,5 @@ export function endpointFormToRequest(form: EndpointForm): EndpointRequest {
     mcp_enabled: safe.mcp_enabled ?? false,
     proxy_url,
     active_windows,
-    // Issue #599 R2c: always send the effective plan; the provider guard keeps
-    // a stale subscription selection from surviving a provider switch.
-    plan: normalizeProviderPlan(safe.provider ?? 'generic', safe.plan),
   }
 }
