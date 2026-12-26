@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tracing::{info, warn};
 
-use crate::config::{PeerConfig, PeerTransport, normalize_peer_url};
+use crate::config::{PeerConfig, PeerTransport, parse_peer_url};
 use crate::relay_secrets::RelaySecretManager;
 
 use super::auth::{self, Challenge};
@@ -61,47 +61,54 @@ const DIAL_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(20);
 /// the host, the port, the node endpoint path and whether the link is
 /// secured. The scheme of the URL alone decides whether the link is secured,
 /// independently of the TLS mode of the local listener.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PeerTarget {
+    index: usize,
     transport: PeerTransport,
     /// The normalized peer URL.
-    pub(crate) url: String,
+    url: axum::http::Uri,
+    challenge: reqwest::Url,
     /// The host of the peer.
     pub(crate) host: String,
     /// The port of the peer.
     pub(crate) port: u16,
     /// The path of the node endpoint.
-    pub(crate) path: String,
+    http_url: reqwest::Url,
     /// Whether the link is secured.
     pub(crate) secure: bool,
 }
 
 impl PeerTarget {
-    pub(crate) fn from_config(peer: &PeerConfig) -> anyhow::Result<Self> {
+    pub(crate) fn from_config(index: usize, peer: &PeerConfig) -> anyhow::Result<Self> {
         Ok(Self {
+            index,
             transport: peer.transport,
             ..Self::parse(&peer.url)?
         })
     }
 
     /// Build the target of a peer URL.
-    pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
-        let canonical = normalize_peer_url(value)?;
-        let parsed = reqwest::Url::parse(&canonical)
-            .map_err(|_| anyhow!("the peer URL is not a valid URL"))?;
+    fn parse(value: &str) -> anyhow::Result<Self> {
+        let parsed = parse_peer_url(value)?;
         let secure = parsed.scheme() == "wss";
         let host = parsed
             .host_str()
             .ok_or_else(|| anyhow!("the peer URL has no host"))?
             .to_string();
         let port = parsed.port().unwrap_or(if secure { 443 } else { 80 });
-        let path = parsed.path().to_string();
+        let url = parsed.as_str().parse::<axum::http::Uri>()?;
+        let mut http_url = parsed;
+        http_url
+            .set_scheme(if secure { "https" } else { "http" })
+            .map_err(|_| anyhow!("invalid peer HTTP scheme"))?;
+        let challenge = Self::challenge_url(&http_url)?;
         Ok(Self {
+            index: 0,
             transport: PeerTransport::Auto,
-            url: canonical,
+            url,
+            http_url,
+            challenge,
             host,
             port,
-            path,
             secure,
         })
     }
@@ -110,13 +117,14 @@ impl PeerTarget {
     ///
     /// The challenge travels over the same origin and path prefix as the
     /// websocket link, so the peer needs no second port and no second address.
-    fn challenge_url(&self) -> anyhow::Result<String> {
-        let origin = crate::config::peer_http_origin(&self.url)?;
-        let prefix = self
-            .path
+    fn challenge_url(http_url: &reqwest::Url) -> anyhow::Result<reqwest::Url> {
+        let prefix = http_url
+            .path()
             .strip_suffix(crate::config::NODE_ENDPOINT_PATH)
             .ok_or_else(|| anyhow!("the peer path does not end with the node endpoint"))?;
-        Ok(format!("{origin}{prefix}{}", auth::CHALLENGE_PATH))
+        let mut challenge = http_url.clone();
+        challenge.set_path(&format!("{prefix}{}", auth::CHALLENGE_PATH));
+        Ok(challenge)
     }
 }
 
@@ -225,20 +233,20 @@ pub(crate) async fn run_peer_dialer(
                 match end.result {
                     Err(err) => warn!(
                         node_id = %end.remote.as_uuid(), direction = "outbound",
-                        host = %target.host, port = target.port, duration_ms,
+                        peer_index = target.index, host = %target.host, port = target.port, duration_ms,
                         outcome = "error", category = peer_error_category(&err),
                         retry_attempt, retry_ms, "the peer link ended"
                     ),
                     Ok(()) => info!(
                         node_id = %end.remote.as_uuid(), direction = "outbound",
-                        host = %target.host, port = target.port, duration_ms,
+                        peer_index = target.index, host = %target.host, port = target.port, duration_ms,
                         outcome = "clean", retry_attempt, retry_ms, "the peer link ended"
                     ),
                 }
             }
             Err(err) if !stopping => {
                 warn!(
-                    direction = "outbound", host = %target.host, port = target.port,
+                    direction = "outbound", peer_index = target.index, host = %target.host, port = target.port,
                     category = peer_error_category(&err), retry_attempt, retry_ms,
                     "peer establishment failed"
                 );
@@ -312,7 +320,7 @@ where
     if let Some((target, since)) = recovery {
         info!(
             node_id = %remote.as_uuid(), direction = "outbound",
-            host = %target.host, port = target.port,
+            peer_index = target.index, host = %target.host, port = target.port,
             establishment_elapsed_ms = since.elapsed().as_millis() as u64,
             "the peer link is established"
         );
@@ -409,7 +417,7 @@ fn upgrade_request(
 ) -> anyhow::Result<tokio_tungstenite::tungstenite::http::Request<()>> {
     let mut request = target
         .url
-        .as_str()
+        .clone()
         .into_client_request()
         .map_err(|err| anyhow!("the peer request is invalid: {err}"))?;
     let headers = request.headers_mut();
@@ -512,9 +520,8 @@ async fn fetch_challenge(
     target: &PeerTarget,
     client: &reqwest::Client,
 ) -> anyhow::Result<Challenge> {
-    let url = target.challenge_url()?;
     let response = client
-        .get(&url)
+        .get(target.challenge.clone())
         .send()
         .await
         .context("the peer challenge request failed")?;
@@ -528,7 +535,7 @@ async fn fetch_challenge(
     // The answer must come from the origin of the request. The redirect
     // policy already refuses to follow a redirect, so this is the second
     // check that keeps the request on the origin of the peer.
-    if !same_origin(&url, response.url()) {
+    if !same_origin(&target.challenge, response.url()) {
         anyhow::bail!("the peer challenge came from another origin");
     }
     let mut body = Vec::new();
@@ -554,10 +561,7 @@ fn challenge_status_ok(status: reqwest::StatusCode) -> bool {
 /// Whether two URLs have the same origin.
 ///
 /// The scheme, the host and the port decide the origin; the path does not.
-fn same_origin(expected: &str, actual: &reqwest::Url) -> bool {
-    let Ok(expected) = reqwest::Url::parse(expected) else {
-        return false;
-    };
+fn same_origin(expected: &reqwest::Url, actual: &reqwest::Url) -> bool {
     expected.scheme() == actual.scheme()
         && expected.host_str() == actual.host_str()
         && expected.port_or_known_default() == actual.port_or_known_default()
@@ -616,7 +620,7 @@ mod tests {
         let target = PeerTarget::parse("ws://peer-a:8787").expect("target");
         assert_eq!(target.host, "peer-a");
         assert_eq!(target.port, 8787);
-        assert_eq!(target.path, "/_internal/node");
+        assert_eq!(target.url.path(), "/_internal/node");
         assert!(!target.secure);
 
         let secure = PeerTarget::parse("wss://peer-b").expect("target");
@@ -626,7 +630,7 @@ mod tests {
         let prefixed = PeerTarget::parse("wss://xx.com:20240/main").expect("target");
         assert_eq!(prefixed.host, "xx.com");
         assert_eq!(prefixed.port, 20240);
-        assert_eq!(prefixed.path, "/main/_internal/node");
+        assert_eq!(prefixed.url.path(), "/main/_internal/node");
         assert!(prefixed.secure);
     }
 
@@ -634,17 +638,17 @@ mod tests {
     fn the_challenge_travels_over_the_origin_of_the_peer_link() {
         let target = PeerTarget::parse("ws://peer-a:8787").expect("target");
         assert_eq!(
-            target.challenge_url().expect("challenge url"),
+            target.challenge.as_str(),
             "http://peer-a:8787/_internal/node/challenge"
         );
         let secure = PeerTarget::parse("wss://peer-b").expect("target");
         assert_eq!(
-            secure.challenge_url().expect("challenge url"),
+            secure.challenge.as_str(),
             "https://peer-b/_internal/node/challenge"
         );
         let prefixed = PeerTarget::parse("wss://xx.com:20240/sub").expect("target");
         assert_eq!(
-            prefixed.challenge_url().expect("challenge url"),
+            prefixed.challenge.as_str(),
             "https://xx.com:20240/sub/_internal/node/challenge"
         );
     }
@@ -670,7 +674,8 @@ mod tests {
 
     #[test]
     fn the_challenge_stays_on_the_origin_of_the_peer() {
-        let expected = "http://peer-a:8787/_internal/node/challenge";
+        let expected =
+            &reqwest::Url::parse("http://peer-a:8787/_internal/node/challenge").expect("url");
         assert!(same_origin(
             expected,
             &reqwest::Url::parse("http://peer-a:8787/_internal/node/challenge").expect("url")

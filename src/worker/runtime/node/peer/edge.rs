@@ -37,7 +37,8 @@ pub(crate) async fn run_edge_node(config: NodeConfig, node_id: NodeId) -> anyhow
     let targets = config
         .peers
         .iter()
-        .map(PeerTarget::from_config)
+        .enumerate()
+        .map(|(index, peer)| PeerTarget::from_config(index, peer))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let manager = config.secret_manager()?;
     let identity = NodeIdentity {

@@ -30,7 +30,6 @@ struct Connection<'a> {
     target: &'a PeerTarget,
     tls: Option<&'a Arc<rustls::ClientConfig>>,
     client: reqwest::Client,
-    url: String,
     key: Key,
 }
 
@@ -82,7 +81,7 @@ impl Policy {
         if target.transport == PeerTransport::Auto && self.failures.len() >= 3 {
             self.failures.clear();
             self.polling = true;
-            warn!(host = %target.host, port = target.port, "unstable peer websocket; switching to HTTP polling");
+            warn!(peer_index = target.index, host = %target.host, port = target.port, "unstable peer websocket; switching to HTTP polling");
         }
     }
 
@@ -109,11 +108,6 @@ impl Policy {
                 target,
                 tls,
                 client,
-                url: format!(
-                    "{}{}",
-                    crate::config::peer_http_origin(&target.url)?,
-                    target.path
-                ),
                 key: Key::new(&proof.ticket, &proof.local_hello),
             };
             let initial = connection.open(context, &proof, polling).await?;
@@ -178,21 +172,27 @@ impl Policy {
     ) -> anyhow::Result<()> {
         let target = connection.target;
         if target.transport == PeerTransport::HttpPolling {
-            info!(host=%target.host, "using configured HTTP polling");
-            return poll::run(&connection.client, &connection.url, &connection.key, stream).await;
+            info!(peer_index = target.index, host = %target.host, "using configured HTTP polling");
+            return poll::run(
+                &connection.client,
+                target.http_url.as_str(),
+                &connection.key,
+                stream,
+            )
+            .await;
         }
         let mut current = initial.map(|socket| (socket, connection.key.socket(b"initial")));
         loop {
             if let Some(((reader, writer), key)) = current.take() {
                 let started = Instant::now();
                 let result = socket::drive(reader, writer, stream, &key, true, false, None).await;
-                warn!(host=%target.host, port=target.port, duration_ms=started.elapsed().as_millis() as u64, category=result.as_ref().err().map(peer_error_category), "peer websocket interrupted");
+                warn!(peer_index = target.index, host = %target.host, port=target.port, duration_ms=started.elapsed().as_millis() as u64, category=result.as_ref().err().map(peer_error_category), "peer websocket interrupted");
                 self.failed(target, started.elapsed());
             }
             if self.polling {
                 let mut http = Box::pin(poll::run(
                     &connection.client,
-                    &connection.url,
+                    target.http_url.as_str(),
                     &connection.key,
                     stream,
                 ));
@@ -211,13 +211,13 @@ impl Policy {
                         result = &mut http => return result,
                         result = &mut probe => {
                             pause = result.as_ref().err().and_then(|e| e.downcast_ref::<poll::RateLimited>()).map_or(Duration::ZERO, |limit| limit.retry_after);
-                            warn!(host=%target.host, category=result.as_ref().err().map(peer_error_category), "peer websocket probe failed");
+                            warn!(peer_index = target.index, host = %target.host, category=result.as_ref().err().map(peer_error_category), "peer websocket probe failed");
                         }
                         promoted = rx => if promoted.is_ok() {
                             drop(http);
                             self.polling = false;
                             self.retried_http = false;
-                            info!(host=%target.host, "peer websocket restored");
+                            info!(peer_index = target.index, host = %target.host, "peer websocket restored");
                             let started = Instant::now();
                             let _ = probe.await;
                             self.failed(target,started.elapsed());
@@ -261,7 +261,7 @@ impl Connection<'_> {
         if polling {
             let response = self
                 .client
-                .post(&self.url)
+                .post(self.target.http_url.clone())
                 .header(auth::TICKET_HEADER, &proof.sealed_ticket)
                 .header(auth::PROOF_HEADER, &proof.proof)
                 .header(ACTION, "open")
@@ -284,7 +284,7 @@ impl Connection<'_> {
 
     async fn resume(&self, probe: bool) -> anyhow::Result<(Socket, Key)> {
         let challenge = self.key.wrap(7, &[probe as u8]);
-        let mut request = self.target.url.as_str().into_client_request()?;
+        let mut request = self.target.url.clone().into_client_request()?;
         request
             .headers_mut()
             .insert(SESSION, self.key.id().parse()?);
