@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::net::SocketAddr;
 
@@ -149,7 +150,7 @@ impl NodeConfig {
             }
         }
         for peer in &self.peers {
-            normalize_peer_url(&peer.url)?;
+            parse_peer_url(&peer.url)?;
         }
         if !self.database_url.trim().is_empty() && !is_postgres_url(&self.database_url) {
             return Err(NodeConfigError::InvalidDatabaseUrl);
@@ -385,11 +386,16 @@ impl std::error::Error for NodeConfigError {}
 /// empty interior segments are rejected. The scheme is a property of the
 /// outbound target only and is independent of the local listener's TLS mode.
 pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
+    parse_peer_url(value).map(String::from)
+}
+
+pub(crate) fn parse_peer_url(value: &str) -> Result<reqwest::Url, NodeConfigError> {
     let trimmed = value.trim();
-    let sanitized = trimmed
-        .chars()
-        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
-        .collect::<String>();
+    let sanitized = if trimmed.contains(['\t', '\n', '\r']) {
+        Cow::Owned(trimmed.replace(['\t', '\n', '\r'], ""))
+    } else {
+        Cow::Borrowed(trimmed)
+    };
     let scheme_end = sanitized
         .find("://")
         .ok_or(NodeConfigError::InvalidPeerUrl)?;
@@ -423,7 +429,7 @@ pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
     let mut canonical = parsed;
     let path = normalize_peer_path(canonical.path())?;
     canonical.set_path(&path);
-    Ok(canonical.to_string())
+    Ok(canonical)
 }
 
 /// Whether the raw path contains a dot segment or an encoded path separator.
@@ -433,16 +439,21 @@ pub fn normalize_peer_url(value: &str) -> Result<String, NodeConfigError> {
 /// is rejected instead of silently canonicalizing to another prefix.
 fn raw_peer_path_has_ambiguous_segments(raw_path: &str) -> bool {
     raw_path.split(['/', '\\']).any(|segment| {
-        let mut decoded = segment.to_string();
-        for _ in 0..=segment.len() {
-            let next = match urlencoding::decode(&decoded) {
-                Ok(value) => value.into_owned(),
-                Err(_) => break,
-            };
-            if next == decoded {
+        let mut decoded = Cow::Borrowed(segment);
+        for _ in 0..4 {
+            if !decoded.contains('%') {
                 break;
             }
-            decoded = next;
+            match urlencoding::decode(&decoded) {
+                Ok(Cow::Owned(next)) if next != decoded => decoded = Cow::Owned(next),
+                Ok(_) => break,
+                Err(_) => return true,
+            }
+        }
+        if decoded.as_bytes().windows(3).any(|bytes| {
+            bytes[0] == b'%' && bytes[1].is_ascii_hexdigit() && bytes[2].is_ascii_hexdigit()
+        }) {
+            return true;
         }
         if decoded.chars().any(|ch| ch == '/' || ch == '\\') {
             return true;
@@ -479,8 +490,7 @@ fn normalize_peer_path(path: &str) -> Result<String, NodeConfigError> {
 /// derived from the scheme of the peer URL, so a `wss` peer is reached over
 /// HTTPS and a `ws` peer over HTTP.
 pub fn peer_http_origin(value: &str) -> Result<String, NodeConfigError> {
-    let canonical = normalize_peer_url(value)?;
-    let parsed = reqwest::Url::parse(&canonical).map_err(|_| NodeConfigError::InvalidPeerUrl)?;
+    let parsed = parse_peer_url(value)?;
     let scheme = match parsed.scheme() {
         "ws" => "http",
         "wss" => "https",
@@ -501,7 +511,7 @@ pub fn peer_http_origin(value: &str) -> Result<String, NodeConfigError> {
 /// TLS mode of the local listener: a node may serve plain HTTP and still
 /// reach a peer over TLS.
 pub fn peer_requires_tls(value: &str) -> bool {
-    value.trim().starts_with("wss://")
+    parse_peer_url(value).is_ok_and(|url| url.scheme() == "wss")
 }
 
 /// Validate the optional client identity of the outbound peer link.
@@ -542,12 +552,7 @@ impl fmt::Debug for RedactedValue<'_> {
 
 fn redacted_peer_url(value: &str) -> String {
     match reqwest::Url::parse(value.trim()) {
-        Ok(mut parsed) => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.set_fragment(None);
-            parsed.to_string()
-        }
+        Ok(parsed) => parsed.origin().ascii_serialization(),
         Err(_) => "<invalid>".to_string(),
     }
 }
