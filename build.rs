@@ -11,6 +11,7 @@ use std::path::Path;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=migrations");
     #[cfg(feature = "embedded-frontend")]
     ensure_dist();
 }
