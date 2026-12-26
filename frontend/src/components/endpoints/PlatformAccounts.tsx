@@ -8,12 +8,10 @@ import {
 } from '@tanstack/react-query'
 import { useForm, useStore } from '@tanstack/react-form'
 import type { FormValidateOrFn } from '@tanstack/form-core'
-import { Button, Badge } from '@cloudiful/ui/controls'
+import { Button } from '@cloudiful/ui/controls'
 import { Alert } from '@cloudiful/ui/feedback'
 import { DialogFrame } from '@cloudiful/ui/overlay'
-import { DataTable } from '@/components/shared/DataTable'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { ProviderIcon } from '@/components/providers/ProviderIcon'
 import { formatApiError } from '@/api'
 import {
   duplicateEndpointApiKeyLabelIndexes,
@@ -40,26 +38,11 @@ import { useAsyncAction } from '@/lib/use-async-action'
 import type { EndpointKeysForm } from '@/models'
 import { endpointActionKey } from '@/models/endpoints'
 import type { RunOAuthAction } from '@/models/endpoints/oauth'
-import { EndpointAccess } from './EndpointAccess'
 import { EndpointApiKeysEditor } from './EndpointApiKeysEditor'
 import { EndpointOAuthSection } from './EndpointOAuthSection'
 
-type PlatformAccountsProps = { onDialogOpenChange?: (open: boolean) => void }
-
-export function PlatformAccounts(props: PlatformAccountsProps) {
-  const isAdmin = useSessionStore((state) => state.me?.is_admin)
+export function usePlatformAccounts(admin: boolean, dialogOpen: boolean) {
   const epoch = useSessionStore((state) => state.epoch)
-  return isAdmin ? (
-    <EndpointAccess>
-      <PlatformList key={epoch} epoch={epoch} {...props} />
-    </EndpointAccess>
-  ) : null
-}
-
-function PlatformList({
-  epoch,
-  onDialogOpenChange,
-}: PlatformAccountsProps & { epoch: number }) {
   const { t } = useLocale()
   const client = useQueryClient()
   const [selected, setSelected] = useState<ProviderEndpoint | null>(null)
@@ -67,13 +50,22 @@ function PlatformList({
   const query = useQuery({
     queryKey: [...endpointRecordsQueryKey(), epoch],
     queryFn: listAllEndpointRecords,
+    enabled: admin,
     staleTime: 0,
     gcTime: 0,
   })
   const [params, setParams] = useSearchParams()
   const requested = params.get('endpoint')
   useEffect(() => {
-    if (!requested || selected || query.isFetching || query.isError) return
+    if (
+      !admin ||
+      dialogOpen ||
+      !requested ||
+      selected ||
+      query.isFetching ||
+      query.isError
+    )
+      return
     const match = query.data?.find((item) => item.endpoint_id === requested)
     if (!match) return
     trigger.current = null
@@ -82,6 +74,8 @@ function PlatformList({
     next.delete('endpoint')
     setParams(next, { replace: true })
   }, [
+    admin,
+    dialogOpen,
     requested,
     selected,
     query.data,
@@ -90,36 +84,6 @@ function PlatformList({
     params,
     setParams,
   ])
-  useEffect(() => {
-    onDialogOpenChange?.(selected !== null)
-    return () => onDialogOpenChange?.(false)
-  }, [selected, onDialogOpenChange])
-
-  function node(endpoint: ProviderEndpoint) {
-    return (
-      <div className="flex flex-wrap items-center gap-2 wrap-anywhere">
-        <ProviderIcon provider={endpoint.provider} size="sm" />
-        <strong>{endpoint.name}</strong>
-        <span className="text-xs text-muted-foreground">
-          {endpoint.scope === 'user'
-            ? `${t('scopeUser')} · ${t('owner')} ${endpoint.owner_user_id}`
-            : t('scopeAdmin')}
-        </span>
-        {!endpoint.enabled && <Badge tone="neutral">{t('disabled')}</Badge>}
-      </div>
-    )
-  }
-
-  function credentials(endpoint: ProviderEndpoint) {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        {endpoint.has_oauth_token && <Badge tone="info">ChatGPT</Badge>}
-        <span>
-          {t('apiKeys')}: {endpoint.api_keys?.length ?? 0}
-        </span>
-      </div>
-    )
-  }
 
   function manage(endpoint: ProviderEndpoint) {
     return (
@@ -131,7 +95,7 @@ function PlatformList({
           setSelected(endpoint)
         }}
       >
-        {t('platformManage')}
+        {t('platformAccounts')}
       </Button>
     )
   }
@@ -139,86 +103,50 @@ function PlatformList({
   const current = query.data?.find(
     (item) => item.endpoint_id === selected?.endpoint_id,
   )
-  return (
-    <>
-      {requested &&
-        query.isSuccess &&
-        !query.isFetching &&
-        !query.data.some((item) => item.endpoint_id === requested) && (
-          <Alert tone="danger">{t('platformAccountMissing')}</Alert>
-        )}
-      {query.isError ? (
-        <Alert tone="danger">
-          {formatApiError(query.error)}{' '}
-          <Button loading={query.isFetching} onClick={() => query.refetch()}>
-            {t('retry')}
-          </Button>
-        </Alert>
-      ) : (
-        <DataTable<ProviderEndpoint>
-          label={t('platformAccounts')}
-          data={query.data ?? []}
-          emptyLabel={t('platformAccountEmpty')}
-          loading={query.isPending}
-          busy={query.isFetching}
-          getRowId={(item) => item.endpoint_id}
-          columns={[
-            {
-              id: 'node',
-              header: t('endpoint'),
-              cell: ({ row }) => node(row.original),
-            },
-            {
-              id: 'credentials',
-              header: t('platformAccounts'),
-              cell: ({ row }) => credentials(row.original),
-            },
-            {
-              id: 'manage',
-              header: '',
-              cell: ({ row }) => manage(row.original),
-            },
-          ]}
-          renderCard={(item) => (
-            <div className="grid justify-items-start gap-2 rounded-md border p-3">
-              {node(item)}
-              {credentials(item)}
-              {manage(item)}
-            </div>
+  return {
+    query,
+    manage,
+    platformLink: admin && params.get('tab') === 'platform',
+    dialog: admin && (
+      <>
+        {requested &&
+          query.isSuccess &&
+          !query.isFetching &&
+          !query.data.some((item) => item.endpoint_id === requested) && (
+            <Alert tone="danger">{t('platformAccountMissing')}</Alert>
           )}
-        />
-      )}
-      {selected && (
-        <PlatformDialog
-          key={selected.endpoint_id}
-          endpoint={selected}
-          onPlanChange={(loggedIn) => {
-            const fresh = client
-              .getQueryData<ProviderEndpoint[]>([
-                ...endpointRecordsQueryKey(),
-                epoch,
-              ])
-              ?.find((item) => item.endpoint_id === selected.endpoint_id)
-            if (!fresh || !!fresh.has_oauth_token !== loggedIn) return
-            const expected = {
-              ...selected,
-              updated_at: fresh.updated_at,
-              plan: fresh.plan,
-              has_oauth_token: fresh.has_oauth_token,
-            }
-            if (hashKey([expected]) === hashKey([fresh])) {
-              setSelected((previous) =>
-                previous === selected ? fresh : previous,
-              )
-            }
-          }}
-          current={query.isError ? undefined : current}
-          trigger={trigger.current}
-          onClose={() => setSelected(null)}
-        />
-      )}
-    </>
-  )
+        {selected && (
+          <PlatformDialog
+            key={selected.endpoint_id}
+            endpoint={selected}
+            onPlanChange={(loggedIn) => {
+              const fresh = client
+                .getQueryData<ProviderEndpoint[]>([
+                  ...endpointRecordsQueryKey(),
+                  epoch,
+                ])
+                ?.find((item) => item.endpoint_id === selected.endpoint_id)
+              if (!fresh || !!fresh.has_oauth_token !== loggedIn) return
+              const expected = {
+                ...selected,
+                updated_at: fresh.updated_at,
+                plan: fresh.plan,
+                has_oauth_token: fresh.has_oauth_token,
+              }
+              if (hashKey([expected]) === hashKey([fresh])) {
+                setSelected((previous) =>
+                  previous === selected ? fresh : previous,
+                )
+              }
+            }}
+            current={query.isError ? undefined : current}
+            trigger={trigger.current}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </>
+    ),
+  }
 }
 
 function PlatformDialog({
@@ -378,6 +306,15 @@ function PlatformDialog({
           pending={pending}
           closeLabel={t('close')}
           onClose={close}
+          description={
+            [
+              endpoint.api_keys?.length &&
+                `${t('apiKeys')}: ${endpoint.api_keys.length}`,
+              endpoint.has_oauth_token && 'ChatGPT',
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined
+          }
           title={
             <DialogTitle asChild>
               <span>

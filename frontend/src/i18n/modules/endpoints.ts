@@ -40,7 +40,7 @@ export const endpointMessages = {
     platformAccountMissing: '找不到该平台节点，请重新选择。',
     platformKeysSaved: '平台密钥已保存',
     platformKeysDiscard: '放弃未保存的密钥更改？',
-    platformManage: '管理账号',
+    platformManage: '管理平台账号',
     platformOrgKey: '组织账单密钥',
     platformDraftFirst: '切换计划前，请先保存或放弃密钥更改。',
     endpointAccessDenied: '无权管理上游节点。',
@@ -421,7 +421,7 @@ export const endpointMessages = {
     platformAccountMissing: 'Platform node not found. Select another node.',
     platformKeysSaved: 'Platform keys saved',
     platformKeysDiscard: 'Discard unsaved key changes?',
-    platformManage: 'Manage accounts',
+    platformManage: 'Manage platform accounts',
     platformOrgKey: 'Organization billing key',
     endpointAccessDenied:
       'You do not have permission to manage upstream nodes.',

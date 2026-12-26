@@ -46,6 +46,7 @@ function incompleteMembers(scope: Scope, names: string[], draft: string) {
 
 type Props = Omit<DialogProps, 'title'> & {
   account?: PublicAccount
+  initialPool?: string
   endpoints: PublicAccountEndpoint[]
   error: string
   submit: (
@@ -57,6 +58,7 @@ type Props = Omit<DialogProps, 'title'> & {
 }
 export function AccountEditor({
   account,
+  initialPool,
   endpoints,
   error,
   submit,
@@ -64,7 +66,7 @@ export function AccountEditor({
 }: Props) {
   const { t } = useLocale()
   const [initialEndpoint] = useState(
-    account?.endpoint_id ?? endpoints[0]?.endpoint_id ?? '',
+    account?.endpoint_id ?? initialPool ?? endpoints[0]?.endpoint_id ?? '',
   )
   const [unavailable, setUnavailable] = useState(false)
   const form = useForm({
