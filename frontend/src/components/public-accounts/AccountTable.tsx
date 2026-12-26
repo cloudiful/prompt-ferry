@@ -17,6 +17,7 @@ import {
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import type {
+  ProviderEndpoint,
   PublicAccount,
   PublicAccountEndpoint,
 } from '@/generated/admin-api'
@@ -26,44 +27,20 @@ import type { AccountAction } from '@/pages/PublicAccountsPage'
 import { providerLabelKey } from '@/components/providers/provider-visuals'
 import { walletMoney } from '@/components/wallet/money'
 
-export function Earnings({
-  data,
-  compact = false,
-}: {
-  data: PublicAccount['earnings']
-  compact?: boolean
-}) {
+export function Earnings({ data }: { data: PublicAccount['earnings'] }) {
   const { t } = useLocale()
   if (!data) return '—'
-  if (compact && data.count === 0) return walletMoney(data.total)
   return (
-    <dl
-      className={
-        compact
-          ? 'grid grid-cols-2 gap-x-3 gap-y-1 text-xs tabular-nums'
-          : 'grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-4'
-      }
-    >
+    <dl className="grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-4">
       {[
         [t('poolToday'), walletMoney(data.today)],
         [t('thisMonth'), walletMoney(data.month)],
         [t('poolLifetime'), walletMoney(data.total)],
         [t('poolCredits'), data.count],
       ].map(([label, value]) => (
-        <div
-          key={label}
-          className={compact ? 'flex flex-wrap gap-x-1' : undefined}
-        >
+        <div key={label}>
           <dt className="text-muted-foreground">{label}</dt>
-          <dd
-            className={
-              compact
-                ? 'break-all font-medium'
-                : 'break-all text-lg font-semibold'
-            }
-          >
-            {value}
-          </dd>
+          <dd className="break-all text-lg font-semibold">{value}</dd>
         </div>
       ))}
     </dl>
@@ -75,6 +52,21 @@ export function destination(
   t: Translate,
 ) {
   const name = ('name' in e ? e.name : e.endpoint_name).trim()
+  return [
+    !(e.plan === 'chatgpt_subscription' && /^chatgpt$/i.test(name)) && name,
+    poolQualifier(e, t, true),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function poolQualifier(
+  e: PublicAccountEndpoint | PublicAccount | ProviderEndpoint | undefined,
+  t: Translate,
+  includeApi = false,
+) {
+  if (!e) return ''
+  const name = ('name' in e ? e.name : e.endpoint_name).trim()
   const subscription = e.plan === 'chatgpt_subscription'
   const plan = t(subscription ? 'poolChatPlan' : 'poolApiPlan')
   const providerKey = providerLabelKey(e.provider)
@@ -83,13 +75,14 @@ export function destination(
     e.provider_region &&
     t(e.provider_region === 'cn' ? 'providerRegionCn' : 'providerRegionGlobal')
   return [
-    !(subscription && /^chatgpt$/i.test(name)) && name,
     !subscription &&
       provider &&
       !name.toLowerCase().includes(provider.toLowerCase()) &&
       provider,
     region,
-    name.toLowerCase() !== plan.toLowerCase() && plan,
+    (subscription || includeApi) &&
+      name.toLowerCase() !== plan.toLowerCase() &&
+      plan,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -187,6 +180,7 @@ export function AccountTable({
         {owned.has(a.account_id) && (
           <>
             {command('edit', blocked)}
+            {command('poolDetails')}
             {a.plan === 'chatgpt_subscription' && command('poolLogin', blocked)}
             {a.enabled ? command('poolPause') : command('poolResume', blocked)}
             {command('poolRemove')}
@@ -234,16 +228,25 @@ export function AccountTable({
     )
   }
   function label(a: PublicAccount) {
+    return <strong className="break-all">{a.label}</strong>
+  }
+  function owner(a: PublicAccount) {
+    return a.owner_user_id === userId
+      ? `${a.owner_username} (${t('poolMine')})`
+      : a.owner_username
+  }
+  function income(a: PublicAccount) {
+    if (!owned.has(a.account_id) || !a.earnings) return '—'
+    const amount = walletMoney(a.earnings.total)
     return (
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <strong className="break-all">{a.label}</strong>
-        {admin && a.owner_user_id === userId && <span>{t('poolMine')}</span>}
-        {owned.has(a.account_id) && (
-          <span className="text-xs text-muted-foreground">
-            #{a.account_id.slice(0, 8)}
-          </span>
-        )}
-      </div>
+      <button
+        type="button"
+        className="cursor-pointer break-all text-left font-medium tabular-nums underline decoration-dotted underline-offset-4"
+        aria-label={`${a.label} · ${t('poolLifetime')} ${amount} · ${t('poolDetails')}`}
+        onClick={(event) => onAction('poolDetails', a, event.currentTarget)}
+      >
+        {amount}
+      </button>
     )
   }
   const columns: DataTableColumnDef<PublicAccount>[] = [
@@ -257,7 +260,7 @@ export function AccountTable({
     columns.push({
       id: 'owner',
       header: t('poolOwner'),
-      cell: ({ row }) => row.original.owner_username,
+      cell: ({ row }) => owner(row.original),
     })
   columns.push(
     {
@@ -274,13 +277,8 @@ export function AccountTable({
   if (accounts.some((a) => owned.has(a.account_id)))
     columns.push({
       id: 'earnings',
-      header: t('contributionIncome'),
-      cell: ({ row }) =>
-        owned.has(row.original.account_id) ? (
-          <Earnings data={row.original.earnings} compact />
-        ) : (
-          '—'
-        ),
+      header: t('poolTotalIncome'),
+      cell: ({ row }) => income(row.original),
     })
   columns.push({
     id: 'actions',
@@ -305,14 +303,17 @@ export function AccountTable({
             </div>
             {admin && (
               <div>
-                {t('poolOwner')}: {a.owner_username}
+                {t('poolOwner')}: {owner(a)}
               </div>
             )}
-
             <div>
               {t(scopeLabels[a.sharing_scope])} · {status(a, t)}
             </div>
-            {owned.has(a.account_id) && <Earnings data={a.earnings} compact />}
+            {owned.has(a.account_id) && (
+              <div>
+                {t('poolTotalIncome')}: {income(a)}
+              </div>
+            )}
           </div>,
         )
       }

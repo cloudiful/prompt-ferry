@@ -95,7 +95,7 @@ export function usePlatformAccounts(admin: boolean, dialogOpen: boolean) {
           setSelected(endpoint)
         }}
       >
-        {t('platformManage')}
+        {t('platformAccounts')}
       </Button>
     )
   }
@@ -306,6 +306,15 @@ function PlatformDialog({
           pending={pending}
           closeLabel={t('close')}
           onClose={close}
+          description={
+            [
+              endpoint.api_keys?.length &&
+                `${t('apiKeys')}: ${endpoint.api_keys.length}`,
+              endpoint.has_oauth_token && 'ChatGPT',
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined
+          }
           title={
             <DialogTitle asChild>
               <span>

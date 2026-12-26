@@ -8,7 +8,8 @@ import type {
   PublicAccountPoolResponse,
 } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
-import { AccountTable, destination } from './AccountTable'
+import { ChevronRight } from 'lucide-react'
+import { AccountTable, poolQualifier } from './AccountTable'
 
 type Pool = {
   id: string
@@ -110,37 +111,52 @@ function PoolDetails({
       open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer rounded-md p-3 wrap-anywhere focus-visible:outline-2">
-        <strong>
-          {endpoint || first ? destination(endpoint ?? first, t) : node?.name}
-        </strong>{' '}
-        {mine > 0 && (
-          <Badge tone="info">
-            {t('myAccounts')}: {mine}
-          </Badge>
-        )}{' '}
-        <span className="text-xs text-muted-foreground">
-          {[
-            open !== undefined &&
-              t(open ? 'poolAccepting' : 'poolNotAccepting'),
-            enabled === false && t('poolDisabled'),
-            admin &&
-              options.moderation &&
-              accounts.length > 0 &&
-              `${t('poolContributions')}: ${accounts.length}`,
-            node &&
-              (node.scope === 'user'
-                ? `${t('scopeUser')} · ${t('owner')} ${node.owner_user_id}`
-                : t('scopeAdmin')),
-            node && `${t('apiKeys')}: ${node.api_keys?.length ?? 0}`,
-            node?.has_oauth_token && 'ChatGPT',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md p-3 wrap-anywhere focus:not-focus-visible:outline-none focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-current [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          className={`size-4 shrink-0 ${expanded ? 'rotate-90' : ''}`}
+          aria-hidden
+        />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+            <strong>
+              {endpoint?.name ?? first?.endpoint_name ?? node?.name}
+            </strong>
+            <span className="text-xs text-muted-foreground">
+              {poolQualifier(endpoint ?? first ?? node, t)}
+            </span>
+            {node?.scope === 'user' && (
+              <span className="text-xs">
+                {t('scopeUser')} · {t('owner')} {node.owner_user_id}
+              </span>
+            )}
+          </span>
+          <span className="flex flex-wrap items-center gap-2 text-xs">
+            {mine > 0 && (
+              <Badge tone="info">
+                {t('poolMine')} {mine}
+              </Badge>
+            )}
+            {admin && options.moderation && accounts.length > mine && (
+              <span className="text-muted-foreground">
+                {t('poolContributions')} {accounts.length}
+              </span>
+            )}
+            {admin && open && enabled && (
+              <span className="text-muted-foreground">
+                {t('poolAccepting')}
+              </span>
+            )}
+            {open === false && (
+              <Badge tone="neutral">{t('poolNotAccepting')}</Badge>
+            )}
+            {enabled === false && (
+              <Badge tone="warning">{t('poolDisabled')}</Badge>
+            )}
+          </span>
         </span>
       </summary>
       {expanded && (
-        <div className="grid min-w-0 gap-3 px-3 pb-3">
+        <div className="grid min-w-0 gap-3 p-3">
           <div className="flex flex-wrap gap-2">
             {available && open && enabled && add(pool.id)}
             {node && manage(node)}

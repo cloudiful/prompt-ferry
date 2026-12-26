@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useSessionStore } from '@/lib/session'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@cloudiful/ui/controls'
-import { ConfirmDialog } from '@cloudiful/ui/overlay'
+import { ConfirmDialog, Dialog } from '@cloudiful/ui/overlay'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { Alert, LoadingState } from '@cloudiful/ui/feedback'
 import { AccountPools } from '@/components/public-accounts/AccountPools'
@@ -38,6 +38,7 @@ import { useAsyncAction } from '@/lib/use-async-action'
 import { formatApiError } from '@/api'
 
 export type AccountAction =
+  | 'poolDetails'
   | 'edit'
   | 'poolLogin'
   | 'poolPause'
@@ -256,6 +257,7 @@ function PoolAccounts({ admin, userId }: { admin: boolean; userId: number }) {
     return (
       <Button
         variant="secondary"
+        aria-label={`${t(e.open ? 'poolClose' : 'poolOpen')} · ${e.name}`}
         disabled={
           guard.isPending(`contributions:${e.endpoint_id}`) ||
           (!e.enabled && !e.open)
@@ -267,7 +269,7 @@ function PoolAccounts({ admin, userId }: { admin: boolean; userId: number }) {
           )
         }
       >
-        {t(e.open ? 'poolClose' : 'poolOpen')}
+        {t(e.open ? 'poolCloseShort' : 'poolOpenShort')}
       </Button>
     )
   }
@@ -353,7 +355,22 @@ function PoolAccounts({ admin, userId }: { admin: boolean; userId: number }) {
           show({ action, account }, trigger)
         }
       />
-      {action === 'poolLogin' && account ? (
+      {action === 'poolDetails' && account ? (
+        <Dialog
+          {...dialog}
+          className="wrap-anywhere"
+          title={`${t('poolDetails')} · ${account.label}`}
+          closeLabel={t('close')}
+          description={`${t('poolAccountId')}: ${account.account_id}`}
+        >
+          {account.earnings && (
+            <div className="grid gap-2">
+              <h2 className="font-semibold">{t('contributionIncome')}</h2>
+              <Earnings data={account.earnings} />
+            </div>
+          )}
+        </Dialog>
+      ) : action === 'poolLogin' && account ? (
         <AccountLogin
           {...dialog}
           account={account}
