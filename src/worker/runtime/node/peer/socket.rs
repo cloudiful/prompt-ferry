@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, bail, ensure};
@@ -33,14 +34,36 @@ async fn receive(reader: &mut impl PeerReader, key: &Key, kind: u8) -> Result<Ve
 }
 
 pub(super) async fn drive<R: PeerReader + Send, W: PeerWriter + Send>(
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     stream: &Stream,
     key: &Key,
     outbound: bool,
     probe: bool,
     promoted: Option<oneshot::Sender<()>>,
 ) -> Result<()> {
+    drive_bounded(
+        reader,
+        writer,
+        stream,
+        key,
+        outbound,
+        (probe, promoted),
+        MAX_PACKET,
+    )
+    .await
+}
+
+pub(super) async fn drive_bounded<R: PeerReader + Send, W: PeerWriter + Send>(
+    mut reader: R,
+    mut writer: W,
+    stream: &Stream,
+    key: &Key,
+    outbound: bool,
+    (probe, promoted): (bool, Option<oneshot::Sender<()>>),
+    packet_limit: usize,
+) -> Result<()> {
+    ensure!(packet_limit >= 256, "peer packet limit too small");
     let (tx, rx) = if outbound { (5, 6) } else { (6, 5) };
     if probe && outbound {
         let deadline = Instant::now() + PROBATION;
@@ -77,23 +100,45 @@ pub(super) async fn drive<R: PeerReader + Send, W: PeerWriter + Send>(
     if outbound && !probe {
         send(&mut writer, key, tx, &stream.ack().await).await?;
     }
+    if !outbound && packet_limit < MAX_PACKET {
+        let first = receive(&mut reader, key, rx).await?;
+        ensure!(first == stream.ack().await, "invalid serial confirmation");
+        stream.ingest(&first).await?;
+    }
     let _active = stream.transport.activate();
     if outbound && let Some(promoted) = promoted {
         let _ = promoted.send(());
     }
 
+    let offered = AtomicU64::new(0);
     let read = async {
         loop {
             let packet = receive(&mut reader, key, rx).await?;
+            if packet_limit < MAX_PACKET {
+                let ack = packet.first_chunk().copied().map(u64::from_be_bytes);
+                ensure!(
+                    ack.is_some_and(|ack| ack <= offered.load(Ordering::Relaxed)),
+                    "invalid serial peer acknowledgement"
+                );
+            }
             stream.ingest(&packet).await?;
+            #[cfg(feature = "serial-peers")]
+            if packet_limit < MAX_PACKET {
+                super::serial::record_packet(&packet);
+            }
         }
     };
     let write = async {
         let mut offset = None;
         loop {
             let (packet, next) = stream.packet(offset, INTERVAL).await?;
-            send(&mut writer, key, tx, &packet).await?;
-            offset = Some(next);
+            let sent = packet.len().min(packet_limit);
+            let end = next - (packet.len() - sent) as u64;
+            if packet_limit < MAX_PACKET {
+                offered.store(end, Ordering::Relaxed);
+            }
+            send(&mut writer, key, tx, &packet[..sent]).await?;
+            offset = Some(end);
         }
     };
     tokio::select! {

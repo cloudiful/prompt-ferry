@@ -15,7 +15,7 @@ pub(super) const PREFIX: &[u8] = b"\xffpf64-advisory-v1\0";
 const LIMIT: usize = 16 * 1024;
 
 pub(super) struct Edge {
-    configured_transport: crate::config::PeerTransport,
+    configured_transport: Option<crate::config::PeerTransport>,
     pub(super) metrics: Arc<PeerMetrics>,
     machine: Option<NodeMachine>,
     version: Option<String>,
@@ -38,10 +38,12 @@ fn version_ok(v: &str) -> bool {
 }
 
 impl Edge {
-    pub(super) fn new(hello: &Hello) -> Self {
+    pub(super) fn new(hello: &Hello, transport: &super::LinkTransport) -> Self {
+        let metrics = Arc::new(PeerMetrics::new(Vec::new()));
+        transport.attach(&metrics);
         Self {
-            configured_transport: hello.transport,
-            metrics: Arc::new(PeerMetrics::new(Vec::new())),
+            configured_transport: transport.configured(hello),
+            metrics,
             machine: hello.machine.clone(),
             version: version_ok(&hello.runtime_version).then(|| hello.runtime_version.clone()),
             relayed: None,
@@ -59,13 +61,13 @@ impl Edge {
             self.relayed = Some(sample);
         }
     }
-    fn sample(&self, transport: Option<&'static str>, generation: u64) -> NodeLinkSample {
+    fn sample(&self, generation: u64) -> NodeLinkSample {
         let mut h = NodePeerHealth::default();
         self.metrics.measure(&mut h);
         NodeLinkSample {
             runtime_version: self.version.clone(),
-            transport: transport.map(str::to_owned),
-            configured_transport: Some(self.configured_transport),
+            transport: h.transport,
+            configured_transport: self.configured_transport,
             frames_in: h.frames_in,
             frames_out: h.frames_out,
             bytes_in: h.bytes_in,
@@ -207,12 +209,9 @@ impl Sender {
             .iter()
             .filter_map(|(id, slot)| {
                 let edge = slot.neighbor.as_ref()?;
-                slot.token.is_live().then_some((
-                    slot.generation,
-                    id.as_uuid(),
-                    edge,
-                    &slot.transport,
-                ))
+                slot.token
+                    .is_live()
+                    .then_some((slot.generation, id.as_uuid(), edge))
             })
             .collect();
         live.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
@@ -232,8 +231,8 @@ impl Sender {
         };
         let mut neighbors = Vec::new();
         let routing_view = self.context.hub().and_then(|hub| hub.routing_view());
-        for (generation, id, edge, transport) in live {
-            let mut sample = edge.sample(transport.as_ref().and_then(|t| t.snapshot()), generation);
+        for (generation, id, edge) in live {
+            let mut sample = edge.sample(generation);
             let node = crate::worker::runtime::node::identity::NodeId::from_uuid(id);
             let own_view = routing_view.as_ref().is_some_and(|view| {
                 view.eligible.contains(&(node, generation))
@@ -358,8 +357,14 @@ impl Receiver {
                 }
                 sample.runtime_version = sample.runtime_version.filter(|v| version_ok(v));
                 sample.transport = sample.transport.filter(|v| {
-                    matches!(v.as_str(), "websocket" | "http_polling" | "reconnecting")
+                    matches!(
+                        v.as_str(),
+                        "websocket" | "http_polling" | "reconnecting" | "serial"
+                    )
                 });
+                if sample.transport.as_deref() == Some("serial") {
+                    sample.configured_transport = None;
+                }
                 links.push(NodeReportedLink {
                     node_id,
                     machine: labels.get(&node_id).cloned(),

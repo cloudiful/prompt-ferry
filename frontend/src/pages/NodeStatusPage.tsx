@@ -105,6 +105,8 @@ function useFormats() {
     switch (l.sample?.transport) {
       case 'websocket':
         return 'WebSocket'
+      case 'serial':
+        return t('nodeSerial')
       case 'http_polling':
         return t('nodePolling')
       case 'reconnecting':
@@ -115,7 +117,9 @@ function useFormats() {
   }
   function rtt(l: Link) {
     return l.state === 'current' &&
-      ['websocket', 'http_polling'].includes(l.sample?.transport ?? '')
+      ['websocket', 'http_polling', 'serial'].includes(
+        l.sample?.transport ?? '',
+      )
       ? ms(l.sample?.rtt_ms)
       : '—'
   }
@@ -220,15 +224,17 @@ function Metrics({ link }: { link: Link }) {
   const directQueue = link.to.has_database && !link.observed
   return (
     <>
-      <Fact label={t('nodeConfiguredTransport')}>
-        {h?.configured_transport === 'auto'
-          ? t('nodeAuto')
-          : h?.configured_transport === 'websocket'
-            ? 'WebSocket'
-            : h?.configured_transport === 'http_polling'
-              ? t('nodePolling')
-              : t('nodeUnknown')}
-      </Fact>
+      {h?.transport !== 'serial' && (
+        <Fact label={t('nodeConfiguredTransport')}>
+          {h?.configured_transport === 'auto'
+            ? t('nodeAuto')
+            : h?.configured_transport === 'websocket'
+              ? 'WebSocket'
+              : h?.configured_transport === 'http_polling'
+                ? t('nodePolling')
+                : t('nodeUnknown')}
+        </Fact>
+      )}
       <Fact label={t('nodeTransport')}>
         {h?.transport === 'http_polling' && h.configured_transport === 'auto'
           ? t('nodePollingFallback')
@@ -552,7 +558,8 @@ export function Pipeline(props: Props & { now: number; expired: boolean }) {
     if (l.state !== 'current') return History
     if (h?.transport === 'reconnecting') return RefreshCw
     if (h?.transport === 'http_polling') return Repeat2
-    if (h?.transport === 'websocket') return Activity
+    if (h?.transport === 'websocket' || h?.transport === 'serial')
+      return Activity
     return CircleHelp
   }
   function edgeColor(l: Link) {

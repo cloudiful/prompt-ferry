@@ -12,7 +12,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "serial-peers")]
+use super::serial::spawn_writer;
 use anyhow::anyhow;
+#[cfg(not(feature = "serial-peers"))]
+use tokio::spawn as spawn_writer;
 use tokio::sync::watch;
 use tracing::{debug, warn};
 
@@ -131,11 +135,6 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
             .map(|(_, _, metrics)| metrics.clone())
     });
     if let Some(metrics) = &metrics {
-        if let Some(transport) = reader.transport() {
-            let _ = metrics
-                .transport
-                .set(Box::new(move || transport.snapshot()));
-        }
         let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
         metrics.set_live(true);
         metrics.reset_starts();
@@ -148,7 +147,7 @@ pub(crate) async fn run_db_peer_session<R: PeerReader + Send, W: PeerWriter + Se
     // but they never wait behind it.
     let (route_tx, route_rx) = envelope_channel();
     let mut writer_task =
-        tokio::spawn(async move { write_link_to_peer(writer, link_receiver, route_rx).await });
+        spawn_writer(async move { write_link_to_peer(writer, link_receiver, route_rx).await });
 
     let pump = ExecutorPump::new(
         context.config.clone(),
@@ -309,20 +308,65 @@ impl<W: PeerWriter + Send> PeerWriter for MeasuredWriter<W> {
     }
 }
 
-#[derive(Default)]
 struct PingSample {
     started: Option<std::time::Instant>,
     pending: usize,
+    serial_ttl: Option<Duration>,
 }
 
 impl PingSample {
+    fn new(_timeout: Duration) -> Self {
+        Self {
+            started: None,
+            pending: 0,
+            #[cfg(feature = "serial-peers")]
+            serial_ttl: super::serial::is_active().then(|| heartbeat_interval(_timeout) * 2),
+            #[cfg(not(feature = "serial-peers"))]
+            serial_ttl: None,
+        }
+    }
+
+    async fn send<E>(
+        &mut self,
+        deadline: tokio::time::Instant,
+        send: impl Future<Output = Result<(), E>>,
+    ) -> bool {
+        if let Some(ttl) = self.serial_ttl {
+            if self.started.is_some_and(|at| at.elapsed() < ttl) {
+                return true;
+            }
+            self.started = None;
+            self.pending = 0;
+            return match futures::FutureExt::now_or_never(send) {
+                Some(Ok(())) => {
+                    self.enqueue();
+                    true
+                }
+                Some(Err(_)) => false,
+                None => true,
+            };
+        }
+        if tokio::time::timeout_at(deadline, send)
+            .await
+            .is_ok_and(|r| r.is_ok())
+        {
+            self.enqueue();
+            true
+        } else {
+            false
+        }
+    }
+
     fn enqueue(&mut self) {
         self.started = (self.pending == 0).then(std::time::Instant::now);
         self.pending = self.pending.saturating_add(1);
     }
     fn pong(&mut self) -> Option<Duration> {
         self.pending = self.pending.saturating_sub(1);
-        self.started.take().map(|t| t.elapsed())
+        self.started
+            .take()
+            .map(|t| t.elapsed())
+            .filter(|elapsed| self.serial_ttl.is_none_or(|ttl| *elapsed < ttl))
     }
 }
 
@@ -339,7 +383,7 @@ async fn run_db_frame_loop<R: PeerReader>(
     metrics: Option<&PeerMetrics>,
     route_tx: &EnvelopeSender,
 ) -> anyhow::Result<()> {
-    let mut ping = PingSample::default();
+    let mut ping = PingSample::new(timeout);
     let mut heartbeat = Heartbeat::new(timeout);
     let mut deadline = tokio::time::Instant::now() + timeout;
     // The database node is the end of every path, so it only checks the
@@ -349,12 +393,16 @@ async fn run_db_frame_loop<R: PeerReader>(
         let frame = tokio::select! {
             biased;
             _ = tokio::time::sleep_until(deadline) => {
+                #[cfg(feature = "serial-peers")]
+                if let Some(next) = super::serial::deadline(timeout, false) {
+                    deadline = next;
+                    continue;
+                }
                 warn!("the peer heartbeat timed out; the link is closed");
                 break;
             }
             _ = heartbeat.tick() => {
-                ping.enqueue();
-                if !matches!(tokio::time::timeout_at(deadline, out_tx.send(BridgeMessage::Ping)).await, Ok(Ok(()))) {
+                if !ping.send(deadline, out_tx.send(BridgeMessage::Ping)).await {
                     warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
@@ -484,7 +532,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
 ) -> anyhow::Result<()> {
     let (out_tx, out_rx) = envelope_channel();
     out_rx.observe_writer(token.peer(), token.generation());
-    let mut ping = PingSample::default();
+    let mut ping = PingSample::new(heartbeat_timeout);
     if let Some(metrics) = &metrics {
         let _ = metrics.queue.set(Box::new(out_tx.queue_gauge()));
         let _ = metrics.dispatched.set(Box::new(out_tx.dispatched_gauge()));
@@ -509,7 +557,7 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
         return Ok(());
     }
     let mut writer_task =
-        tokio::spawn(async move { write_envelopes_to_peer(writer, out_rx).await });
+        spawn_writer(async move { write_envelopes_to_peer(writer, out_rx).await });
 
     let mut writer_finished = false;
     let result = tokio::select! {
@@ -527,21 +575,19 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
         let frame = tokio::select! {
             biased;
             _ = tokio::time::sleep_until(deadline) => {
+                #[cfg(feature = "serial-peers")]
+                if let Some(next) = super::serial::deadline(heartbeat_timeout, false) {
+                    deadline = next;
+                    continue;
+                }
                 warn!("the peer heartbeat timed out; the link is closed");
                 break;
             }
             _ = heartbeat.tick() => {
-                if !matches!(
-                    tokio::time::timeout_at(
-                        deadline,
-                        out_tx.send(PeerEnvelope::bridge(BridgeMessage::Ping))
-                    ).await,
-                    Ok(Ok(()))
-                ) {
+                if !ping.send(deadline, out_tx.send(PeerEnvelope::bridge(BridgeMessage::Ping))).await {
                     warn!("peer heartbeat enqueue failed or timed out");
                     break;
                 }
-                ping.enqueue();
                 if let Some(sender) = &mut advisory { sender.tick(&out_tx); }
                 continue;
             }
@@ -604,7 +650,13 @@ pub(crate) async fn run_node_peer_session<R: PeerReader + Send, W: PeerWriter + 
                     };
                     match message {
                         BridgeMessage::Ping => {
-                            let _ = out_tx.send(PeerEnvelope::bridge(BridgeMessage::Pong)).await;
+                            let pong = PeerEnvelope::bridge(BridgeMessage::Pong);
+                            #[cfg(feature = "serial-peers")]
+                            if super::serial::is_active() {
+                                let _ = out_tx.try_send(pong);
+                                return true;
+                            }
+                            let _ = out_tx.send(pong).await;
                         }
                         BridgeMessage::Pong => {
                             if let Some(duration) = ping.pong() {
