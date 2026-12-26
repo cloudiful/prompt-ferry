@@ -143,9 +143,9 @@ function status(a: PublicAccount, t: Translate) {
 
 type Props = {
   admin: boolean
+  owned: ReadonlySet<string>
   accounts: PublicAccount[]
-  emptyLabel: string
-  loading: boolean
+  userId: number
   busy: boolean
   onAction: (
     action: AccountAction,
@@ -155,9 +155,9 @@ type Props = {
 }
 export function AccountTable({
   admin,
+  owned,
   accounts,
-  emptyLabel,
-  loading,
+  userId,
   busy,
   onAction,
 }: Props) {
@@ -182,14 +182,17 @@ export function AccountTable({
         )}
       </Item>
     )
-    return admin ? (
-      command(a.admin_disabled ? 'poolAllow' : 'poolBlock')
-    ) : (
+    return (
       <>
-        {command('edit', blocked)}
-        {a.plan === 'chatgpt_subscription' && command('poolLogin', blocked)}
-        {a.enabled ? command('poolPause') : command('poolResume', blocked)}
-        {command('poolRemove')}
+        {owned.has(a.account_id) && (
+          <>
+            {command('edit', blocked)}
+            {a.plan === 'chatgpt_subscription' && command('poolLogin', blocked)}
+            {a.enabled ? command('poolPause') : command('poolResume', blocked)}
+            {command('poolRemove')}
+          </>
+        )}
+        {admin && command(a.admin_disabled ? 'poolAllow' : 'poolBlock')}
       </>
     )
   }
@@ -234,7 +237,8 @@ export function AccountTable({
     return (
       <div className="flex flex-wrap items-baseline gap-x-2">
         <strong className="break-all">{a.label}</strong>
-        {!admin && (
+        {admin && a.owner_user_id === userId && <span>{t('poolMine')}</span>}
+        {owned.has(a.account_id) && (
           <span className="text-xs text-muted-foreground">
             #{a.account_id.slice(0, 8)}
           </span>
@@ -257,11 +261,6 @@ export function AccountTable({
     })
   columns.push(
     {
-      id: 'destination',
-      header: t('poolDestination'),
-      cell: ({ row }) => destination(row.original, t),
-    },
-    {
       id: 'scope',
       header: t('poolScope'),
       cell: ({ row }) => t(scopeLabels[row.original.sharing_scope]),
@@ -272,11 +271,16 @@ export function AccountTable({
       cell: ({ row }) => status(row.original, t),
     },
   )
-  if (!admin)
+  if (accounts.some((a) => owned.has(a.account_id)))
     columns.push({
       id: 'earnings',
       header: t('contributionIncome'),
-      cell: ({ row }) => <Earnings data={row.original.earnings} compact />,
+      cell: ({ row }) =>
+        owned.has(row.original.account_id) ? (
+          <Earnings data={row.original.earnings} compact />
+        ) : (
+          '—'
+        ),
     })
   columns.push({
     id: 'actions',
@@ -285,11 +289,9 @@ export function AccountTable({
   })
   return (
     <DataTable
-      label={t(admin ? 'poolContributions' : 'upstreamAccounts')}
-      emptyLabel={emptyLabel}
+      label={t(admin ? 'poolContributions' : 'myAccounts')}
       columns={columns}
       data={accounts}
-      loading={loading}
       busy={busy}
       getRowId={(a) => a.account_id}
       wrapRow={wrap}
@@ -306,11 +308,11 @@ export function AccountTable({
                 {t('poolOwner')}: {a.owner_username}
               </div>
             )}
-            <div className="text-muted-foreground">{destination(a, t)}</div>
+
             <div>
               {t(scopeLabels[a.sharing_scope])} · {status(a, t)}
             </div>
-            {!admin && <Earnings data={a.earnings} compact />}
+            {owned.has(a.account_id) && <Earnings data={a.earnings} compact />}
           </div>,
         )
       }

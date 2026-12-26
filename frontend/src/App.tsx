@@ -1,5 +1,11 @@
 import { useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router'
 import { LoginPage } from '@/pages/LoginPage'
 import { ConsentPage } from '@/pages/ConsentPage'
 import { SetupPage } from '@/pages/SetupPage'
@@ -28,6 +34,13 @@ import { LocaleProvider } from '@/lib/i18n'
 import { NotifierProvider } from '@/lib/notifier'
 import { QueryClientProvider } from '@tanstack/react-query'
 
+function LegacyPools() {
+  const { search, hash } = useLocation()
+  return (
+    <Navigate replace to={{ pathname: '/endpoints/accounts', search, hash }} />
+  )
+}
+
 function AppRouteElement({ route }: { route: AppRoute }) {
   switch (route.id) {
     case 'R-API-KEYS':
@@ -51,13 +64,7 @@ function AppRouteElement({ route }: { route: AppRoute }) {
     case 'R-ENDPOINTS-UPSTREAMS':
       return <EndpointsPage />
     case 'R-PUBLIC-ACCOUNTS':
-      return <PublicAccountsPage key="mine" admin={false} />
-    case 'R-ACCOUNT-POOLS':
-      return (
-        <AdminGuard>
-          <PublicAccountsPage key="admin" admin />
-        </AdminGuard>
-      )
+      return <PublicAccountsPage />
     case 'R-ENDPOINTS-ROUTES':
       return <ModelRoutesPage />
     case 'R-MCP':
@@ -148,6 +155,10 @@ export default function App() {
                         <Navigate replace to="/nodes" />
                       </AdminGuard>
                     }
+                  />
+                  <Route
+                    path="/endpoints/account-pools"
+                    element={<LegacyPools />}
                   />
                   {appRoutes.map((route) => (
                     <Route
