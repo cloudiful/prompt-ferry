@@ -140,7 +140,7 @@ fn reconnect_delay(attempt: u32) -> Duration {
     capped.saturating_add(Duration::from_millis(jitter))
 }
 
-fn next_retry(attempt: u32, active: Duration) -> (u32, Duration) {
+pub(super) fn next_retry(attempt: u32, active: Duration) -> (u32, Duration) {
     if active >= Duration::from_secs(60) {
         (
             0,

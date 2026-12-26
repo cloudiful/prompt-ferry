@@ -55,12 +55,19 @@ pub(crate) const PEER_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) async fn peer_write(
     write: impl Future<Output = anyhow::Result<()>>,
 ) -> anyhow::Result<()> {
-    tokio::time::timeout(Duration::from_secs(60), write)
-        .await
-        .unwrap_or_else(|_| {
-            tracing::warn!("peer write stalled for 60 seconds; closing link");
-            Err(anyhow::anyhow!("peer write stalled"))
-        })
+    let timeout = Duration::from_secs(60);
+    tokio::pin!(write);
+    if let Ok(result) = tokio::time::timeout(timeout, &mut write).await {
+        return result;
+    }
+    #[cfg(feature = "serial-peers")]
+    while let Some(next) = super::serial::deadline(timeout, true) {
+        if let Ok(result) = tokio::time::timeout_at(next, &mut write).await {
+            return result;
+        }
+    }
+    tracing::warn!("peer write stalled for 60 seconds; closing link");
+    Err(anyhow::anyhow!("peer write stalled"))
 }
 
 /// How many requests a node forwards at the same time.

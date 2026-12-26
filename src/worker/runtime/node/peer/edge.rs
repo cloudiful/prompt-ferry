@@ -129,6 +129,15 @@ pub(crate) async fn run_edge_node(config: NodeConfig, node_id: NodeId) -> anyhow
         }));
     }
 
+    #[cfg(feature = "serial-peers")]
+    for serial in config.serial_peers {
+        dial_tasks.push(tokio::spawn(Box::pin(super::run_serial_peer(
+            context.clone(),
+            serial,
+            peer_shutdown_rx.clone(),
+        ))));
+    }
+
     let signal_tx = shutdown_tx.clone();
     let signal_task = tokio::spawn(async move {
         wait_for_shutdown_signal().await;

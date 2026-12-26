@@ -573,6 +573,15 @@ impl NodeDbRuntime {
             }));
         }
 
+        #[cfg(feature = "serial-peers")]
+        for serial in self.config.serial_peers {
+            peer_tasks.push(tokio::spawn(Box::pin(peer::run_serial_peer(
+                peer_context.clone(),
+                serial,
+                peer_shutdown_rx.clone(),
+            ))));
+        }
+
         // The gate watcher owns a dedicated control connection that holds no
         // shared application barrier. A node that may no longer serve stops
         // instead of keeping the listener open next to an incompatible
@@ -1039,7 +1048,7 @@ pub async fn run_node(config: NodeConfig, stop_old_ack: bool) -> anyhow::Result<
     if config.database_url.trim().is_empty() {
         return peer::run_edge_node(config, node_id).await;
     }
-    Box::pin(serve_node(config, node_id.as_uuid(), stop_old_ack)).await
+    serve_node(config, node_id.as_uuid(), stop_old_ack).await
 }
 
 /// Serve a database node until it is asked to stop.
@@ -1052,9 +1061,7 @@ pub async fn serve_node(
     node_id: Uuid,
     stop_old_ack: bool,
 ) -> anyhow::Result<()> {
-    NodeDbRuntime::new(config, node_id, stop_old_ack)
-        .serve()
-        .await
+    Box::pin(NodeDbRuntime::new(config, node_id, stop_old_ack).serve()).await
 }
 
 #[cfg(test)]

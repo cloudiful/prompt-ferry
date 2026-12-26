@@ -1,6 +1,7 @@
 mod enums;
 mod node;
 mod relay;
+mod serial;
 mod worker;
 
 pub use enums::{
@@ -13,4 +14,5 @@ pub use node::{
     validate_peer_client_material,
 };
 pub use relay::RelayConfig;
+pub use serial::{SerialPeerConfig, SerialPeerRole};
 pub use worker::{WorkerConfig, normalize_relay_url};

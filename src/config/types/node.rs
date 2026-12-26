@@ -64,6 +64,12 @@ pub struct NodeConfig {
     /// PostgreSQL URL. An empty value means this node runs without a database.
     pub database_url: String,
     pub peers: Vec<PeerConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(feature = "serial-peers"),
+        serde(deserialize_with = "super::serial::reject_disabled")
+    )]
+    pub serial_peers: Vec<super::SerialPeerConfig>,
     pub tls_mode: NodeTlsMode,
     pub tls_cert: String,
     pub tls_key: String,
@@ -102,6 +108,7 @@ impl Default for NodeConfig {
             master_secret: None,
             database_url: String::new(),
             peers: Vec::new(),
+            serial_peers: Vec::new(),
             tls_mode: NodeTlsMode::Off,
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -149,6 +156,7 @@ impl NodeConfig {
                 return Err(NodeConfigError::MissingTlsClientCa);
             }
         }
+        super::serial::validate(&self.serial_peers, self.tls_mode)?;
         for peer in &self.peers {
             parse_peer_url(&peer.url)?;
         }
@@ -344,6 +352,7 @@ pub enum NodeConfigError {
     InvalidMasterSecret,
     MissingMasterSecret,
     InvalidPeerUrl,
+    InvalidSerialPeers(&'static str),
     InvalidDatabaseUrl,
     MissingTlsCertificate,
     MissingTlsKey,
@@ -361,6 +370,7 @@ impl fmt::Display for NodeConfigError {
             Self::InvalidPeerUrl => {
                 "peer URL must be an absolute ws/wss URL with a host and no credentials, query, or fragment"
             }
+            Self::InvalidSerialPeers(message) => message,
             Self::InvalidDatabaseUrl => "database URL must be a PostgreSQL URL",
             Self::MissingTlsCertificate => "TLS mode requires a tls_cert path",
             Self::MissingTlsKey => "TLS mode requires a tls_key path",

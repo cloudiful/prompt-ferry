@@ -27,6 +27,7 @@ path = "src/bin/export-openapi.rs"
 
 [features]
 default = ["embedded-frontend"]
+serial-peers = ["peerweave/serial"]
 embedded-frontend = ["dep:include_dir", "dep:prompt-ferry-web-assets"]
 
 [package.metadata.native-release]

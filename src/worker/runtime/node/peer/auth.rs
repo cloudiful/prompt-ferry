@@ -42,6 +42,8 @@ use super::handshake::{Hello, canonical_confirmation, canonical_transcript};
 /// authentication exchange.
 pub const MAX_AUTH_BYTES: usize = 16 * 1024;
 
+pub(super) const SERIAL_DOMAIN: &str = "pf64-serial-v1:";
+
 /// How long a challenge ticket stays valid.
 pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 
@@ -420,6 +422,9 @@ fn check_ticket_times(ticket: &Ticket, now: i64) -> anyhow::Result<()> {
 /// linked: such a link carries the traffic of a node that has no route of
 /// its own.
 fn check_hello(remote: &Hello, local: &Hello) -> anyhow::Result<()> {
+    if remote.challenge.starts_with(SERIAL_DOMAIN) != local.challenge.starts_with(SERIAL_DOMAIN) {
+        anyhow::bail!("the peer challenge belongs to another transport");
+    }
     if remote.node_id == local.node_id {
         anyhow::bail!("the peer claims the identity of this node");
     }

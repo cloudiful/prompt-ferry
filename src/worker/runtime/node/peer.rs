@@ -16,6 +16,10 @@ mod ownership;
 mod poll;
 mod route;
 mod security;
+#[cfg(feature = "serial-peers")]
+mod serial;
+#[cfg(feature = "serial-peers")]
+pub(crate) use serial::run_serial_peer;
 mod session;
 mod socket;
 use peerweave::stream;
@@ -221,9 +225,37 @@ impl NodeIdentity {
     }
 }
 
+enum LinkTransport {
+    Stream(Option<Arc<stream::Transport>>),
+    #[cfg(feature = "serial-peers")]
+    Serial,
+}
+
+impl LinkTransport {
+    fn configured(&self, hello: &Hello) -> Option<crate::config::PeerTransport> {
+        match self {
+            Self::Stream(_) => Some(hello.transport),
+            #[cfg(feature = "serial-peers")]
+            Self::Serial => None,
+        }
+    }
+
+    fn attach(&self, metrics: &crate::worker_admin_state::PeerMetrics) {
+        let gauge: Box<dyn Fn() -> Option<&'static str> + Send + Sync> = match self {
+            Self::Stream(Some(transport)) => {
+                let transport = transport.clone();
+                Box::new(move || transport.snapshot())
+            }
+            Self::Stream(None) => return,
+            #[cfg(feature = "serial-peers")]
+            Self::Serial => Box::new(|| Some("serial")),
+        };
+        let _ = metrics.transport.set(gauge);
+    }
+}
+
 /// The links this node owns, one per peer.
 struct LinkSlot {
-    transport: Option<Arc<stream::Transport>>,
     neighbor: Option<advisory::Edge>,
     /// The generation of the link.
     generation: u64,
@@ -428,7 +460,7 @@ impl PeerLinkContext {
         &self,
         hello: &Hello,
         outbound: bool,
-        transport: Option<Arc<stream::Transport>>,
+        transport: LinkTransport,
         neighbor: Option<advisory::Edge>,
     ) -> anyhow::Result<(u64, oneshot::Receiver<()>, admission::AdmissionToken)> {
         let remote = NodeId::from_uuid(hello.node_id);
@@ -465,7 +497,6 @@ impl PeerLinkContext {
         links.insert(
             remote,
             LinkSlot {
-                transport,
                 neighbor,
                 generation,
                 stop: Some(stop),
@@ -476,7 +507,7 @@ impl PeerLinkContext {
             && let Some(status) = &database.admin_state.node_status
         {
             let mut state = status.lock().unwrap_or_else(|e| e.into_inner());
-            state.admit(
+            let metrics = state.admit(
                 generation,
                 crate::worker_admin_types::NodePeerSummary {
                     machine: hello.machine.clone(),
@@ -486,11 +517,12 @@ impl PeerLinkContext {
                     protocol_version: hello.protocol_version.to_string(),
                     connected_at: Some(chrono::Utc::now()),
                     health: crate::worker_admin_types::NodePeerHealth {
-                        configured_transport: Some(hello.transport),
+                        configured_transport: transport.configured(hello),
                         ..Default::default()
                     },
                 },
             );
+            transport.attach(&metrics);
         }
         self.active.fetch_add(1, Ordering::Release);
         Ok((generation, receiver, token))
@@ -544,12 +576,55 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
     outbound: bool,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> anyhow::Result<()> {
+    let transport = LinkTransport::Stream(reader.transport());
+    run_established_link(
+        context,
+        reader,
+        writer,
+        remote_hello,
+        outbound,
+        permit,
+        transport,
+    )
+    .await
+}
+
+#[cfg(feature = "serial-peers")]
+async fn run_serial_link<R: PeerReader + Send, W: PeerWriter + Send + 'static>(
+    context: &Arc<PeerLinkContext>,
+    reader: R,
+    writer: W,
+    remote_hello: Hello,
+    outbound: bool,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> anyhow::Result<()> {
+    run_established_link(
+        context,
+        reader,
+        writer,
+        remote_hello,
+        outbound,
+        permit,
+        LinkTransport::Serial,
+    )
+    .await
+}
+
+async fn run_established_link<R: PeerReader + Send, W: PeerWriter + Send + 'static>(
+    context: &Arc<PeerLinkContext>,
+    reader: R,
+    writer: W,
+    remote_hello: Hello,
+    outbound: bool,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    transport: LinkTransport,
+) -> anyhow::Result<()> {
     let remote = NodeId::from_uuid(remote_hello.node_id);
     let edge = (matches!(context.role, PeerRoleContext::Edge(_)) && !remote_hello.has_database)
-        .then(|| advisory::Edge::new(&remote_hello));
+        .then(|| advisory::Edge::new(&remote_hello, &transport));
     let metrics = edge.as_ref().map(|edge| edge.metrics.clone());
     let (generation, stop, token) = context
-        .admit(&remote_hello, outbound, reader.transport(), edge)
+        .admit(&remote_hello, outbound, transport, edge)
         .await?;
     drop(permit);
     let outcome = match &context.role {
@@ -562,7 +637,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
                     remote.as_uuid(),
                 )
             });
-            run_db_peer_session(
+            Box::pin(run_db_peer_session(
                 receiver,
                 reader,
                 writer,
@@ -570,7 +645,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
                 remote,
                 generation,
                 stop,
-            )
+            ))
             .await
         }
         PeerRoleContext::Edge(_) => {
@@ -581,7 +656,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
             let sender = remote_hello
                 .advisory_session
                 .map(|session| advisory::Sender::new(context.clone(), session, remote));
-            run_node_peer_session(
+            Box::pin(run_node_peer_session(
                 sender,
                 metrics,
                 reader,
@@ -590,7 +665,7 @@ pub(crate) async fn run_link<R: PeerReader + Send, W: PeerWriter + Send + 'stati
                 token,
                 context.heartbeat_timeout,
                 stop,
-            )
+            ))
             .await
         }
     };

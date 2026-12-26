@@ -351,7 +351,7 @@ impl PeerMetrics {
 }
 
 impl NodeStatusState {
-    pub(crate) fn admit(&mut self, generation: u64, mut peer: NodePeerSummary) {
+    pub(crate) fn admit(&mut self, generation: u64, mut peer: NodePeerSummary) -> Arc<PeerMetrics> {
         let mut origins = vec![];
         if let Some((_, previous, old)) = self.peers.remove(&peer.node_id) {
             let previous = old.snapshot(previous);
@@ -370,10 +370,10 @@ impl NodeStatusState {
             peer.health.reconnect_gap_ms = Some(millis(ended.elapsed()));
             origins = previous.health.indirect_origins;
         }
-        self.peers.insert(
-            peer.node_id,
-            (generation, peer, Arc::new(PeerMetrics::new(origins))),
-        );
+        let metrics = Arc::new(PeerMetrics::new(origins));
+        self.peers
+            .insert(peer.node_id, (generation, peer, metrics.clone()));
+        metrics
     }
     pub(crate) fn release(&mut self, id: uuid::Uuid, generation: u64) {
         if self
