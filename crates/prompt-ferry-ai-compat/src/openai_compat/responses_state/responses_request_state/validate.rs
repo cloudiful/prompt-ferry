@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn validate_raw_compact_request_body(body: &[u8]) -> Result<(), CompatError> {
+pub(super) fn parse_raw_compact_request_body(body: &[u8]) -> Result<Value, CompatError> {
     let value: Value = serde_json::from_slice(body).map_err(|e| {
         CompatError::new(
             StatusCode::BAD_REQUEST,
@@ -41,7 +41,7 @@ pub(super) fn validate_raw_compact_request_body(body: &[u8]) -> Result<(), Compa
             "compact with previous_response_id/conversation is not supported in stateless ferry; send full input array",
         ));
     }
-    Ok(())
+    Ok(value)
 }
 
 pub(super) fn validate_raw_responses_passthrough(items: &[Value]) -> Result<(), CompatError> {

@@ -157,13 +157,14 @@ pub(crate) fn reasoning_item_with_status(reasoning_id: &str, text: &str, status:
 }
 
 pub(crate) fn function_call_item(
+    item_id: &str,
     call_id: &str,
     name: &str,
     arguments: &str,
     status: &str,
 ) -> Value {
     json!({
-        "id": call_id,
+        "id": item_id,
         "type": "function_call",
         "status": status,
         "call_id": call_id,
@@ -215,6 +216,7 @@ pub(crate) fn chat_output_items_from_message(message: &Value) -> Result<Vec<Valu
         }
         tool_call.arguments = arguments;
         items.push(function_call_item(
+            &generate_function_call_item_id(),
             &tool_call.call_id,
             &tool_call.name,
             &tool_call.arguments,

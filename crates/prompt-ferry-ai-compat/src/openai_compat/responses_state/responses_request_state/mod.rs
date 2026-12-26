@@ -11,7 +11,7 @@ pub(crate) struct NormalizedResponsesRequest {
     pub(crate) items: Vec<Value>,
 }
 
-pub(crate) fn raw_responses_input_items_from_body(body: &[u8]) -> Result<Vec<Value>, CompatError> {
+fn parse_raw_responses_request_body(body: &[u8]) -> Result<Value, CompatError> {
     let value = serde_json::from_slice::<Value>(body).map_err(|_| {
         CompatError::new(
             StatusCode::BAD_REQUEST,
@@ -19,23 +19,77 @@ pub(crate) fn raw_responses_input_items_from_body(body: &[u8]) -> Result<Vec<Val
             "request body must be valid JSON",
         )
     })?;
-    let object = value.as_object().cloned().ok_or_else(|| {
+    let object = value.as_object().ok_or_else(|| {
         CompatError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "responses request must be a JSON object",
         )
     })?;
-    input_items_from_object(&object)
+    match object.get("input") {
+        Some(Value::Array(items)) => validate::validate_raw_responses_passthrough(items)?,
+        _ => validate::validate_raw_responses_passthrough(&input_items_from_object(object)?)?,
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+fn raw_responses_input_items_from_body(body: &[u8]) -> Result<Vec<Value>, CompatError> {
+    let value = parse_raw_responses_request_body(body)?;
+    input_items_from_object(value.as_object().unwrap())
 }
 
 pub fn validate_raw_responses_request_body(body: &[u8]) -> Result<(), CompatError> {
-    let items = raw_responses_input_items_from_body(body)?;
-    validate::validate_raw_responses_passthrough(&items)
+    parse_raw_responses_request_body(body).map(drop)
 }
 
 pub fn validate_raw_compact_request_body(body: &[u8]) -> Result<(), CompatError> {
-    validate::validate_raw_compact_request_body(body)
+    validate::parse_raw_compact_request_body(body).map(drop)
+}
+
+pub fn normalize_native_responses_request(
+    body: &[u8],
+    compact: bool,
+) -> Result<Vec<u8>, CompatError> {
+    let mut value = if compact {
+        validate::parse_raw_compact_request_body(body)?
+    } else {
+        parse_raw_responses_request_body(body)?
+    };
+    let items = match value.get_mut("input") {
+        Some(Value::Array(items)) => items.as_mut_slice(),
+        Some(item @ Value::Object(_)) => std::slice::from_mut(item),
+        _ => return Ok(body.to_vec()),
+    };
+    let references: HashSet<_> = items
+        .iter()
+        .filter(|item| {
+            item["type"] == "item_reference"
+                || item
+                    .as_object()
+                    .is_some_and(|obj| obj.len() == 1 && obj.contains_key("id"))
+        })
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut changed = false;
+    for item in items {
+        if item["type"] == "function_call"
+            && let Some(id) = item["id"].as_str()
+            && !id.starts_with("fc_")
+            && !references.contains(id)
+            && ["call_id", "name", "arguments"]
+                .iter()
+                .all(|key| item[*key].as_str().is_some_and(|s| !s.trim().is_empty()))
+            && let Some(object) = item.as_object_mut()
+        {
+            object.remove("id");
+            changed = true;
+        }
+    }
+    if changed {
+        return Ok(serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec()));
+    }
+    Ok(body.to_vec())
 }
 
 impl NormalizedResponsesRequest {

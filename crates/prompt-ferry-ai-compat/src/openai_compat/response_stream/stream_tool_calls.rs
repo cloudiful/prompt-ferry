@@ -27,6 +27,7 @@ impl ChatResponseStreamAdapter {
                 Some((
                     state.output_index,
                     function_call_item(
+                        &state.item_id,
                         &state.call_id,
                         state.name.as_deref().unwrap_or(""),
                         "",
@@ -39,7 +40,12 @@ impl ChatResponseStreamAdapter {
 
             let delta_item = if !delta.arguments.is_empty() {
                 state.arguments.push_str(&delta.arguments);
-                Some((state.call_id.clone(), state.output_index, delta.arguments))
+                Some((
+                    state.item_id.clone(),
+                    state.call_id.clone(),
+                    state.output_index,
+                    delta.arguments,
+                ))
             } else {
                 None
             };
@@ -56,13 +62,13 @@ impl ChatResponseStreamAdapter {
                 }),
             )?;
         }
-        if let Some((call_id, output_index, arguments_delta)) = delta_item {
+        if let Some((item_id, call_id, output_index, arguments_delta)) = delta_item {
             self.push_event(
                 output,
                 json!({
                     "type": "response.function_call_arguments.delta",
                     "response_id": self.current_response_id(),
-                    "item_id": call_id.clone(),
+                    "item_id": item_id,
                     "output_index": output_index,
                     "call_id": call_id,
                     "delta": arguments_delta,
@@ -99,6 +105,7 @@ impl ChatResponseStreamAdapter {
                 }
                 state.arguments = arguments;
                 let event = (
+                    state.item_id.clone(),
                     state.call_id.clone(),
                     state.name.clone().unwrap_or_default(),
                     state.arguments.clone(),
@@ -108,14 +115,14 @@ impl ChatResponseStreamAdapter {
                 Ok(event)
             })
             .collect::<Result<Vec<_>, CompatError>>()?;
-        events.sort_by_key(|(_, _, _, output_index)| *output_index);
-        for (call_id, name, arguments, output_index) in events {
+        events.sort_by_key(|(.., output_index)| *output_index);
+        for (item_id, call_id, name, arguments, output_index) in events {
             self.push_event(
                 output,
                 json!({
                     "type": "response.function_call_arguments.done",
                     "response_id": response_id,
-                    "item_id": call_id,
+                    "item_id": item_id,
                     "output_index": output_index,
                     "call_id": call_id,
                     "name": name,
@@ -128,6 +135,7 @@ impl ChatResponseStreamAdapter {
                     "type": "response.output_item.done",
                     "output_index": output_index,
                     "item": function_call_item(
+                        &item_id,
                         &call_id,
                         &name,
                         &arguments,
@@ -160,6 +168,7 @@ impl ChatResponseStreamAdapter {
             items.push((
                 state.output_index,
                 function_call_item(
+                    &state.item_id,
                     &state.call_id,
                     state.name.as_deref().unwrap_or(""),
                     &state.arguments,

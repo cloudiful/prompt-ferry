@@ -5,8 +5,8 @@ use crate::{
     config::NativeApi,
     openai_compat::{
         CompatError, chat_request_to_responses, normalize_chat_request_for_native,
-        responses_stateless_request_to_chat, validate_raw_compact_request_body,
-        validate_raw_responses_request_body,
+        normalize_native_responses_request, responses_stateless_request_to_chat,
+        validate_raw_compact_request_body,
     },
     redact_upstream::UpstreamRedactionSession,
     usage::upstream_body,
@@ -487,21 +487,14 @@ fn prepare_upstream_request_inner(
             "unsupported_upstream",
             "Anthropic /v1/messages requests require an anthropic-native endpoint",
         )),
-        ("/v1/responses", NativeApi::Responses) => {
-            validate_raw_responses_request_body(request_body)?;
+        ("/v1/responses" | "/v1/responses/compact", NativeApi::Responses) => {
+            let body = normalize_native_responses_request(
+                request_body,
+                request_path == "/v1/responses/compact",
+            )?;
             Ok(PreparedUpstreamRequest {
                 path: request_path.to_string(),
-                body: PreparedRequestBody::PassthroughStream(request_body.to_vec()),
-                response_adapter: ResponseAdapter::Passthrough,
-                upstream_redacted_request_json: None,
-                upstream_restore_session: None,
-            })
-        }
-        ("/v1/responses/compact", NativeApi::Responses) => {
-            validate_raw_compact_request_body(request_body)?;
-            Ok(PreparedUpstreamRequest {
-                path: request_path.to_string(),
-                body: PreparedRequestBody::PassthroughStream(request_body.to_vec()),
+                body: PreparedRequestBody::PassthroughStream(body),
                 response_adapter: ResponseAdapter::Passthrough,
                 upstream_redacted_request_json: None,
                 upstream_restore_session: None,

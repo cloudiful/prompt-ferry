@@ -5,6 +5,7 @@ use super::CompatError;
 
 #[derive(Debug, Clone)]
 pub(crate) struct StreamToolCallState {
+    pub item_id: String,
     pub call_id: String,
     pub name: Option<String>,
     pub arguments: String,
@@ -16,6 +17,7 @@ pub(crate) struct StreamToolCallState {
 impl StreamToolCallState {
     pub fn new(call_id: String, output_index: usize) -> Self {
         Self {
+            item_id: super::response_items::generate_function_call_item_id(),
             call_id,
             name: None,
             arguments: String::new(),

@@ -392,8 +392,10 @@ pub(super) async fn forward_streaming_response(
             route_ctx.route.provider,
             route_ctx.route.native_api,
         );
-    let mut responses_summary_filter = responses_passthrough
-        .then(|| ResponsesReasoningSummarySseFilter::new(announce_minimax_reasoning));
+    let mut responses_summary_filter = responses_passthrough.then(|| {
+        ResponsesReasoningSummarySseFilter::new(announce_minimax_reasoning)
+            .with_client(&request.path, request.request_user_agent.as_deref())
+    });
     let mut sse_restore_filter = upstream_restore_session.as_ref().map(|session| {
         if responses_passthrough {
             SseRestoreFilter::new_responses(session)
