@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use peerweave::fallback::{Policy as Fallback, ProbeCooldown};
 use std::time::Instant;
 
 use axum::http::{HeaderMap, StatusCode};
@@ -14,17 +14,9 @@ pub(super) type Socket = (
 );
 
 use super::super::security::{ACTION, RESUME, SESSION};
-const WINDOW: Duration = Duration::from_secs(120);
-const STABLE: Duration = Duration::from_secs(60);
-const COOLDOWN: [u64; 4] = [300, 900, 1800, 3600];
 
 #[derive(Default)]
-pub(super) struct Policy {
-    failures: VecDeque<Instant>,
-    polling: bool,
-    retried_http: bool,
-    pause: Option<Instant>,
-}
+pub(super) struct Policy(Fallback);
 
 struct Connection<'a> {
     target: &'a PeerTarget,
@@ -61,33 +53,16 @@ fn recoverable(error: &anyhow::Error) -> bool {
 
 impl Policy {
     pub(super) fn remaining_pause(&self) -> Duration {
-        self.pause.map_or(Duration::ZERO, |until| {
-            until.saturating_duration_since(Instant::now())
-        })
+        self.0.remaining_pause()
     }
 
     fn failed(&mut self, target: &PeerTarget, active: Duration) {
-        let now = Instant::now();
-        if active >= STABLE {
-            self.failures.clear();
-            return;
-        }
-        self.failures
-            .retain(|when| now.duration_since(*when) < WINDOW);
-        self.failures.push_back(now);
-        if self.failures.len() > 5 {
-            self.failures.pop_front();
-        }
-        if target.transport == PeerTransport::Auto && self.failures.len() >= 3 {
-            self.failures.clear();
-            self.polling = true;
+        if self
+            .0
+            .websocket_failed(target.transport == PeerTransport::Auto, active)
+        {
             warn!(peer_index = target.index, host = %target.host, port = target.port, "unstable peer websocket; switching to HTTP polling");
         }
-    }
-
-    fn polling_failed(&mut self, active: Option<Duration>) {
-        self.polling = active.is_some_and(|age| !self.retried_http || age >= STABLE);
-        self.retried_http = self.polling;
     }
 
     pub(super) async fn run(
@@ -98,8 +73,9 @@ impl Policy {
         since: Instant,
         shutdown: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<SessionEnd> {
-        let polling = target.transport == PeerTransport::HttpPolling || self.polling;
-        let (stream, reader, writer) = Stream::new();
+        let polling = target.transport == PeerTransport::HttpPolling || self.0.polling();
+        let (stream, reader, writer) =
+            Stream::new(super::super::transport::peer_max_message_bytes());
         let (ready, opened) = oneshot::channel();
         let establishment = async move {
             let client = http_client(tls)?;
@@ -150,13 +126,11 @@ impl Policy {
             Err(error) => Some(error),
         };
         if let Some(error) = error {
+            let active = result.as_ref().ok().map(|end| end.active);
             if let Some(limited) = error.downcast_ref::<poll::RateLimited>() {
-                self.pause = Instant::now().checked_add(limited.retry_after);
-                if self.polling && result.as_ref().is_ok_and(|end| end.active >= STABLE) {
-                    self.retried_http = false;
-                }
-            } else if self.polling {
-                self.polling_failed(result.as_ref().ok().map(|end| end.active));
+                self.0.rate_limited(limited.retry_after, active);
+            } else if self.0.polling() {
+                self.0.polling_failed(active);
             } else if result.is_err() && recoverable(error) && !error.is::<reqwest::Error>() {
                 self.failed(target, Duration::ZERO);
             }
@@ -189,34 +163,34 @@ impl Policy {
                 warn!(peer_index = target.index, host = %target.host, port=target.port, duration_ms=started.elapsed().as_millis() as u64, category=result.as_ref().err().map(peer_error_category), "peer websocket interrupted");
                 self.failed(target, started.elapsed());
             }
-            if self.polling {
+            if self.0.polling() {
                 let mut http = Box::pin(poll::run(
                     &connection.client,
                     target.http_url.as_str(),
                     &connection.key,
                     stream,
                 ));
-                let mut attempt = 0;
-                let mut pause = Duration::ZERO;
+                let mut cooldown = ProbeCooldown::default();
                 loop {
                     let (tx, rx) = oneshot::channel();
+                    let delay = cooldown.delay();
                     let probe = async move {
-                        sleep(Duration::from_secs(COOLDOWN[attempt]).max(pause)).await;
+                        sleep(delay).await;
                         let ((reader, writer), key) = connection.resume(true).await?;
                         socket::drive(reader, writer, stream, &key, true, true, Some(tx)).await
                     };
                     tokio::pin!(probe);
+                    let mut pause = None;
                     tokio::select! {
                         biased;
                         result = &mut http => return result,
                         result = &mut probe => {
-                            pause = result.as_ref().err().and_then(|e| e.downcast_ref::<poll::RateLimited>()).map_or(Duration::ZERO, |limit| limit.retry_after);
+                            pause = Some(result.as_ref().err().and_then(|e| e.downcast_ref::<poll::RateLimited>()).map_or(Duration::ZERO, |limit| limit.retry_after));
                             warn!(peer_index = target.index, host = %target.host, category=result.as_ref().err().map(peer_error_category), "peer websocket probe failed");
                         }
                         promoted = rx => if promoted.is_ok() {
                             drop(http);
-                            self.polling = false;
-                            self.retried_http = false;
+                            self.0.websocket_restored();
                             info!(peer_index = target.index, host = %target.host, "peer websocket restored");
                             let started = Instant::now();
                             let _ = probe.await;
@@ -224,15 +198,10 @@ impl Policy {
                             break;
                         }
                     }
-                    attempt = (attempt + 1).min(COOLDOWN.len() - 1);
+                    cooldown.advance(pause);
                 }
             } else {
-                sleep(if self.failures.is_empty() {
-                    Duration::from_millis(250)
-                } else {
-                    reconnect_delay(self.failures.len() as u32 - 1)
-                })
-                .await;
+                sleep(self.0.resume_delay(reconnect_delay)).await;
                 match connection.resume(false).await {
                     Ok(socket) => current = Some(socket),
                     Err(error) if recoverable(&error) => self.failed(target, Duration::ZERO),

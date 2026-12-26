@@ -2894,6 +2894,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "peerweave"
+version = "0.1.0"
+source = "git+https://github.com/cloudiful/peerweave.git?rev=cfd5ef04ca3435c4511d79b5cf8c7b52cda54e51#cfd5ef04ca3435c4511d79b5cf8c7b52cda54e51"
+dependencies = [
+ "anyhow",
+ "tokio",
+]
+
+[[package]]
 name = "pem"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3211,6 +3220,7 @@ dependencies = [
  "hyper",
  "include_dir",
  "ipnet",
+ "peerweave",
  "prompt-ferry-ai-compat",
  "prompt-ferry-entities",
  "prompt-ferry-redact",
