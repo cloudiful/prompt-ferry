@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { Button } from '@cloudiful/ui/controls'
+import { Badge, Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   DataTable,
@@ -35,12 +35,58 @@ function PublicModel({ model }: { model: AvailableModel }) {
     </div>
   )
 }
-function Routes({ model }: { model: AvailableModel }) {
+
+function Upstream({ model, name }: { model: AvailableModel; name: string }) {
+  const { t } = useLocale()
+  return name === model.id ? (
+    <span className="text-muted-foreground">{t('catalogSameModel')}</span>
+  ) : (
+    <span className="break-all whitespace-normal">{name}</span>
+  )
+}
+
+function Tuning({ model, name }: { model: AvailableModel; name: string }) {
+  const { t } = useLocale()
+  const targets = model.tuning?.filter(
+    (target) => target.upstream_model === name,
+  )
+  if (
+    !targets?.some(
+      (target) =>
+        target.thinking_effort_override ||
+        target.embedding_dimensions_override != null,
+    )
+  ) {
+    return <span className="text-muted-foreground">—</span>
+  }
   return (
-    <div className="break-all whitespace-normal">
-      {model.upstream_models.map((name) => (
-        <div key={name}>{name}</div>
-      ))}
+    <div className="grid gap-1 whitespace-normal">
+      {targets.map((target, index) => {
+        const effort = target.thinking_effort_override
+        const dimensions = target.embedding_dimensions_override
+        return (
+          <div key={index} className="flex flex-wrap items-center gap-1">
+            {index > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {t('catalogOr')}
+              </span>
+            )}
+            {effort && (
+              <Badge tone="info">
+                {t('catalogEffort')}: {effort}
+              </Badge>
+            )}
+            {dimensions != null && (
+              <Badge tone="info">
+                {t('catalogDimensions')}: {dimensions}
+              </Badge>
+            )}
+            {!effort && dimensions == null && (
+              <Badge>{t('catalogInherit')}</Badge>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -98,6 +144,13 @@ export function AvailableModelsPage() {
   }
 
   const models = query.data?.models ?? []
+  const headings = new Map<AvailableModel, string>()
+  models.forEach((model, index) => {
+    const group = model.display_group || null
+    if (index === 0 || group !== (models[index - 1].display_group || null)) {
+      headings.set(model, group ?? t('catalogUngrouped'))
+    }
+  })
 
   const columns = useMemo<
     Array<DataTableColumnDef<AvailableModelsResponse['models'][number]>>
@@ -111,7 +164,16 @@ export function AvailableModelsPage() {
       {
         id: 'routes',
         header: t('bwCandidates'),
-        cell: ({ row }) => <Routes model={row.original} />,
+        cell: ({ row: { original: model } }) => (
+          <Upstream model={model} name={model.upstream_models[0]} />
+        ),
+      },
+      {
+        id: 'tuning',
+        header: t('catalogTuning'),
+        cell: ({ row: { original: model } }) => (
+          <Tuning model={model} name={model.upstream_models[0]} />
+        ),
       },
       {
         id: 'price',
@@ -145,26 +207,71 @@ export function AvailableModelsPage() {
       </HeaderActions>
       <div className="min-w-0">
         <DataTable
-          className="table-fixed"
+          className="min-w-[42rem] table-fixed"
           headerAttributes={({ id }) => ({
-            className: id === 'price' ? 'w-2/5' : undefined,
+            className: id === 'price' ? 'w-1/3' : undefined,
           })}
+          cellAttributes={({ column, row }) => ({
+            rowSpan:
+              column.id === 'id' || column.id === 'price'
+                ? row.original.upstream_models.length
+                : undefined,
+          })}
+          wrapRow={(model, row) => (
+            <>
+              {headings.has(model) && (
+                <tr>
+                  <th
+                    colSpan={columns.length}
+                    className="break-all whitespace-normal text-foreground"
+                  >
+                    <h2>{headings.get(model)}</h2>
+                  </th>
+                </tr>
+              )}
+              {row}
+              {model.upstream_models.slice(1).map((name) => (
+                <tr key={name}>
+                  <td>
+                    <Upstream model={model} name={name} />
+                  </td>
+                  <td>
+                    <Tuning model={model} name={name} />
+                  </td>
+                </tr>
+              ))}
+            </>
+          )}
           columns={columns}
           data={models}
           getRowId={(model) => model.id}
           label={t('availableModels')}
           loading={query.isPending}
           renderCard={(model) => (
-            <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
-              <PublicModel model={model} />
-              <div>
-                <span className="text-xs text-muted-foreground">
-                  {t('bwCandidates')}
-                </span>
-                <Routes model={model} />
-              </div>
-              <Price model={model} />
-            </article>
+            <>
+              {headings.has(model) && (
+                <h2 className="mb-2 break-all font-semibold">
+                  {headings.get(model)}
+                </h2>
+              )}
+              <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
+                <PublicModel model={model} />
+                <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                  <span>{t('bwCandidates')}</span>
+                  <span>{t('catalogTuning')}</span>
+                </div>
+                {model.upstream_models.map((name) => (
+                  <div
+                    className="grid grid-cols-2 items-center gap-2"
+                    key={name}
+                  >
+                    <Upstream model={model} name={name} />
+                    <Tuning model={model} name={name} />
+                  </div>
+                ))}
+                <Price model={model} />
+              </article>
+            </>
           )}
         />
       </div>
