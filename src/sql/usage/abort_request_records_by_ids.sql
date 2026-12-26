@@ -5,6 +5,18 @@ WITH target AS (
       AND request_state IN ('received', 'upstream_processing')
       AND request_id = $1
       AND created_at = $2
+      AND (
+          updated_at < $3
+          OR updated_at <= NOW() - $4::bigint * interval '1 second'
+          OR EXISTS (
+              SELECT 1 FROM request_record_leases
+              WHERE request_id = $1 AND lease_expires_at <= NOW()
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM request_record_leases
+          WHERE request_id = $1 AND lease_expires_at > NOW()
+      )
     FOR UPDATE
 ), cleaned AS (
     DELETE FROM request_record_leases lease

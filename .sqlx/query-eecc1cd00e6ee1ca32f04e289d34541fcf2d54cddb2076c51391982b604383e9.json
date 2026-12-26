@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gate_sessions AS (\n    SELECT CASE WHEN bool_or(l.pid = pg_backend_pid()) AND count(*) = count(a.backend_start)\n                THEN min(a.backend_start) END AS oldest\n    FROM pg_catalog.pg_locks l\n    LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid AND a.datid = l.database\n    WHERE l.locktype = 'advisory' AND l.granted AND l.mode = 'ShareLock'\n      AND l.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())\n      AND l.objsubid = 1 AND ((l.classid::bigint << 32) | l.objid::bigint) = $1\n)\nSELECT greatest(pg_postmaster_start_time(),\n                (SELECT updated_at FROM public.prompt_ferry_node_gate\n                 WHERE id = 1 AND state = 'ready' AND generation > 0),\n                gate_sessions.oldest) AS \"boundary!\"\nFROM gate_sessions\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "boundary!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "eecc1cd00e6ee1ca32f04e289d34541fcf2d54cddb2076c51391982b604383e9"
+}

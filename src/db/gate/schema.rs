@@ -144,38 +144,45 @@ async fn inspect(connection: &mut PgConnection) -> Result<Evidence> {
     let inventory = sqlx::query(include_str!("../../sql/node_gate/schema_inventory.sql"))
         .fetch_one(&mut *connection)
         .await
-        .map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
     let has_migrations_table: bool = inventory
         .try_get("has_migrations_table")
-        .map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
     let has_gate_table: bool = inventory
         .try_get("has_gate_table")
-        .map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
     let request_relations: Vec<String> = inventory
         .try_get("request_relations")
-        .map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
 
     let timescale = sqlx::query(include_str!("../../sql/node_gate/read_timescale.sql"))
         .fetch_one(&mut *connection)
         .await
-        .map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
     let timescale_version: Option<String> = timescale
         .try_get("installed_version")
-        .map_err(|_| read_failure())?;
-    let timescale_license: Option<String> =
-        timescale.try_get("license").map_err(|_| read_failure())?;
+        .map_err(super::startup::driver("schema_read"))?;
+    let timescale_license: Option<String> = timescale
+        .try_get("license")
+        .map_err(super::startup::driver("schema_read"))?;
 
     let hypertables = if timescale_version.is_some() {
         let rows = sqlx::query(include_str!("../../sql/node_gate/read_hypertables.sql"))
             .fetch_all(&mut *connection)
             .await
-            .map_err(|_| read_failure())?;
+            .map_err(super::startup::driver("schema_read"))?;
         rows.into_iter()
             .map(|row| {
                 Ok(Hypertable {
-                    name: row.try_get("hypertable_name").map_err(|_| read_failure())?,
-                    time_column: row.try_get("column_name").map_err(|_| read_failure())?,
-                    daily: row.try_get("is_daily").map_err(|_| read_failure())?,
+                    name: row
+                        .try_get("hypertable_name")
+                        .map_err(super::startup::driver("schema_read"))?,
+                    time_column: row
+                        .try_get("column_name")
+                        .map_err(super::startup::driver("schema_read"))?,
+                    daily: row
+                        .try_get("is_daily")
+                        .map_err(super::startup::driver("schema_read"))?,
                 })
             })
             .collect::<Result<Vec<_>>>()?
@@ -187,13 +194,19 @@ async fn inspect(connection: &mut PgConnection) -> Result<Evidence> {
         let rows = sqlx::query(include_str!("../../sql/node_gate/read_migrations.sql"))
             .fetch_all(&mut *connection)
             .await
-            .map_err(|_| read_failure())?;
+            .map_err(super::startup::driver("schema_read"))?;
         rows.into_iter()
             .map(|row| {
                 Ok(AppliedMigration {
-                    version: row.try_get("version").map_err(|_| read_failure())?,
-                    checksum: row.try_get("checksum").map_err(|_| read_failure())?,
-                    success: row.try_get("success").map_err(|_| read_failure())?,
+                    version: row
+                        .try_get("version")
+                        .map_err(super::startup::driver("schema_read"))?,
+                    checksum: row
+                        .try_get("checksum")
+                        .map_err(super::startup::driver("schema_read"))?,
+                    success: row
+                        .try_get("success")
+                        .map_err(super::startup::driver("schema_read"))?,
                 })
             })
             .collect::<Result<Vec<_>>>()?
@@ -210,10 +223,6 @@ async fn inspect(connection: &mut PgConnection) -> Result<Evidence> {
         timescale_version,
         timescale_license,
     })
-}
-
-fn read_failure() -> anyhow::Error {
-    anyhow!("node schema admission read failed")
 }
 
 /// Parse an installed TimescaleDB version such as `2.32.1`.
@@ -403,13 +412,12 @@ fn schema_error(refusal: SchemaRefusal) -> anyhow::Error {
              image (or CREATE EXTENSION timescaledb once as a superuser) before starting; \
              prompt-ferry never creates the extension automatically"
         ),
-        SchemaRefusal::Timescale(TimescaleSupport::Unlicensed(license)) => anyhow!(
-            "TimescaleDB license is {}: the columnstore and continuous aggregates require \
-             the TimescaleDB TSL license; use the official non-OSS timescaledb image",
-            license.as_deref().unwrap_or("not set")
+        SchemaRefusal::Timescale(TimescaleSupport::Unlicensed(_)) => anyhow!(
+            "the columnstore and continuous aggregates require \
+             the TimescaleDB TSL license; use the official non-OSS timescaledb image"
         ),
-        SchemaRefusal::Timescale(TimescaleSupport::TooOld(version)) => anyhow!(
-            "TimescaleDB {version} is installed: prompt-ferry requires TimescaleDB >= 2.32.1 \
+        SchemaRefusal::Timescale(TimescaleSupport::TooOld(_)) => anyhow!(
+            "prompt-ferry requires TimescaleDB >= 2.32.1 \
              for the native columnstore and the fixed background-job portal handling; upgrade \
              to the timescale/timescaledb:2.32.1-pg18 image first, then run ALTER EXTENSION \
              timescaledb UPDATE to 2.32.1 in every database where the extension is installed, \
@@ -421,7 +429,7 @@ fn schema_error(refusal: SchemaRefusal) -> anyhow::Error {
              This build requires a fresh database initialized as eight TimescaleDB hypertables \
              with one-day chunks. Export the configuration from the old database and restore it \
              into the fresh database; the old database is left unchanged",
-            summarize(&present)
+            present.len()
         ),
         SchemaRefusal::PartialApplicationSchema {
             has_migrations_table,
@@ -431,21 +439,9 @@ fn schema_error(refusal: SchemaRefusal) -> anyhow::Error {
             "the application schema is partial (migration history: {has_migrations_table}, \
              node gate: {has_gate_table}, request-family relations: {}); refusing to infer \
              ownership. Use a fresh database and restore the configuration from an export",
-            summarize(&present)
+            present.len()
         ),
     }
-}
-
-fn summarize(names: &[String]) -> String {
-    const LIMIT: usize = 8;
-    if names.len() <= LIMIT {
-        return names.join(", ");
-    }
-    format!(
-        "{} and {} more",
-        names[..LIMIT].join(", "),
-        names.len() - LIMIT
-    )
 }
 
 fn migration_error(refusal: MigrationRefusal) -> anyhow::Error {

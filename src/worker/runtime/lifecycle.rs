@@ -489,9 +489,27 @@ pub(super) async fn abort_stale_requests_once(admin_state: Option<&AdminState>) 
     let Some(state) = admin_state else {
         return;
     };
+    reconcile(state, &mut Default::default()).await;
+}
+
+async fn reconcile(state: &AdminState, cursor: &mut db::wallet::settlement::RecoveryCursor) {
+    let boundary = match db::wallet::settlement::execution_boundary(&state.pool).await {
+        Ok(boundary) => Some(boundary),
+        Err(error) => {
+            warn!(%error, "failed to establish execution boundary for stale requests");
+            None
+        }
+    };
+    reconcile_requests(state, boundary).await;
+    if let Err(error) = db::wallet::settlement::expire(&state.pool, cursor, boundary).await {
+        warn!(%error, "failed to recover abandoned wallet holds");
+    }
+}
+
+async fn reconcile_requests(state: &AdminState, boundary: Option<DateTime<Utc>>) {
     if state.replay_cache.enabled() {
         let mut diagnostics = LeaseReconcileDiagnostics::default();
-        match abort_requests_missing_valkey_leases(state, &mut diagnostics).await {
+        match abort_requests_missing_valkey_leases(state, &mut diagnostics, boundary).await {
             Ok(count) if count > 0 => {
                 warn!(
                     count,
@@ -544,52 +562,12 @@ pub(super) fn spawn_stale_request_reconciler(
         ));
         interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+        let mut cursor = Default::default();
         loop {
             tokio::select! {
                 _ = control.wait_for_shutdown() => break,
                 _ = interval.tick() => {
-                    if let Err(error)=db::wallet::settlement::expire(&state.pool).await {
-                        warn!(%error,"failed to expire abandoned wallet holds");
-                    }
-                    if state.replay_cache.enabled() {
-                        let mut diagnostics = LeaseReconcileDiagnostics::default();
-                        match abort_requests_missing_valkey_leases(&state, &mut diagnostics).await {
-                            Ok(count) if count > 0 => {
-                                warn!(
-                                    count,
-                                    abort_reason = "valkey_lease_missing",
-                                    "background-aborted request records missing valkey leases"
-                                );
-                            }
-                            Ok(_) => {}
-                            Err(err) => {
-                                let pool_wait =
-                                    db::pool_wait_snapshot().since(diagnostics.pool_wait_start);
-                                warn!(
-                                    error = %err,
-                                    pool_source = diagnostics.pool_source,
-                                    active_requests = diagnostics.active_requests,
-                                    pool_wait_ms = pool_wait.total_wait_ms,
-                                    pool_slow_acquires = pool_wait.slow_acquires,
-                                    "failed to reconcile request leases"
-                                );
-                            }
-                        }
-                        continue;
-                    }
-                    match db::abort_stale_request_records(&state.lease_pool).await {
-                        Ok(count) if count > 0 => {
-                            warn!(
-                                count,
-                                abort_reason = "worker_lease_expired",
-                                "background-aborted stale leased request records"
-                            );
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            warn!(error = %err, "failed to reconcile stale leased request records");
-                        }
-                    }
+                    reconcile(&state, &mut cursor).await;
                 }
             }
         }
@@ -599,6 +577,7 @@ pub(super) fn spawn_stale_request_reconciler(
 async fn abort_requests_missing_valkey_leases(
     state: &AdminState,
     diagnostics: &mut LeaseReconcileDiagnostics,
+    boundary: Option<DateTime<Utc>>,
 ) -> anyhow::Result<u64> {
     diagnostics.pool_source = "lease_pool";
     diagnostics.pool_wait_start = db::pool_wait_snapshot();
@@ -612,8 +591,7 @@ async fn abort_requests_missing_valkey_leases(
         async move {
             let exists = replay_cache
                 .request_lease_exists(identity.request_id)
-                .await?
-                .unwrap_or(false);
+                .await?;
             Ok::<_, anyhow::Error>((identity, exists))
         }
     }))
@@ -622,10 +600,16 @@ async fn abort_requests_missing_valkey_leases(
     .await?;
     let missing = checked
         .into_iter()
-        .filter_map(|(identity, exists)| (!exists).then_some(identity))
+        .filter_map(|(identity, exists)| (exists == Some(false)).then_some(identity))
         .collect::<Vec<_>>();
     diagnostics.pool_source = "lease_pool";
-    db::abort_request_records_by_ids(&state.lease_pool, &missing).await
+    db::abort_request_records_by_ids(
+        &state.lease_pool,
+        &missing,
+        boundary,
+        super::REQUEST_RECORD_LEASE_SECONDS,
+    )
+    .await
 }
 
 #[cfg(test)]
