@@ -13,23 +13,53 @@ impl Billing {
     fn held(&self) -> Option<&Reservation> {
         self.0.get().and_then(Option::as_ref)
     }
+
+    fn needs_admission(
+        &self,
+        user: Option<i64>,
+        contributor: Option<settlement::Contributor>,
+    ) -> bool {
+        self.0.get().is_none()
+            && !contributor.is_some_and(|c| c.owner_user_id > 0 && Some(c.owner_user_id) == user)
+    }
+
+    pub(super) fn bind_attempt(
+        &self,
+        contributor: Option<settlement::Contributor>,
+    ) -> anyhow::Result<()> {
+        if let Some(reservation) = self.held() {
+            let mut attempt = reservation.attempt.lock().unwrap();
+            anyhow::ensure!(
+                !matches!(*attempt, Attempt::Settled),
+                "payment already finalized"
+            );
+            *attempt = Attempt::Active(Outcome {
+                contributor,
+                ..Outcome::default()
+            });
+        }
+        Ok(())
+    }
 }
 
 struct Reservation {
     request: Uuid,
     user: i64,
-    outcome: Mutex<Option<Outcome>>,
-    own_account: std::sync::atomic::AtomicBool,
+    attempt: Mutex<Attempt>,
 }
 
-impl Reservation {
-    fn settlement_outcome(&self) -> Option<Outcome> {
-        let outcome = self.outcome.lock().unwrap();
-        let result = outcome.as_ref()?;
-        if self.own_account.load(std::sync::atomic::Ordering::Relaxed) {
-            Some(Outcome::default())
-        } else {
-            Some(result.clone())
+enum Attempt {
+    Unbound,
+    Active(Outcome),
+    Settled,
+}
+
+impl Attempt {
+    fn settlement(&self) -> Option<Outcome> {
+        match self {
+            Self::Unbound => Some(Outcome::default()),
+            Self::Active(result) => Some(result.clone()),
+            Self::Settled => None,
         }
     }
 }
@@ -75,11 +105,14 @@ impl RuntimeServices {
     pub(super) async fn authorize_payment(
         &self,
         ctx: &RequestExecutionContext,
-        own: bool,
+        contributor: Option<settlement::Contributor>,
         json_transcription: bool,
     ) -> Result<(), PaymentRejection> {
         use http::StatusCode;
-        let (status, code, message) = match self.admit_payment(ctx, own, json_transcription).await {
+        let (status, code, message) = match self
+            .admit_payment(ctx, contributor, json_transcription)
+            .await
+        {
             Ok(Payment::Accepted) => return Ok(()),
             Ok(Payment::Unsupported) => (
                 StatusCode::BAD_REQUEST,
@@ -112,17 +145,11 @@ impl RuntimeServices {
     async fn admit_payment(
         &self,
         ctx: &RequestExecutionContext,
-        own: bool,
+        contributor: Option<settlement::Contributor>,
         json_transcription: bool,
     ) -> anyhow::Result<Payment> {
         let model = ctx.request_model.as_deref().unwrap_or_default().trim();
-        if let Some(reservation) = self.billing.held() {
-            reservation
-                .own_account
-                .store(own, std::sync::atomic::Ordering::Relaxed);
-            return Ok(Payment::Accepted);
-        }
-        if own || self.billing.0.get().is_some() {
+        if !self.billing.needs_admission(ctx.user_id, contributor) {
             return Ok(Payment::Accepted);
         }
         let state = self
@@ -153,8 +180,7 @@ impl RuntimeServices {
                         .set(Some(Reservation {
                             request: ctx.request_id,
                             user,
-                            own_account: false.into(),
-                            outcome: Mutex::new(Some(Outcome::default()))
+                            attempt: Mutex::new(Attempt::Unbound)
                         }))
                         .is_ok(),
                     "duplicate billing context"
@@ -171,7 +197,7 @@ impl RuntimeServices {
 
     pub(super) fn observe_payment(&self, capture: &UsageCapture) {
         if let Some(reservation) = self.billing.held()
-            && let Some(result) = reservation.outcome.lock().unwrap().as_mut()
+            && let Attempt::Active(result) = &mut *reservation.attempt.lock().unwrap()
         {
             result.terminal_failure |= capture.terminal_success == Some(false);
             result.invalid_meters |= capture.invalid_meters;
@@ -187,7 +213,7 @@ impl RuntimeServices {
 
     pub(super) fn observe_audio_duration(&self, body: &[u8]) {
         if let Some(reservation) = self.billing.held()
-            && let Some(result) = reservation.outcome.lock().unwrap().as_mut()
+            && let Attempt::Active(result) = &mut *reservation.attempt.lock().unwrap()
         {
             result.audio = crate::db::pricing::AudioDuration::from_response(body);
         }
@@ -205,7 +231,7 @@ impl RuntimeServices {
 
     pub(super) async fn payment_success(&self) {
         if let Some(reservation) = self.billing.held()
-            && let Some(result) = reservation.outcome.lock().unwrap().as_mut()
+            && let Attempt::Active(result) = &mut *reservation.attempt.lock().unwrap()
         {
             result.success = true;
         }
@@ -224,7 +250,7 @@ impl RuntimeServices {
         let (Some(reservation), Some(state)) = (self.billing.held(), self.admin_state()) else {
             return;
         };
-        let Some(result) = reservation.settlement_outcome() else {
+        let Some(result) = reservation.attempt.lock().unwrap().settlement() else {
             return;
         };
         let finish = || {
@@ -246,7 +272,7 @@ impl RuntimeServices {
             .unwrap_or_else(|_| Err(anyhow::anyhow!("wallet settlement retry timed out")));
         }
         match settled {
-            Ok(()) => *reservation.outcome.lock().unwrap() = None,
+            Ok(()) => *reservation.attempt.lock().unwrap() = Attempt::Settled,
             Err(error) => {
                 tracing::error!(%error,request_id=%reservation.request,"wallet settlement unresolved")
             }

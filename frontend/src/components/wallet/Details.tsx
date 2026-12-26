@@ -1,5 +1,4 @@
 import { CopyButton } from '@cloudiful/ui/feedback'
-import { walletMoney } from './money'
 import { ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -126,7 +125,10 @@ export function Details({
   const line = 'id' in r ? r : null
   const consumption = line?.kind === 'consumption'
   const delta = line && currency(line.delta.replace(/^(?![+-])/, '+'))
-  const audit = line || r.request || r.cost
+  const income = line?.kind === 'contribution_income'
+  const cost = income ? null : r.cost
+  const reference = income ? line.account_id : r.request
+  const referenceLabel = t(income ? 'poolAccountId' : 'requestId')
   return (
     <Dialog key={line?.id ?? r.request}>
       <DialogTrigger asChild>
@@ -147,14 +149,14 @@ export function Details({
             {consumption ? t('bwChargeDetails') : label}
             {'user' in r && ` · ${t('user')} #${r.user}`}
           </DialogTitle>
-          {r.cost && (
-            <strong className="text-base">{r.cost.price.rate.model}</strong>
+          {cost && (
+            <strong className="text-base">{cost.price.rate.model}</strong>
           )}
           <div className="text-xs text-muted-foreground">
             <Timestamp value={r.time} />
           </div>
         </DialogHeader>
-        {line && (!consumption || !r.cost?.amount) && (
+        {line && (!consumption || !cost?.amount) && (
           <strong className="text-lg tabular-nums">{delta}</strong>
         )}
         {'hold' in r && (
@@ -162,69 +164,64 @@ export function Details({
             {t('bwHeld')} · {currency(r.hold)}
           </div>
         )}
-        {r.cost && <Breakdown cost={r.cost} />}
+        {cost && <Breakdown cost={cost} />}
         {line && (
           <div className="tabular-nums">
-            {t('bwBalance')} · {walletMoney(line.before)} →{' '}
-            {walletMoney(line.after)}
+            {t('bwBalance')} · {currency(line.before)} → {currency(line.after)}
           </div>
         )}
-        {line?.reason && !(consumption && line.reason === 'inference') && (
-          <div className="whitespace-pre-wrap">
-            {t('bwReason')} · {line.reason}
-          </div>
-        )}
-        {audit && (
-          <details className="border-t">
-            <summary className="cursor-pointer py-2 font-medium focus-visible:outline-ring">
-              {t('bwMore')}
-            </summary>
-            <div className="grid grid-cols-1 gap-2 text-xs text-muted-foreground tabular-nums">
-              {line && (
-                <>
-                  <div>
-                    {t('bwBalance')} · {currency(line.before)} →{' '}
-                    {currency(line.after)}
-                  </div>
-                  {consumption && r.cost?.amount && (
-                    <div>
-                      {t('bwNet')} · {delta}
-                    </div>
-                  )}
-                  <div>
-                    {t('bwEntry')} · {line.id}
-                  </div>
-                  {line.actor && (
-                    <div>
-                      {t('bwActor')} · #{line.actor}
-                    </div>
-                  )}
-                </>
-              )}
-              {r.request && (
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                  <span className="min-w-0">
-                    {t('requestId')} · {r.request}
-                  </span>
-                  <CopyButton
-                    value={r.request}
-                    labels={{
-                      idle: `${t('copy')} ${t('requestId')}`,
-                      copied: t('copyDone'),
-                      failed: t('copyFailed'),
-                    }}
-                  />
-                </div>
-              )}
-              {r.cost && (
-                <div>
-                  {t('bwPriceVersion')} · #{r.cost.price.version} ·{' '}
-                  <Timestamp value={r.cost.price.time} />
-                </div>
-              )}
+        {!income &&
+          line?.reason &&
+          !(consumption && line.reason === 'inference') && (
+            <div className="whitespace-pre-wrap">
+              {t('bwReason')} · {line.reason}
             </div>
-          </details>
-        )}
+          )}
+        <details className="border-t">
+          <summary className="cursor-pointer py-2 font-medium focus-visible:outline-ring">
+            {t('bwMore')}
+          </summary>
+          <div className="grid grid-cols-1 gap-2 text-xs text-muted-foreground tabular-nums">
+            {line && (
+              <>
+                {consumption && cost?.amount && (
+                  <div>
+                    {t('bwNet')} · {delta}
+                  </div>
+                )}
+                <div>
+                  {t('bwEntry')} · {line.id}
+                </div>
+                {!income && line.actor && (
+                  <div>
+                    {t('bwActor')} · #{line.actor}
+                  </div>
+                )}
+              </>
+            )}
+            {reference && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                <span className="min-w-0">
+                  {referenceLabel} · {reference}
+                </span>
+                <CopyButton
+                  value={reference}
+                  labels={{
+                    idle: `${t('copy')} ${referenceLabel}`,
+                    copied: t('copyDone'),
+                    failed: t('copyFailed'),
+                  }}
+                />
+              </div>
+            )}
+            {cost && (
+              <div>
+                {t('bwPriceVersion')} · #{cost.price.version} ·{' '}
+                <Timestamp value={cost.price.time} />
+              </div>
+            )}
+          </div>
+        </details>
       </DialogContent>
     </Dialog>
   )

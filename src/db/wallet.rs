@@ -20,12 +20,14 @@ pub struct Entry {
     pub request_id: Option<Uuid>,
     pub breakdown: Option<Value>,
     pub created_at: DateTime<Utc>,
+    pub account_id: Option<Uuid>,
 }
 
 pub struct Totals {
     pub balance: i64,
     pub reserved: i64,
     pub credits: String,
+    pub contribution_income: String,
     pub manual_debits: String,
     pub consumption: String,
     pub consumption_today: String,
@@ -93,6 +95,7 @@ struct Posting<'a> {
     reason: &'a str,
     request_id: Option<Uuid>,
     breakdown: Option<&'a Value>,
+    income: Option<(Uuid, i64)>,
 }
 
 impl LockedWallet {
@@ -117,13 +120,41 @@ impl LockedWallet {
             p.actor_id,
             p.reason,
             p.request_id,
-            p.breakdown
+            p.breakdown,
+            p.income.map(|(account, _)| account),
+            p.income.map(|(_, source)| source)
         )
         .fetch_one(&mut **tx)
         .await?)
     }
 
-    pub async fn consume(
+    async fn credit_contribution(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+        account_id: Uuid,
+        debit: &Entry,
+    ) -> Result<Entry> {
+        ensure!(
+            self.user_id != debit.user_id && debit.kind == "consumption" && debit.delta < 0,
+            "invalid contribution source"
+        );
+        self.post(
+            tx,
+            Posting {
+                operation_id: Uuid::new_v4(),
+                kind: "contribution_income",
+                delta: -debit.delta,
+                actor_id: None,
+                reason: "contribution",
+                request_id: None,
+                breakdown: None,
+                income: Some((account_id, debit.entry_id)),
+            },
+        )
+        .await
+    }
+
+    async fn consume(
         self,
         tx: &mut Transaction<'_, Postgres>,
         request_id: Uuid,
@@ -141,6 +172,7 @@ impl LockedWallet {
                 reason: "inference",
                 request_id: Some(request_id),
                 breakdown: Some(breakdown),
+                income: None,
             },
         )
         .await
@@ -193,6 +225,7 @@ pub async fn adjust(pool: &PgPool, input: &Adjustment) -> Result<Entry> {
                 reason: &input.reason,
                 request_id: None,
                 breakdown: None,
+                income: None,
             },
         )
         .await?;

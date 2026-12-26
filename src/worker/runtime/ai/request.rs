@@ -203,12 +203,10 @@ pub(in crate::worker::runtime) async fn process_request(
     let mut quota_failovers = 0;
     let mut attempt_offset = 0;
     let err = loop {
-        if let Err(PaymentRejection(rejection)) = Box::pin(services.authorize_payment(
-            &request_ctx,
-            route.own_account(request_ctx.user_id),
-            json_transcription,
-        ))
-        .await
+        let contributor = route.contributor();
+        if let Err(PaymentRejection(rejection)) =
+            Box::pin(services.authorize_payment(&request_ctx, contributor, json_transcription))
+                .await
         {
             return Box::pin(respond_with_local_error(
                 services,
@@ -238,6 +236,7 @@ pub(in crate::worker::runtime) async fn process_request(
             )
             .await;
         }
+        services.billing.bind_attempt(contributor)?;
         super::super::routing::reserve_route(services, &request, &route);
         let outcome = Box::pin(forward_route_request_with_probe(
             RouteForwardRequest {

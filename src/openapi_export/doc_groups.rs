@@ -81,6 +81,7 @@ use crate::{
         schemas(
             PublicAccountEndpoint, PublicAccount, PublicAccountPoolResponse, PublicAccountOAuthLoginResponse,
             PublicAccountCreate, PublicAccountUpdate, PublicAccountModeration, EndpointContributions,
+            ContributionEarnings,
             WalletView, WalletLine, WalletChange, CostDetail, BillingCase, BillingUser, ModelRate, PriceVersion,
             SetupStatus,
             SetupRequest,

@@ -16,21 +16,30 @@ pub(in crate::worker::runtime) fn quota_identity(
         .unwrap_or(endpoint)
 }
 
+use crate::db::wallet::settlement::Contributor;
+
+fn selected_contributor(
+    endpoint: uuid::Uuid,
+    keys: &[crate::db::EndpointApiKey],
+    key_id: Option<uuid::Uuid>,
+) -> Option<Contributor> {
+    let account_id = key_id?;
+    let key = keys
+        .iter()
+        .find(|key| key.endpoint_id == endpoint && key.key_id == account_id)?;
+    Some(Contributor {
+        account_id,
+        owner_user_id: key.contributor_user_id?,
+    })
+}
+
 impl crate::db::RouteConfig {
     pub(in crate::worker::runtime) fn quota_identity(&self) -> uuid::Uuid {
         quota_identity(self.route_id, &self.api_keys, self.endpoint_key_id)
     }
 
-    pub(in crate::worker::runtime) fn contributor(&self) -> Option<i64> {
-        let id = self.endpoint_key_id?;
-        self.api_keys
-            .iter()
-            .find(|key| key.endpoint_id == self.route_id && key.key_id == id)?
-            .contributor_user_id
-    }
-
-    pub(in crate::worker::runtime) fn own_account(&self, user: Option<i64>) -> bool {
-        user.is_some_and(|id| id > 0 && self.contributor() == Some(id))
+    pub(in crate::worker::runtime) fn contributor(&self) -> Option<Contributor> {
+        selected_contributor(self.route_id, &self.api_keys, self.endpoint_key_id)
     }
 }
 

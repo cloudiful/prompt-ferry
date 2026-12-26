@@ -7,6 +7,7 @@ import { HeaderActions } from '@/components/layout/HeaderActions'
 import { DataTable } from '@/components/shared/DataTable'
 import {
   AccountTable,
+  Earnings,
   accountMenuButton,
   destination,
 } from '@/components/public-accounts/AccountTable'
@@ -79,6 +80,13 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
   const opener = useRef<HTMLElement | null>(null)
   const fallback = useRef<HTMLButtonElement>(null)
   if (revoked) return null
+  const accounts = pool.data?.accounts ?? []
+  const includesDeleted =
+    !admin &&
+    pool.data?.earnings &&
+    accounts.every((account) => account.earnings) &&
+    pool.data.earnings.count >
+      accounts.reduce((sum, account) => sum + (account.earnings?.count ?? 0), 0)
   const endpoints = pool.data?.endpoints ?? []
   const open = endpoints.filter((e) => e.open && e.enabled)
   const action = selection?.action
@@ -238,9 +246,22 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
         </div>
       )}
       {!admin && (
-        <div className="grid gap-1">
-          <p>{t('poolCost')}</p>
-          <p className="text-muted-foreground">{t('poolBilling')}</p>
+        <div className="grid gap-2">
+          {pool.data?.earnings && (
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <h2 className="font-semibold">{t('contributionIncome')}</h2>
+                <span className="text-xs text-muted-foreground">
+                  {t('bwZone')}
+                  {includesDeleted && ` · ${t('poolIncludesDeleted')}`}
+                </span>
+              </div>
+              <Earnings data={pool.data.earnings} />
+            </>
+          )}
+          <p className="text-muted-foreground">
+            {t('poolBilling')} {t('poolCost')}
+          </p>
           {pool.data && !open.length && <p>{t('poolEmpty')}</p>}
         </div>
       )}
@@ -284,7 +305,7 @@ export function PublicAccountsPage({ admin }: { admin: boolean }) {
           )}
           <AccountTable
             admin={admin}
-            accounts={pool.data?.accounts ?? []}
+            accounts={accounts}
             loading={pool.isPending}
             busy={pool.isFetching}
             onAction={(action, account, trigger) =>

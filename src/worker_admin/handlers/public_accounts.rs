@@ -31,7 +31,28 @@ impl From<Destination> for PublicAccountEndpoint {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct ContributionEarnings {
+    total: String,
+    today: String,
+    month: String,
+    count: i64,
+}
+
+impl Default for ContributionEarnings {
+    fn default() -> Self {
+        Self {
+            total: "0".into(),
+            today: "0".into(),
+            month: "0".into(),
+            count: 0,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct PublicAccount {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earnings: Option<ContributionEarnings>,
     account_id: Uuid,
     endpoint_id: Uuid,
     endpoint_name: String,
@@ -66,6 +87,7 @@ impl From<Account> for PublicAccount {
                 }
             });
         Self {
+            earnings: None,
             account_id: row.account_id,
             endpoint_id: row.endpoint_id,
             endpoint_name: account.endpoint_name,
@@ -89,6 +111,8 @@ impl From<Account> for PublicAccount {
 
 #[derive(Serialize, ToSchema)]
 pub struct PublicAccountPoolResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earnings: Option<ContributionEarnings>,
     endpoints: Vec<PublicAccountEndpoint>,
     accounts: Vec<PublicAccount>,
 }
@@ -191,13 +215,36 @@ async fn list(
         .public_destinations(None)
         .await
         .map_err(|e| ApiError::internal(state, e))?;
-    let accounts = repo
+    let mut accounts: Vec<PublicAccount> = repo
         .public_accounts(owner, None, &destinations)
         .await
         .map_err(|e| ApiError::internal(state, e))?
         .into_iter()
         .map(Into::into)
         .collect();
+    let mut earnings = None;
+    if let Some(owner) = owner {
+        let rows = db::public_accounts::earnings(&state.pool, owner)
+            .await
+            .map_err(|e| ApiError::internal(state, e))?;
+        let mut by_account = HashMap::new();
+        for row in rows {
+            let amounts = ContributionEarnings {
+                total: billing::aggregate_rmb(state, &row.total)?,
+                today: billing::aggregate_rmb(state, &row.today)?,
+                month: billing::aggregate_rmb(state, &row.month)?,
+                count: row.count,
+            };
+            if let Some(id) = row.account_id {
+                by_account.insert(id, amounts);
+            } else {
+                earnings = Some(amounts);
+            }
+        }
+        for account in &mut accounts {
+            account.earnings = Some(by_account.remove(&account.account_id).unwrap_or_default());
+        }
+    }
     let mut endpoints: Vec<PublicAccountEndpoint> = destinations
         .into_values()
         .filter(|d| owner.is_none() || (d.enabled && d.open))
@@ -205,6 +252,7 @@ async fn list(
         .collect();
     endpoints.sort_by(|a, b| a.name.cmp(&b.name).then(a.endpoint_id.cmp(&b.endpoint_id)));
     Ok(Json(PublicAccountPoolResponse {
+        earnings,
         endpoints,
         accounts,
     }))

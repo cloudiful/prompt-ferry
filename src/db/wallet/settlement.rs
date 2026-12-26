@@ -64,8 +64,15 @@ pub async fn admit(
     Ok(Admission::Held(user, tx))
 }
 
+#[derive(Clone, Copy)]
+pub struct Contributor {
+    pub account_id: Uuid,
+    pub owner_user_id: i64,
+}
+
 #[derive(Default, Clone)]
 pub struct Outcome {
+    pub contributor: Option<Contributor>,
     pub success: bool,
     pub terminal_failure: bool,
     pub invalid_meters: bool,
@@ -81,7 +88,6 @@ pub async fn finish(
     outcome: Option<&Outcome>,
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
-    let mut wallet = lock(&mut tx, user).await?;
     let Some(row) = sqlx::query_file!("src/sql/wallet/held.sql", request_id, user)
         .fetch_optional(&mut *tx)
         .await?
@@ -89,13 +95,14 @@ pub async fn finish(
         return Ok(());
     };
     let price: Price = serde_json::from_value(row.price)?;
-    wallet.reserved -= row.hold;
-    sqlx::query_file!("src/sql/wallet/reserve.sql", user, wallet.reserved)
-        .execute(&mut *tx)
-        .await?;
+    let contributor = outcome.and_then(|result| result.contributor);
+    let mut charge = None;
     let mut state = "review";
     let mut detail = json!({"price":price,"reason":"expired"});
-    if let Some(result) = outcome {
+    if contributor.is_some_and(|c| c.owner_user_id == user) {
+        state = "released";
+        detail = json!({"price":price,"reason":"own_account"});
+    } else if let Some(result) = outcome {
         use pricing::AudioDuration;
         let hourly = matches!(price.rates, Rates::PerHour { .. });
         let success = result.success
@@ -117,20 +124,9 @@ pub async fn finish(
                     json!(format!("{}.{:06}", us / 1_000_000, us % 1_000_000));
             }
             match price.rates.calculate(&result.usage, result.audio) {
-                Ok(Some(charge)) => {
+                Ok(Some(calculated)) => {
                     state = "settled";
-                    let limit = wallet
-                        .balance
-                        .saturating_sub(wallet.reserved)
-                        .saturating_add(1_000_000_000)
-                        .max(0);
-                    let amount = charge.amount.min(limit);
-                    detail["shortfall"] = json!(charge.amount - amount);
-                    detail["collected"] = json!(amount);
-                    detail["charge"] = json!(charge);
-                    if amount > 0 {
-                        wallet.consume(&mut tx, request_id, amount, &detail).await?;
-                    }
+                    charge = Some(calculated);
                 }
                 Ok(None) if hourly => {
                     detail["reason"] = json!(match result.audio {
@@ -142,6 +138,49 @@ pub async fn finish(
                 Err(_) if hourly => detail["reason"] = json!("audio_charge_overflow"),
                 Ok(None) => detail["reason"] = json!("missing_usage"),
                 Err(_) => detail["reason"] = json!("invalid_usage"),
+            }
+        }
+    }
+    let recipient = contributor
+        .filter(|owner| owner.owner_user_id > 0 && charge.as_ref().is_some_and(|c| c.amount > 0));
+    let (mut wallet, income) = match recipient {
+        Some(c) if c.owner_user_id < user => {
+            let owner = lock(&mut tx, c.owner_user_id).await?;
+            (lock(&mut tx, user).await?, Some((owner, c.account_id)))
+        }
+        Some(c) => {
+            let payer = lock(&mut tx, user).await?;
+            (
+                payer,
+                Some((lock(&mut tx, c.owner_user_id).await?, c.account_id)),
+            )
+        }
+        None => (lock(&mut tx, user).await?, None),
+    };
+    wallet.reserved -= row.hold;
+    sqlx::query_file!("src/sql/wallet/reserve.sql", user, wallet.reserved)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(charge) = charge {
+        let limit = wallet
+            .balance
+            .saturating_sub(wallet.reserved)
+            .saturating_add(if contributor.is_some() {
+                0
+            } else {
+                1_000_000_000
+            })
+            .max(0);
+        let amount = charge.amount.min(limit);
+        detail["shortfall"] = json!(charge.amount - amount);
+        detail["collected"] = json!(amount);
+        detail["charge"] = json!(charge);
+        if amount > 0 {
+            let debit = wallet.consume(&mut tx, request_id, amount, &detail).await?;
+            if let Some((owner, account_id)) = income {
+                owner
+                    .credit_contribution(&mut tx, account_id, &debit)
+                    .await?;
             }
         }
     }

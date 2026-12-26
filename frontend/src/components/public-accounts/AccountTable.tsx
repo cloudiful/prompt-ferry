@@ -23,6 +23,50 @@ import type {
 import { useLocale, type Translate } from '@/lib/i18n'
 import { useAsyncAction } from '@/lib/use-async-action'
 import type { AccountAction } from '@/pages/PublicAccountsPage'
+import { walletMoney } from '@/components/wallet/money'
+
+export function Earnings({
+  data,
+  compact = false,
+}: {
+  data: PublicAccount['earnings']
+  compact?: boolean
+}) {
+  const { t } = useLocale()
+  if (!data) return '—'
+  return (
+    <dl
+      className={
+        compact
+          ? 'grid grid-cols-2 gap-x-3 gap-y-1 text-xs tabular-nums'
+          : 'grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-4'
+      }
+    >
+      {[
+        [t('poolToday'), walletMoney(data.today)],
+        [t('thisMonth'), walletMoney(data.month)],
+        [t('poolLifetime'), walletMoney(data.total)],
+        [t('poolCredits'), data.count],
+      ].map(([label, value]) => (
+        <div
+          key={label}
+          className={compact ? 'flex flex-wrap gap-x-1' : undefined}
+        >
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd
+            className={
+              compact
+                ? 'break-all font-medium'
+                : 'break-all text-lg font-semibold'
+            }
+          >
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
 
 export function destination(
   e: PublicAccountEndpoint | PublicAccount,
@@ -152,13 +196,23 @@ export function AccountTable({
       </ContextMenu>
     )
   }
+  function label(a: PublicAccount) {
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <strong className="break-all">{a.label}</strong>
+        {!admin && (
+          <span className="text-xs text-muted-foreground">
+            #{a.account_id.slice(0, 8)}
+          </span>
+        )}
+      </div>
+    )
+  }
   const columns: DataTableColumnDef<PublicAccount>[] = [
     {
       id: 'label',
       header: t('poolLabel'),
-      cell: ({ row }) => (
-        <strong className="break-all">{row.original.label}</strong>
-      ),
+      cell: ({ row }) => label(row.original),
     },
   ]
   if (admin)
@@ -178,8 +232,18 @@ export function AccountTable({
       header: t('status'),
       cell: ({ row }) => status(row.original, t),
     },
-    { id: 'actions', header: '', cell: ({ row }) => trigger(row.original) },
   )
+  if (!admin)
+    columns.push({
+      id: 'earnings',
+      header: t('contributionIncome'),
+      cell: ({ row }) => <Earnings data={row.original.earnings} compact />,
+    })
+  columns.push({
+    id: 'actions',
+    header: '',
+    cell: ({ row }) => trigger(row.original),
+  })
   return (
     <DataTable
       label={t(admin ? 'poolContributions' : 'myUpstreamAccounts')}
@@ -194,7 +258,7 @@ export function AccountTable({
           a,
           <div className="grid gap-1 rounded-md border p-3 wrap-anywhere">
             <div className="flex items-center justify-between gap-2">
-              <strong className="break-all">{a.label}</strong>
+              {label(a)}
               {trigger(a)}
             </div>
             {admin && (
@@ -204,6 +268,7 @@ export function AccountTable({
             )}
             <div className="text-muted-foreground">{destination(a, t)}</div>
             {status(a, t)}
+            {!admin && <Earnings data={a.earnings} compact />}
           </div>,
         )
       }

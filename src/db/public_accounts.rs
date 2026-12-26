@@ -49,6 +49,22 @@ pub(crate) struct Account {
     pub endpoint_enabled: bool,
 }
 
+pub(crate) struct Earnings {
+    pub account_id: Option<Uuid>,
+    pub total: String,
+    pub today: String,
+    pub month: String,
+    pub count: i64,
+}
+
+pub(crate) async fn earnings(pool: &sqlx::PgPool, owner: i64) -> Result<Vec<Earnings>> {
+    Ok(
+        sqlx::query_file_as!(Earnings, "src/sql/wallet/earnings.sql", owner)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
 pub(crate) enum Change {
     Owner {
         label: Option<String>,
