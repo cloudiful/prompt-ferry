@@ -66,12 +66,38 @@ function validate(item: ReturnType<typeof draft>, ids: Set<string>) {
     return 'discoveryDecimal'
 }
 
-export function ModelCatalogSettingsCard() {
+type Groups = NonNullable<ModelCatalogSettings['display_groups']>
+
+export function validateGroups(
+  groups: Groups,
+  t: ReturnType<typeof useLocale>['t'],
+): { index: number; message: string } | null {
+  const names = new Set<string>()
+  const ids = new Set<string>()
+  for (const [index, group] of groups.entries()) {
+    const name = group.name.trim()
+    if (!name || !valid(name) || names.has(name))
+      return { index, message: t('catalogGroupNameError') }
+    names.add(name)
+    if (!group.model_ids.length)
+      return { index, message: t('catalogGroupRequired') }
+    if (ids.size + group.model_ids.length > 512)
+      return { index, message: t('catalogGroupLimit') }
+    for (const value of group.model_ids) {
+      const id = value.trim()
+      if (!id || !valid(id) || id.includes('*') || ids.has(id))
+        return {
+          index,
+          message: `${t('catalogGroupIdError')} (${id.slice(0, 64)})`,
+        }
+      ids.add(id)
+    }
+  }
+  return null
+}
+
+function useModelCatalog() {
   const { t } = useLocale()
-  const [editor, setEditor] = useState<{
-    mode: Editor
-    snapshot: ModelCatalogSettings
-  } | null>(null)
   const client = useQueryClient()
   const query = useQuery({
     ...getModelCatalogOptions(),
@@ -97,85 +123,145 @@ export function ModelCatalogSettingsCard() {
   })
   const pending = action.isPending(actionKey)
   const [error, setError] = useState('')
-  const settings = query.data
-  if (!settings)
-    return query.isError ? (
-      <div role="alert">
-        {formatApiError(query.error)}{' '}
-        <Button onClick={() => query.refetch()}>{t('retry')}</Button>
-      </div>
-    ) : (
-      <span role="status">{t('loading')}</span>
-    )
-  const blocked = pending || query.isFetching
-  async function save(body: ModelCatalogSettings, origin: Editor | 'toggle') {
-    setError('')
+  async function save(
+    body: ModelCatalogSettings,
+    origin: Editor | 'toggle' | 'inline',
+  ) {
+    if (body.version === undefined) {
+      setError(t('routeSettingsChanged'))
+      return false
+    }
     try {
       const outcome = await action.run(
         actionKey,
-        () => mutation.mutateAsync({ body }),
+        () => {
+          setError('')
+          return mutation.mutateAsync({ body })
+        },
         origin,
       )
-      if (outcome.executed) setEditor(null)
+      return outcome.executed
     } catch (cause) {
       const message = formatApiError(cause)
       setError(
         message.includes('model_catalog_conflict')
-          ? t(editor ? 'discoveryConflict' : 'routeSettingsChanged')
+          ? t(
+              origin === 'toggle'
+                ? 'routeSettingsChanged'
+                : origin === 'inline'
+                  ? 'catalogGroupConflict'
+                  : 'discoveryConflict',
+            )
           : message,
       )
+      return false
     }
   }
-  return (
-    <div className="grid gap-2 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="flex items-center gap-2">
-          <Switch
-            disabled={blocked || !!editor}
-            checked={settings.automatic}
-            onChange={(event) =>
-              save({ ...settings, automatic: event.target.checked }, 'toggle')
-            }
-          />
-          {t('discoveryAuto')}
-          {action.pendingOrigin(actionKey) === 'toggle' && (
-            <LoaderCircle className="size-4 animate-spin" />
-          )}
-        </label>
-        <div className="flex flex-wrap gap-2">
-          {(['catalogGroups', 'routeLegacy'] as const).map((mode) =>
-            mode === 'routeLegacy' && !settings.overrides.length ? null : (
-              <Button
-                key={mode}
-                variant="outline"
-                disabled={blocked}
-                onClick={() => {
-                  setError('')
-                  setEditor({ mode, snapshot: settings })
-                }}
-              >
-                {t(mode)}
-              </Button>
-            ),
-          )}
-        </div>
+  return {
+    settings: query.data,
+    pending,
+    origin: action.pendingOrigin(actionKey),
+    loading: query.isFetching,
+    error: error || (query.isError ? formatApiError(query.error) : ''),
+    clearError: () => setError(''),
+    retry: () => {
+      setError('')
+      return query.refetch()
+    },
+    save,
+  }
+}
+
+export function useModelGroupEditor() {
+  const { settings, pending, loading, error, retry, save } = useModelCatalog()
+  return {
+    settings,
+    pending,
+    loading,
+    error,
+    retry,
+    saveGroups: (snapshot: ModelCatalogSettings, groups: Groups) =>
+      save({ ...snapshot, display_groups: groups }, 'inline'),
+  }
+}
+
+export function ModelCatalogSettingsCard() {
+  return <CatalogEntry mode="routeLegacy" />
+}
+
+export function ModelGroupManagement() {
+  return <CatalogEntry mode="catalogGroups" />
+}
+
+function CatalogEntry({ mode }: { mode: Editor }) {
+  const { t } = useLocale()
+  const [snapshot, setSnapshot] = useState<ModelCatalogSettings | null>(null)
+  const { settings, pending, loading, error, retry, clearError, origin, save } =
+    useModelCatalog()
+  if (!settings)
+    return error ? (
+      <div role="alert" className="text-sm wrap-anywhere">
+        {error}{' '}
+        <Button variant="outline" loading={loading} onClick={retry}>
+          {t('retry')}
+        </Button>
       </div>
-      {!editor && error && <div role="alert">{error}</div>}
-      {editor && (
+    ) : (
+      <span role="status">{t('loading')}</span>
+    )
+  const blocked = pending || loading
+  const trigger = (
+    <Button
+      variant="outline"
+      disabled={blocked}
+      onClick={() => {
+        clearError()
+        setSnapshot(settings)
+      }}
+    >
+      {t(mode)}
+    </Button>
+  )
+  return (
+    <>
+      {mode === 'catalogGroups' ? (
+        trigger
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <label className="flex items-center gap-2">
+            <Switch
+              disabled={blocked || !!snapshot}
+              checked={settings.automatic}
+              onChange={(event) =>
+                save({ ...settings, automatic: event.target.checked }, 'toggle')
+              }
+            />
+            {t('discoveryAuto')}
+            {origin === 'toggle' && (
+              <LoaderCircle className="size-4 animate-spin" />
+            )}
+          </label>
+          {settings.overrides.length > 0 && trigger}
+        </div>
+      )}
+      {!snapshot && error && <div role="alert">{error}</div>}
+      {snapshot && (
         <CatalogSettings
-          editor={editor.mode}
-          settings={editor.snapshot}
-          save={save}
+          editor={mode}
+          settings={snapshot}
+          save={async (body) => {
+            if (await save(body, mode)) setSnapshot(null)
+          }}
           error={error}
           pending={pending}
-          saving={action.pendingOrigin(actionKey) === editor.mode}
+          saving={origin === mode}
           close={() => {
-            setEditor(null)
-            setError('')
+            setSnapshot(null)
+            clearError()
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 
@@ -194,7 +280,7 @@ function CatalogSettings({
   error: string
   pending: boolean
   saving: boolean
-  save: (body: ModelCatalogSettings, origin: Editor) => Promise<void>
+  save: (body: ModelCatalogSettings) => Promise<void>
 }) {
   const { t } = useLocale()
   const [validation, setValidation] = useState('')
@@ -206,44 +292,22 @@ function CatalogSettings({
       overrides: settings.overrides.map(draft),
     },
     onSubmit: async ({ value }) => {
-      if (value.settings.version === undefined) return
-      const ids = new Set<string>()
       if (editor === 'catalogGroups') {
-        const names = new Set<string>()
         const groups = value.groups.map(({ name, models }) => ({
           name: name.trim(),
           model_ids: modelIds(models),
         }))
-        for (const [i, group] of groups.entries()) {
-          const problem =
-            !group.name || !valid(group.name) || names.has(group.name)
-              ? 'catalogGroupNameError'
-              : !group.model_ids.length
-                ? 'catalogGroupRequired'
-                : ids.size + group.model_ids.length > 512
-                  ? 'catalogGroupLimit'
-                  : null
-          if (problem) {
-            select(i)
-            setValidation(`${i + 1}: ${t(problem)}`)
-            return
-          }
-          names.add(group.name)
-          for (const id of group.model_ids) {
-            if (!valid(id) || id.includes('*') || ids.has(id)) {
-              select(i)
-              setValidation(
-                `${i + 1}: ${t('catalogGroupIdError')} (${id.slice(0, 64)})`,
-              )
-              return
-            }
-            ids.add(id)
-          }
+        const problem = validateGroups(groups, t)
+        if (problem) {
+          select(problem.index)
+          setValidation(`${problem.index + 1}: ${problem.message}`)
+          return
         }
         setValidation('')
-        await save({ ...value.settings, display_groups: groups }, editor)
+        await save({ ...value.settings, display_groups: groups })
         return
       }
+      const ids = new Set<string>()
       for (const [i, row] of value.overrides.entries()) {
         const problem = validate(row, ids)
         if (problem) {
@@ -265,7 +329,7 @@ function CatalogSettings({
         })),
       }
       setValidation('')
-      await save(body, editor)
+      await save(body)
     },
   })
   const { overrides, groups } = useStore(form.store, (state) => state.values)
