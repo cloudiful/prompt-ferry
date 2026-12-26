@@ -472,7 +472,7 @@ fn anthropic_content_to_output_items(content: Option<&Value>) -> Result<Vec<Valu
                 }],
             })),
             "tool_use" => output.push(json!({
-                "id": object.get("id").and_then(Value::as_str).unwrap_or_default(),
+                "id": generate_id("fc"),
                 "type": "function_call",
                 "status": "completed",
                 "call_id": object.get("id").and_then(Value::as_str).unwrap_or_default(),

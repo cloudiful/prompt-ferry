@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::responses_summary_events::{
     reasoning_item_added, reasoning_key, summary_delta, summary_part_added, summary_part_done,
@@ -9,7 +10,28 @@ use super::responses_summary_events::{
 };
 use crate::openai_compat::ensure_reasoning_summary;
 
+const EFFECT_DATA_LIMIT: usize = 10_485_760;
+
+type ReasoningFingerprint = (String, [u8; 32]);
+
+fn reasoning_fingerprint(item: &Value) -> Option<ReasoningFingerprint> {
+    let id = item.get("id")?.as_str().filter(|id| !id.is_empty())?;
+    let encrypted = item
+        .get("encrypted_content")?
+        .as_str()
+        .filter(|s| !s.is_empty())?;
+    Some((id.to_owned(), Sha256::digest(encrypted.as_bytes()).into()))
+}
+
+fn exceeds_effect_limit(line: &[u8]) -> bool {
+    line.len() > EFFECT_DATA_LIMIT
+        && (line.is_ascii()
+            || std::str::from_utf8(line)
+                .is_ok_and(|s| s.encode_utf16().count() > EFFECT_DATA_LIMIT))
+}
+
 pub(super) struct ResponsesReasoningSummarySseFilter {
+    opencode_done: Option<HashSet<ReasoningFingerprint>>,
     synthesize_reasoning_item_added: bool,
     reasoning_text: HashMap<String, String>,
     item_added: HashSet<String>,
@@ -28,7 +50,15 @@ impl ResponsesReasoningSummarySseFilter {
             summary_started: HashSet::new(),
             summary_seen: HashSet::new(),
             summary_completed: HashSet::new(),
+            opencode_done: None,
         }
+    }
+
+    pub(super) fn with_client(mut self, path: &str, user_agent: Option<&str>) -> Self {
+        if path == "/v1/responses" && user_agent.is_some_and(|ua| ua.starts_with("opencode/")) {
+            self.opencode_done = Some(HashSet::new());
+        }
+        self
     }
 
     pub(super) fn push_chunk(&mut self, chunk: Vec<u8>) -> Result<Vec<Vec<u8>>> {
@@ -49,6 +79,12 @@ impl ResponsesReasoningSummarySseFilter {
                 };
                 let mut changed = false;
                 if item.get("type").and_then(Value::as_str) == Some("reasoning") {
+                    if event_type == "response.output_item.done"
+                        && let Some(done) = &mut self.opencode_done
+                        && let Some(fingerprint) = reasoning_fingerprint(item)
+                    {
+                        done.insert(fingerprint);
+                    }
                     let key = reasoning_key(item);
                     self.item_added.insert(key.clone());
                     let has_summary = item.get("summary").is_some_and(|summary| {
@@ -162,11 +198,35 @@ impl ResponsesReasoningSummarySseFilter {
                 output.push(chunk);
             }
             "response.completed" => {
-                if self.normalize_completed_response(&mut value) {
-                    output.push(replace_data(&chunk, data_start, data_end, &value)?);
+                let suffix_len = chunk.len() - data_end;
+                let mut event = if self.normalize_completed_response(&mut value) {
+                    replace_data(&chunk, data_start, data_end, &value)?
                 } else {
-                    output.push(chunk);
+                    chunk
+                };
+                let end = event.len() - suffix_len;
+                if let Some(done) = &self.opencode_done
+                    && !done.is_empty()
+                    && exceeds_effect_limit(&event[data_start..end])
+                    && let Some(items) = value
+                        .pointer_mut("/response/output")
+                        .and_then(Value::as_array_mut)
+                {
+                    let mut changed = false;
+                    for item in items {
+                        if item.get("type").and_then(Value::as_str) == Some("reasoning")
+                            && reasoning_fingerprint(item).is_some_and(|key| done.contains(&key))
+                            && let Some(fields) = item.as_object_mut()
+                        {
+                            fields.remove("encrypted_content");
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        event = replace_data(&event, data_start, end, &value)?;
+                    }
                 }
+                output.push(event);
             }
             _ => output.push(chunk),
         }

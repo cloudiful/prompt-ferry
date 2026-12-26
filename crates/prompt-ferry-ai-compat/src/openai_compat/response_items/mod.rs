@@ -10,8 +10,10 @@ mod tool_call_repair;
 mod tool_calls;
 mod usage_json;
 
-pub(crate) use ids::generate_reasoning_id;
-pub(crate) use ids::{generate_call_id, generate_message_id, generate_response_id};
+pub(crate) use ids::{
+    generate_call_id, generate_function_call_item_id, generate_message_id, generate_reasoning_id,
+    generate_response_id,
+};
 pub(crate) use messages::{
     build_response_object, chat_output_items_from_message, chat_output_items_from_response,
     function_call_item, message_item_with_status, reasoning_item_with_status, response_shell,

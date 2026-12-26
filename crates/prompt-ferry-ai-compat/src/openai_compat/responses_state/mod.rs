@@ -32,5 +32,6 @@ pub use responses_output::{
 };
 pub(crate) use responses_request_state::NormalizedResponsesRequest;
 pub use responses_request_state::{
-    validate_raw_compact_request_body, validate_raw_responses_request_body,
+    normalize_native_responses_request, validate_raw_compact_request_body,
+    validate_raw_responses_request_body,
 };

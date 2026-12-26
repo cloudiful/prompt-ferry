@@ -2,6 +2,10 @@ pub(crate) fn generate_call_id() -> String {
     format!("call_{}", uuid::Uuid::new_v4().simple())
 }
 
+pub(crate) fn generate_function_call_item_id() -> String {
+    format!("fc_{}", uuid::Uuid::new_v4().simple())
+}
+
 pub(crate) fn generate_message_id() -> String {
     format!("msg_{}", uuid::Uuid::new_v4().simple())
 }

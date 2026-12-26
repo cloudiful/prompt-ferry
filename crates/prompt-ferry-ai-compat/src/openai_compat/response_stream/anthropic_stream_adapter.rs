@@ -231,6 +231,7 @@ impl AnthropicResponseStreamAdapter {
                     .filter(|value| !value.is_empty());
                 let position = self.tool_calls.len();
                 let mut state = StreamToolCallState::new(call_id.clone(), output_index);
+                let item_id = state.item_id.clone();
                 state.name = name.clone();
                 if let Some(input) = content_block.get("input")
                     && !matches!(input, Value::Object(object) if object.is_empty())
@@ -247,6 +248,7 @@ impl AnthropicResponseStreamAdapter {
                         "type": "response.output_item.added",
                         "output_index": output_index,
                         "item": function_call_item(
+                            &item_id,
                             &call_id,
                             name.as_deref().unwrap_or(""),
                             "",
@@ -266,7 +268,7 @@ impl AnthropicResponseStreamAdapter {
                         json!({
                             "type": "response.function_call_arguments.delta",
                             "response_id": self.current_response_id(),
-                            "item_id": call_id.clone(),
+                            "item_id": item_id,
                             "output_index": output_index,
                             "call_id": call_id,
                             "delta": arguments,
@@ -352,6 +354,7 @@ impl AnthropicResponseStreamAdapter {
                     return Ok(());
                 };
                 state.arguments.push_str(arguments_delta);
+                let item_id = state.item_id.clone();
                 let call_id = state.call_id.clone();
                 let output_index = state.output_index;
                 let response_id = self.current_response_id();
@@ -360,7 +363,7 @@ impl AnthropicResponseStreamAdapter {
                     json!({
                         "type": "response.function_call_arguments.delta",
                         "response_id": response_id,
-                        "item_id": call_id.clone(),
+                        "item_id": item_id,
                         "output_index": output_index,
                         "call_id": call_id,
                         "delta": arguments_delta,
@@ -570,19 +573,20 @@ impl AnthropicResponseStreamAdapter {
             state.arguments = arguments.clone();
             state.done_emitted = true;
             completed.push((
+                state.item_id.clone(),
                 state.call_id.clone(),
                 state.name.clone().unwrap_or_default(),
                 state.output_index,
                 arguments,
             ));
         }
-        for (call_id, name, output_index, arguments) in completed {
+        for (item_id, call_id, name, output_index, arguments) in completed {
             self.push_event(
                 output,
                 json!({
                     "type": "response.function_call_arguments.done",
                     "response_id": response_id,
-                    "item_id": call_id.clone(),
+                    "item_id": item_id,
                     "output_index": output_index,
                     "call_id": call_id.clone(),
                     "name": name.clone(),
@@ -595,6 +599,7 @@ impl AnthropicResponseStreamAdapter {
                     "type": "response.output_item.done",
                     "output_index": output_index,
                     "item": function_call_item(
+                        &item_id,
                         &call_id,
                         &name,
                         &arguments,
@@ -630,6 +635,7 @@ impl AnthropicResponseStreamAdapter {
             items.push((
                 state.output_index,
                 function_call_item(
+                    &state.item_id,
                     &state.call_id,
                     state.name.as_deref().unwrap_or(""),
                     &state.arguments,
