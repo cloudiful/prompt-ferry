@@ -117,6 +117,7 @@ pub(super) async fn oauth_device_start(
         flow_id,
         PendingDeviceFlow {
             endpoint_id,
+            account_login: None,
             device_auth_id: device.device_auth_id,
             user_code: device.user_code.clone(),
             expires_at: Instant::now() + DEVICE_FLOW_TTL,
@@ -156,7 +157,9 @@ pub(super) async fn oauth_device_poll(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Oauth).await {
         return response.into_response();
     }
-    let Some(flow) = device_flow(endpoint_id, body.flow_id) else {
+    let Some(flow) =
+        device_flow(endpoint_id, body.flow_id).filter(|flow| flow.account_login.is_none())
+    else {
         return flow_not_found(DEVICE_FLOW_MISSING);
     };
     if flow.expires_at <= Instant::now() {
@@ -250,6 +253,7 @@ pub(super) async fn oauth_browser_start(
         flow_id,
         PendingBrowserFlow {
             endpoint_id,
+            account_login: None,
             code_verifier: pkce.verifier.clone(),
             redirect_uri: BROWSER_REDIRECT_URI.to_string(),
             oauth_state: oauth_state.clone(),
@@ -288,7 +292,9 @@ pub(super) async fn oauth_browser_complete(
     if let Err(response) = ensure_admin(&state, &headers, ControlAction::Oauth).await {
         return response.into_response();
     }
-    let Some(flow) = browser_flow(endpoint_id, body.flow_id) else {
+    let Some(flow) =
+        browser_flow(endpoint_id, body.flow_id).filter(|flow| flow.account_login.is_none())
+    else {
         return flow_not_found(BROWSER_FLOW_MISSING);
     };
     if flow.expires_at <= Instant::now() {

@@ -18,16 +18,20 @@ import {
   publicAccountBrowserCompleteMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { SharingWarning } from './AccountEditor'
-import { destination } from './AccountTable'
+import { destination, OwnerAccess } from './AccountTable'
 
 type Props = Omit<DialogProps, 'title'> & {
   account: PublicAccount
   refresh: () => Promise<void>
+  checkAccess: (cause?: unknown) => boolean
+  onError: (cause: unknown) => Promise<void>
   onComplete: () => void
 }
 export function AccountLogin({
   account,
   refresh,
+  checkAccess,
+  onError,
   onComplete,
   ...dialog
 }: Props) {
@@ -40,18 +44,20 @@ export function AccountLogin({
   const guard = useAsyncAction()
   const path = { account_id: account.account_id }
   const key = `public-account:${account.account_id}`
+  const query = { expected_sharing_revision: account.sharing_revision }
+  const options = { gcTime: 0, onError }
   const browser = useMutation({
     ...publicAccountBrowserStartMutation(),
-    gcTime: 0,
+    ...options,
   })
   const device = useMutation({
     ...publicAccountDeviceStartMutation(),
-    gcTime: 0,
+    ...options,
   })
-  const poll = useMutation({ ...publicAccountDevicePollMutation(), gcTime: 0 })
+  const poll = useMutation({ ...publicAccountDevicePollMutation(), ...options })
   const complete = useMutation({
     ...publicAccountBrowserCompleteMutation(),
-    gcTime: 0,
+    ...options,
   })
   const form = useForm({
     defaultValues: { redirect: '' },
@@ -61,25 +67,27 @@ export function AccountLogin({
     },
   })
   async function start(method: 'browser' | 'device') {
+    if (!checkAccess()) return
     try {
       const result = await guard.run(
         key,
         async () =>
           method === 'browser'
-            ? browser.mutateAsync({ path })
-            : device.mutateAsync({ path }),
+            ? browser.mutateAsync({ path, query })
+            : device.mutateAsync({ path, query }),
         method,
       )
-      if (result.executed) {
+      if (result.executed && checkAccess()) {
         setFlow(result.value)
         setError('')
         setExpired(false)
       }
     } catch (cause) {
-      setError(formatApiError(cause))
+      if (checkAccess(cause)) setError(formatApiError(cause))
     }
   }
   async function finish(flow_id: string, redirect_url?: string) {
+    if (!checkAccess()) return
     try {
       const result = await guard.run(
         key,
@@ -96,11 +104,12 @@ export function AccountLogin({
         },
         'finish',
       )
-      if (result.executed && result.value === 'complete') onComplete()
-      else if (result.executed && redirect_url !== undefined)
+      if (!result.executed) return
+      if (result.value === 'complete') onComplete()
+      else if (checkAccess() && redirect_url !== undefined)
         setError(t('poolWaiting'))
     } catch (cause) {
-      setError(formatApiError(cause))
+      if (checkAccess(cause)) setError(formatApiError(cause))
     }
   }
   useEffect(() => {
@@ -130,9 +139,10 @@ export function AccountLogin({
       closeLabel={t('close')}
     >
       <div className="grid gap-3 text-sm">
+        <OwnerAccess account={account} />
         {!flow ? (
           <>
-            <SharingWarning />
+            <SharingWarning scope={account.sharing_scope} plan={account.plan} />
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={dialog.pending}

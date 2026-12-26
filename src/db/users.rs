@@ -358,6 +358,32 @@ pub async fn delete_user(pool: &PgPool, user_id: i64) -> Result<bool> {
         .exec(&tx)
         .await
         .map_err(native_error)?;
+    public_accounts::Entity::update_many()
+        .filter(Expr::cust_with_values(
+            "$1 = ANY(member_user_ids)",
+            [user_id],
+        ))
+        .col_expr(
+            public_accounts::Column::SharingScope,
+            Expr::cust(
+                "CASE WHEN cardinality(member_user_ids) = 1 THEN 'private' ELSE sharing_scope END",
+            ),
+        )
+        .col_expr(
+            public_accounts::Column::MemberUserIds,
+            Expr::cust_with_values("array_remove(member_user_ids, $1)", [user_id]),
+        )
+        .col_expr(
+            public_accounts::Column::CredentialRevision,
+            Expr::cust("gen_random_uuid()"),
+        )
+        .col_expr(
+            public_accounts::Column::UpdatedAt,
+            Expr::current_timestamp(),
+        )
+        .exec(&tx)
+        .await
+        .map_err(native_error)?;
     tx.commit().await.map_err(native_error)?;
     Ok(result.rows_affected > 0)
 }

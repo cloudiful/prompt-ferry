@@ -38,6 +38,38 @@ impl crate::db::RouteConfig {
         quota_identity(self.route_id, &self.api_keys, self.endpoint_key_id)
     }
 
+    pub(in crate::worker::runtime) fn credential(
+        &self,
+    ) -> crate::worker_admin::chatgpt_backend::Credential {
+        use crate::worker_admin::chatgpt_backend::Credential;
+        match self.contributor() {
+            Some(contributor) => Credential::Contribution {
+                user: (self.user_id > 0).then_some(self.user_id),
+                endpoint_id: self.route_id,
+                account_id: contributor.account_id,
+                owner_user_id: contributor.owner_user_id,
+                revision: self.quota_identity(),
+            },
+            None => Credential::Endpoint(self.route_id),
+        }
+    }
+
+    pub(in crate::worker::runtime) async fn ensure_credential_available(
+        &self,
+        services: &super::context::RuntimeServices,
+    ) -> anyhow::Result<()> {
+        if self.contributor().is_some() {
+            let state = services
+                .admin_state()
+                .ok_or_else(|| anyhow::anyhow!("upstream credential unavailable"))?;
+            anyhow::ensure!(
+                self.credential().available(&state.config_repository).await,
+                "upstream credential unavailable"
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::worker::runtime) fn contributor(&self) -> Option<Contributor> {
         selected_contributor(self.route_id, &self.api_keys, self.endpoint_key_id)
     }

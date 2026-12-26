@@ -496,8 +496,11 @@ pub async fn resolve_subscription_access_token(
     if stored.invalidated_at.is_some() {
         return Err(invalidated_login_error());
     }
+    if stored.contributed || stored.endpoint_id != endpoint_id {
+        return Err(invalidated_login_error());
+    }
     let access_token = if access_token_expired(stored.expires_at) {
-        refresh_expired_endpoint_token(repository, client, endpoint_id)
+        refresh_expired_endpoint_token(repository, client, Credential::Endpoint(endpoint_id))
             .await?
             .access_token
     } else {
@@ -516,8 +519,28 @@ pub async fn fetch_stored_endpoint_quota(
     if stored.invalidated_at.is_some() {
         return Err(invalidated_login_error());
     }
+    fetch_credential_quota(
+        repository,
+        client,
+        Credential::Endpoint(endpoint_id),
+        stored,
+    )
+    .await
+}
+
+pub(crate) async fn fetch_credential_quota(
+    repository: &ConfigRepository,
+    client: &Client,
+    credential: Credential,
+    stored: &EndpointOAuthToken,
+) -> Result<ChatgptQuota, ChatgptBackendError> {
+    if stored.endpoint_id != credential.id()
+        || stored.contributed != matches!(credential, Credential::Contribution { .. })
+    {
+        return Err(invalidated_login_error());
+    }
     let (mut access_token, mut account_id, refreshed) = if access_token_expired(stored.expires_at) {
-        let tokens = refresh_expired_endpoint_token(repository, client, endpoint_id).await?;
+        let tokens = refresh_expired_endpoint_token(repository, client, credential).await?;
         let account_id = codex_account_id_from_access_token(&tokens.access_token);
         (tokens.access_token, account_id, true)
     } else {
@@ -525,6 +548,9 @@ pub async fn fetch_stored_endpoint_quota(
         (stored.access_token.clone(), account_id, false)
     };
     let fetch = async |token: &str, account: Option<&str>| {
+        if !credential.available(repository).await {
+            return Err(invalidated_login_error());
+        }
         if stored.contributed {
             fetch_chatgpt_quota_at(client, CHATGPT_BACKEND_BASE_URL, token, account).await
         } else {
@@ -537,7 +563,7 @@ pub async fn fetch_stored_endpoint_quota(
             status: Some(401), ..
         }) if !refreshed => {
             let tokens =
-                refresh_rejected_endpoint_token(repository, client, endpoint_id, &access_token)
+                refresh_rejected_endpoint_token(repository, client, credential, &access_token)
                     .await?;
             access_token = tokens.access_token;
             account_id = codex_account_id_from_access_token(&access_token);
@@ -574,24 +600,77 @@ fn current_token_response(token: EndpointOAuthToken) -> OAuthTokenResponse {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Credential {
+    Endpoint(Uuid),
+    Contribution {
+        user: Option<i64>,
+        endpoint_id: Uuid,
+        account_id: Uuid,
+        owner_user_id: i64,
+        revision: Uuid,
+    },
+}
+
+impl Credential {
+    fn id(self) -> Uuid {
+        match self {
+            Self::Endpoint(id) => id,
+            Self::Contribution { account_id, .. } => account_id,
+        }
+    }
+
+    pub(crate) async fn available(self, repository: &ConfigRepository) -> bool {
+        match self {
+            Self::Endpoint(_) => true,
+            Self::Contribution {
+                user,
+                endpoint_id,
+                account_id,
+                owner_user_id,
+                revision,
+            } => repository
+                .contribution_available(user, endpoint_id, account_id, owner_user_id, revision)
+                .await
+                .unwrap_or(false),
+        }
+    }
+
+    pub(crate) async fn load(
+        self,
+        repository: &ConfigRepository,
+    ) -> Result<EndpointOAuthToken, ChatgptBackendError> {
+        let unavailable = || {
+            ChatgptBackendError::NotConfigured(
+                "ChatGPT subscription credential unavailable".to_string(),
+            )
+        };
+        if !self.available(repository).await {
+            return Err(unavailable());
+        }
+        match self {
+            Self::Endpoint(id) => repository.get_endpoint_oauth_token(id).await,
+            Self::Contribution {
+                account_id,
+                revision,
+                ..
+            } => repository.public_oauth_token_at(account_id, revision).await,
+        }
+        .map_err(|_| unavailable())?
+        .filter(|token| {
+            token.endpoint_id == self.id()
+                && token.contributed == matches!(self, Self::Contribution { .. })
+        })
+        .ok_or_else(unavailable)
+    }
+}
+
 async fn current_replacement_token(
     repository: &ConfigRepository,
-    endpoint_id: Uuid,
+    credential: Credential,
     previous: &EndpointOAuthToken,
 ) -> Result<Option<OAuthTokenResponse>, ChatgptBackendError> {
-    let current = repository
-        .get_endpoint_oauth_token(endpoint_id)
-        .await
-        .map_err(|error| {
-            ChatgptBackendError::NotConfigured(truncate(&format!(
-                "failed to read the stored ChatGPT OAuth token: {error}"
-            )))
-        })?
-        .ok_or_else(|| {
-            ChatgptBackendError::NotConfigured(
-                "no ChatGPT OAuth token is stored for this endpoint".to_string(),
-            )
-        })?;
+    let current = credential.load(repository).await?;
     if current.invalidated_at.is_some() {
         return Err(invalidated_login_error());
     }
@@ -611,27 +690,33 @@ pub async fn refresh_stored_endpoint_token(
     client: &Client,
     endpoint_id: Uuid,
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
-    refresh_endpoint_token(repository, client, endpoint_id, RefreshMode::Force).await
+    refresh_endpoint_token(
+        repository,
+        client,
+        Credential::Endpoint(endpoint_id),
+        RefreshMode::Force,
+    )
+    .await
 }
 
-pub async fn refresh_expired_endpoint_token(
+pub(crate) async fn refresh_expired_endpoint_token(
     repository: &ConfigRepository,
     client: &Client,
-    endpoint_id: Uuid,
+    credential: Credential,
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
-    refresh_endpoint_token(repository, client, endpoint_id, RefreshMode::IfExpired).await
+    refresh_endpoint_token(repository, client, credential, RefreshMode::IfExpired).await
 }
 
-pub async fn refresh_rejected_endpoint_token(
+pub(crate) async fn refresh_rejected_endpoint_token(
     repository: &ConfigRepository,
     client: &Client,
-    endpoint_id: Uuid,
+    credential: Credential,
     rejected_access_token: &str,
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
     refresh_endpoint_token(
         repository,
         client,
-        endpoint_id,
+        credential,
         RefreshMode::Rejected(rejected_access_token),
     )
     .await
@@ -646,24 +731,17 @@ enum RefreshMode<'a> {
 async fn refresh_endpoint_token(
     repository: &ConfigRepository,
     client: &Client,
-    endpoint_id: Uuid,
+    credential: Credential,
     mode: RefreshMode<'_>,
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
+    let endpoint_id = credential.id();
+    let revision = match credential {
+        Credential::Endpoint(_) => None,
+        Credential::Contribution { revision, .. } => Some(revision),
+    };
     let refresh_lock = endpoint_refresh_lock(endpoint_id);
     let _refresh_guard = refresh_lock.lock().await;
-    let stored = repository
-        .get_endpoint_oauth_token(endpoint_id)
-        .await
-        .map_err(|error| {
-            ChatgptBackendError::NotConfigured(truncate(&format!(
-                "failed to read the stored ChatGPT OAuth token: {error}"
-            )))
-        })?
-        .ok_or_else(|| {
-            ChatgptBackendError::NotConfigured(
-                "no ChatGPT OAuth token is stored for this endpoint".to_string(),
-            )
-        })?;
+    let stored = credential.load(repository).await?;
     if stored.invalidated_at.is_some() {
         return Err(invalidated_login_error());
     }
@@ -682,11 +760,23 @@ async fn refresh_endpoint_token(
     } else {
         chatgpt_oauth_issuer()
     };
-    let tokens = match refresh_chatgpt_tokens(client, &issuer, &stored.refresh_token).await {
+    if !credential.available(repository).await {
+        return Err(invalidated_login_error());
+    }
+    let refreshed = refresh_chatgpt_tokens(client, &issuer, &stored.refresh_token).await;
+    if !credential.available(repository).await {
+        return Err(invalidated_login_error());
+    }
+    let tokens = match refreshed {
         Ok(tokens) => tokens,
         Err(ChatgptOAuthError::InvalidGrant(message)) => {
             let invalidated = repository
-                .invalidate_endpoint_oauth_token_if_current(endpoint_id, &stored, Utc::now())
+                .invalidate_endpoint_oauth_token_if_current(
+                    endpoint_id,
+                    revision,
+                    &stored,
+                    Utc::now(),
+                )
                 .await
                 .map_err(|error| {
                     ChatgptBackendError::NotConfigured(truncate(&format!(
@@ -695,7 +785,7 @@ async fn refresh_endpoint_token(
                 })?;
             if !invalidated
                 && let Some(current) =
-                    current_replacement_token(repository, endpoint_id, &stored).await?
+                    current_replacement_token(repository, credential, &stored).await?
             {
                 return Ok(current);
             }
@@ -711,6 +801,7 @@ async fn refresh_endpoint_token(
     let persisted = repository
         .replace_endpoint_oauth_token_if_current(
             endpoint_id,
+            revision,
             &stored,
             EndpointOAuthTokenSet {
                 access_token: tokens.access_token.clone(),
@@ -727,7 +818,7 @@ async fn refresh_endpoint_token(
     if persisted {
         return Ok(tokens);
     }
-    current_replacement_token(repository, endpoint_id, &stored)
+    current_replacement_token(repository, credential, &stored)
         .await?
         .ok_or_else(|| {
             ChatgptBackendError::NotConfigured(truncate(

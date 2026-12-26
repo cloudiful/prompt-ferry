@@ -58,33 +58,45 @@ pub(super) async fn apply(
         .context("failed to lock the identity tables for the configuration import")?;
     {
         use crate::db::entities::postgres::{public_accounts, users};
+        use sea_orm::sea_query::{Condition, Expr};
         use sea_orm::{ColumnTrait, QueryFilter, QuerySelect, sea_query::Query};
-        let owners = users::Entity::find()
+        let identities = users::Entity::find()
             .select_only()
             .columns([users::Column::UserId, users::Column::LoginName])
             .filter(
-                users::Column::UserId.in_subquery(
-                    Query::select()
-                        .column(public_accounts::Column::OwnerUserId)
-                        .from(public_accounts::Entity)
-                        .to_owned(),
-                ),
+                Condition::any()
+                    .add(
+                        users::Column::UserId.in_subquery(
+                            Query::select()
+                                .column(public_accounts::Column::OwnerUserId)
+                                .from(public_accounts::Entity)
+                                .to_owned(),
+                        ),
+                    )
+                    .add(
+                        users::Column::UserId.in_subquery(
+                            Query::select()
+                                .expr(Expr::cust("unnest(member_user_ids)"))
+                                .from(public_accounts::Entity)
+                                .to_owned(),
+                        ),
+                    ),
             )
             .into_tuple::<(i64, String)>()
             .all(&PostgresNativeConnection::new(conn))
             .await
-            .context("read account owners")?;
+            .context("read account owners and members")?;
         let restored = domains
             .users
             .iter()
             .map(|user| (user.user_id, user.login_name.as_str()))
             .collect::<std::collections::HashMap<_, _>>();
-        if owners
+        if identities
             .iter()
             .any(|(id, login)| restored.get(id).copied() != Some(login.as_str()))
         {
             return Err(ImportError::InvalidArchive(
-                "cannot remove or replace public account owners",
+                "cannot remove or replace public account owners or members",
             ));
         }
     }

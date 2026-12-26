@@ -83,6 +83,26 @@ export function destination(
     .join(' · ')
 }
 
+export const scopeLabels = {
+  private: 'poolPrivate',
+  members: 'poolMembers',
+  public: 'poolPublic',
+} as const
+
+export function OwnerAccess({ account }: { account: PublicAccount }) {
+  const { t } = useLocale()
+  return (
+    <p className="wrap-anywhere">
+      {t('poolScope')}: <strong>{t(scopeLabels[account.sharing_scope])}</strong>
+      {account.sharing_scope === 'members' && (
+        <span className="block whitespace-pre-wrap">
+          {account.member_usernames?.join('\n')}
+        </span>
+      )}
+    </p>
+  )
+}
+
 export function accountMenuButton(a: PublicAccount) {
   const buttons = document.querySelectorAll<HTMLElement>(
     `[data-account-menu="${CSS.escape(a.account_id)}"]`,
@@ -228,6 +248,11 @@ export function AccountTable({
       cell: ({ row }) => destination(row.original, t),
     },
     {
+      id: 'scope',
+      header: t('poolScope'),
+      cell: ({ row }) => t(scopeLabels[row.original.sharing_scope]),
+    },
+    {
       id: 'status',
       header: t('status'),
       cell: ({ row }) => status(row.original, t),
@@ -267,7 +292,9 @@ export function AccountTable({
               </div>
             )}
             <div className="text-muted-foreground">{destination(a, t)}</div>
-            {status(a, t)}
+            <div>
+              {t(scopeLabels[a.sharing_scope])} · {status(a, t)}
+            </div>
             {!admin && <Earnings data={a.earnings} compact />}
           </div>,
         )

@@ -1,4 +1,5 @@
 use super::*;
+use db::public_accounts::AccountLogin;
 use oauth_client::{
     BROWSER_REDIRECT_URI, CHATGPT_ISSUER, DeviceAuthorization, DevicePollOutcome,
     OAuthTokenResponse, authorize_url, exchange_authorization_code, generate_pkce,
@@ -32,11 +33,21 @@ fn client() -> Result<reqwest::Client, ApiError> {
         .build()
         .map_err(upstream)
 }
-async fn authorize(state: &AdminState, headers: &HeaderMap, id: Uuid) -> Result<i64, ApiError> {
-    let owner = own(state, headers).await?;
+#[derive(Deserialize)]
+pub struct PublicAccountLoginQuery {
+    expected_sharing_revision: Uuid,
+}
+
+async fn authorize(
+    state: &AdminState,
+    headers: &HeaderMap,
+    id: Uuid,
+    revision: Uuid,
+) -> Result<AccountLogin, ApiError> {
+    let owner = ensure_user(state, headers, UserAction::PublicAccountManage).await?;
     let account = state
         .config_repository
-        .public_account(Some(owner), id)
+        .public_account(Some(owner.user_id), id)
         .await
         .map_err(|e| ApiError::internal(state, e))?
         .ok_or_else(missing)?;
@@ -47,11 +58,18 @@ async fn authorize(state: &AdminState, headers: &HeaderMap, id: Uuid) -> Result<
     {
         return Err(missing());
     }
-    Ok(owner)
+    if account.row.credential_revision != revision {
+        return Err(stale());
+    }
+    Ok(AccountLogin {
+        owner: owner.user_id,
+        auth_version: owner.auth_version,
+        revision,
+    })
 }
 async fn complete(
     state: &AdminState,
-    owner: i64,
+    login: AccountLogin,
     id: Uuid,
     flow_id: Uuid,
     tokens: OAuthTokenResponse,
@@ -66,9 +84,9 @@ async fn complete(
     };
     let account = state
         .config_repository
-        .change_public_account(Some(owner), id, Change::Login(token))
+        .change_public_account(Some(login.owner), id, Change::Login(token, login))
         .await
-        .map_err(|e| ApiError::internal(state, e))?
+        .map_err(|e| account_error(state, e))?
         .ok_or_else(missing)?;
     Ok(Json(PublicAccountOAuthLoginResponse {
         flow_id,
@@ -77,13 +95,14 @@ async fn complete(
     }))
 }
 
-#[utoipa::path(post,path="/api/v1/me/public-accounts/{account_id}/oauth/device",params(("account_id"=Uuid,Path)),responses((status=200,body=OAuthDeviceStartResponse,description="Device login started")),tag="me")]
+#[utoipa::path(post,path="/api/v1/me/public-accounts/{account_id}/oauth/device",params(("account_id"=Uuid,Path),("expected_sharing_revision"=Uuid,Query)),responses((status=200,body=OAuthDeviceStartResponse,description="Device login started")),tag="me")]
 pub async fn public_account_device_start(
     State(state): State<AdminState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<PublicAccountLoginQuery>,
 ) -> Result<Json<OAuthDeviceStartResponse>, ApiError> {
-    authorize(&state, &headers, id).await?;
+    let login = authorize(&state, &headers, id, query.expected_sharing_revision).await?;
     let device = request_device_authorization(&client()?, CHATGPT_ISSUER)
         .await
         .map_err(upstream)?;
@@ -93,6 +112,7 @@ pub async fn public_account_device_start(
         flow_id,
         PendingDeviceFlow {
             endpoint_id: id,
+            account_login: Some(login),
             device_auth_id: device.device_auth_id,
             user_code: device.user_code.clone(),
             expires_at: Instant::now() + ttl,
@@ -114,9 +134,12 @@ pub async fn public_account_device_poll(
     Path(id): Path<Uuid>,
     Json(body): Json<OAuthFlowRequest>,
 ) -> Result<Json<PublicAccountOAuthLoginResponse>, ApiError> {
-    let owner = authorize(&state, &headers, id).await?;
     let flow_id = body.flow_id;
     let flow = device_flow(id, flow_id).ok_or_else(missing)?;
+    let login = flow.account_login.ok_or_else(missing)?;
+    if authorize(&state, &headers, id, login.revision).await? != login {
+        return Err(stale());
+    }
     if flow.expires_at <= Instant::now() {
         remove_device_flow(flow_id);
         return Err(ApiError::new(
@@ -158,18 +181,19 @@ pub async fn public_account_device_poll(
             )
             .await
             .map_err(upstream)?;
-            complete(&state, owner, id, flow_id, tokens).await
+            complete(&state, login, id, flow_id, tokens).await
         }
     }
 }
 
-#[utoipa::path(post,path="/api/v1/me/public-accounts/{account_id}/oauth/browser",params(("account_id"=Uuid,Path)),responses((status=200,body=OAuthBrowserStartResponse,description="Browser login started")),tag="me")]
+#[utoipa::path(post,path="/api/v1/me/public-accounts/{account_id}/oauth/browser",params(("account_id"=Uuid,Path),("expected_sharing_revision"=Uuid,Query)),responses((status=200,body=OAuthBrowserStartResponse,description="Browser login started")),tag="me")]
 pub async fn public_account_browser_start(
     State(state): State<AdminState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<PublicAccountLoginQuery>,
 ) -> Result<Json<OAuthBrowserStartResponse>, ApiError> {
-    authorize(&state, &headers, id).await?;
+    let login = authorize(&state, &headers, id, query.expected_sharing_revision).await?;
     let flow_id = Uuid::new_v4();
     let pkce = generate_pkce();
     let oauth_state = random_state();
@@ -179,6 +203,7 @@ pub async fn public_account_browser_start(
         flow_id,
         PendingBrowserFlow {
             endpoint_id: id,
+            account_login: Some(login),
             code_verifier: pkce.verifier,
             redirect_uri: BROWSER_REDIRECT_URI.into(),
             oauth_state,
@@ -200,9 +225,12 @@ pub async fn public_account_browser_complete(
     Path(id): Path<Uuid>,
     Json(body): Json<OAuthBrowserCompleteRequest>,
 ) -> Result<Json<PublicAccountOAuthLoginResponse>, ApiError> {
-    let owner = authorize(&state, &headers, id).await?;
     let flow_id = body.flow_id;
     let flow = browser_flow(id, flow_id).ok_or_else(missing)?;
+    let login = flow.account_login.ok_or_else(missing)?;
+    if authorize(&state, &headers, id, login.revision).await? != login {
+        return Err(stale());
+    }
     if flow.expires_at <= Instant::now() {
         remove_browser_flow(flow_id);
         return Err(ApiError::new(
@@ -223,5 +251,5 @@ pub async fn public_account_browser_complete(
     )
     .await
     .map_err(upstream)?;
-    complete(&state, owner, id, flow_id, tokens).await
+    complete(&state, login, id, flow_id, tokens).await
 }

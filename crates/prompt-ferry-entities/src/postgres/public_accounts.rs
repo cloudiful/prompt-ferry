@@ -9,6 +9,10 @@ pub struct Model {
     pub account_id: Uuid,
     pub endpoint_id: Uuid,
     pub owner_user_id: i64,
+    #[sea_orm(column_type = "Text", default_value = "private")]
+    pub sharing_scope: String,
+    #[sea_orm(default_expr = "Expr::cust(\"'{}'::bigint[]\")")]
+    pub member_user_ids: Vec<i64>,
     #[sea_orm(column_type = "JsonBinary")]
     pub binding: Json,
     #[sea_orm(column_type = "Text")]

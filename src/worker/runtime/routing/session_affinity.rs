@@ -119,7 +119,7 @@ pub(super) async fn select<'a>(
     // rebuilt.
     let mut observed_existing_binding = binding.is_some();
     let quota_cache = &admin_state.token_plan_quota;
-    refresh_candidate_quota(services, candidate).await;
+    refresh_candidate_quota(services, candidate, request.user_id).await;
     let model = request_model(request);
     let estimated = estimate_input_tokens(&request.body);
     let admit = async |selection: &SessionAffinitySelection<'_>| -> Result<()> {

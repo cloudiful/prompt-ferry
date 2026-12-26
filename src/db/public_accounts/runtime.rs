@@ -26,6 +26,23 @@ fn active() -> sea_orm::Select<accounts::Entity> {
         )
 }
 
+fn visible_accounts(user: Option<i64>) -> sea_orm::Select<accounts::Entity> {
+    use sea_orm::Condition;
+    let mut visible = Condition::any().add(C::SharingScope.eq("public"));
+    if let Some(user) = user {
+        visible = visible.add(C::OwnerUserId.eq(user)).add(
+            Condition::all()
+                .add(C::SharingScope.eq("members"))
+                .add(Expr::cust_with_values("$1 = ANY(member_user_ids)", [user]))
+                .add(Expr::cust_with_values(
+                    "EXISTS (SELECT 1 FROM users WHERE user_id = $1 AND is_active)",
+                    [user],
+                )),
+        );
+    }
+    active().filter(visible)
+}
+
 struct AccountTarget<'a> {
     endpoint_id: Uuid,
     has_oauth_token: bool,
@@ -35,26 +52,66 @@ struct AccountTarget<'a> {
 }
 
 impl ConfigRepository {
+    pub(crate) async fn contribution_available(
+        &self,
+        user: Option<i64>,
+        endpoint_id: Uuid,
+        account_id: Uuid,
+        owner_user_id: i64,
+        revision: Uuid,
+    ) -> Result<bool> {
+        if self.account_manager.is_none() {
+            return Ok(false);
+        }
+        let Some(dest) = self
+            .public_destinations(Some(&[endpoint_id]))
+            .await?
+            .remove(&endpoint_id)
+        else {
+            return Ok(false);
+        };
+        if !dest.enabled || !dest.open {
+            return Ok(false);
+        }
+        Ok(visible_accounts(user)
+            .select_only()
+            .column(C::AccountId)
+            .filter(C::EndpointId.eq(endpoint_id))
+            .filter(C::AccountId.eq(account_id))
+            .filter(C::OwnerUserId.eq(owner_user_id))
+            .filter(C::CredentialRevision.eq(revision))
+            .filter(C::Binding.eq(serde_json::to_value(dest.binding)?))
+            .into_tuple::<Uuid>()
+            .one(&postgres_connection(self.pool()))
+            .await?
+            .is_some())
+    }
+
     pub(crate) async fn attach_public_route_accounts(
         &self,
         route: &mut crate::db::RouteConfig,
+        user: Option<i64>,
     ) -> Result<()> {
         if route.model_route_rule_id.is_some() || self.account_manager.is_none() {
             return Ok(());
         }
-        self.attach_account_targets(vec![AccountTarget {
-            endpoint_id: route.route_id,
-            has_oauth_token: route.has_oauth_token,
-            provider: route.provider,
-            base_url: &route.base_url,
-            api_keys: &mut route.api_keys,
-        }])
+        self.attach_account_targets(
+            vec![AccountTarget {
+                endpoint_id: route.route_id,
+                has_oauth_token: route.has_oauth_token,
+                provider: route.provider,
+                base_url: &route.base_url,
+                api_keys: &mut route.api_keys,
+            }],
+            user,
+        )
         .await
     }
 
     pub(crate) async fn attach_public_accounts(
         &self,
         candidate: &mut ModelRouteCandidate,
+        user: Option<i64>,
     ) -> Result<()> {
         if candidate.scope != "admin"
             || candidate.owner_user_id.is_some()
@@ -74,13 +131,18 @@ impl ConfigRepository {
                     api_keys: &mut target.api_keys,
                 })
                 .collect(),
+            user,
         )
         .await
     }
 
-    async fn attach_account_targets(&self, mut targets: Vec<AccountTarget<'_>>) -> Result<()> {
+    async fn attach_account_targets(
+        &self,
+        mut targets: Vec<AccountTarget<'_>>,
+        user: Option<i64>,
+    ) -> Result<()> {
         let ids = targets.iter().map(|t| t.endpoint_id).collect::<Vec<_>>();
-        let rows = active()
+        let rows = visible_accounts(user)
             .filter(C::EndpointId.is_in(ids.clone()))
             .order_by_asc(C::CreatedAt)
             .order_by_asc(C::AccountId)
@@ -135,15 +197,16 @@ impl ConfigRepository {
     async fn public_oauth(
         &self,
         id: Uuid,
+        revision: Option<Uuid>,
     ) -> Result<Option<(accounts::Model, EndpointOAuthToken)>> {
         if self.account_manager.is_none() {
             return Ok(None);
         }
-        let Some(row) = active()
-            .filter(C::AccountId.eq(id))
-            .one(&postgres_connection(self.pool()))
-            .await?
-        else {
+        let mut query = active().filter(C::AccountId.eq(id));
+        if let Some(revision) = revision {
+            query = query.filter(C::CredentialRevision.eq(revision));
+        }
+        let Some(row) = query.one(&postgres_connection(self.pool())).await? else {
             return Ok(None);
         };
         let Some(dest) = self
@@ -178,23 +241,23 @@ impl ConfigRepository {
         revision: Uuid,
     ) -> Result<Option<EndpointOAuthToken>> {
         Ok(self
-            .public_oauth(id)
+            .public_oauth(id, Some(revision))
             .await?
-            .filter(|(row, _)| row.credential_revision == revision)
             .map(|(_, token)| token))
     }
 
     pub(crate) async fn public_oauth_token(&self, id: Uuid) -> Result<Option<EndpointOAuthToken>> {
-        Ok(self.public_oauth(id).await?.map(|(_, token)| token))
+        Ok(self.public_oauth(id, None).await?.map(|(_, token)| token))
     }
 
     pub(crate) async fn change_public_oauth_if_current(
         &self,
         id: Uuid,
+        revision: Uuid,
         expected: &EndpointOAuthToken,
         replacement: Result<&EndpointOAuthTokenSet, DateTime<Utc>>,
     ) -> Result<bool> {
-        let Some((row, token)) = self.public_oauth(id).await? else {
+        let Some((row, token)) = self.public_oauth(id, Some(revision)).await? else {
             return Ok(false);
         };
         if expected.endpoint_id != id
@@ -205,6 +268,7 @@ impl ConfigRepository {
         }
         let mut update = accounts::Entity::update_many()
             .filter(C::AccountId.eq(id))
+            .filter(C::CredentialRevision.eq(revision))
             .filter(C::Credential.eq(row.credential.clone()))
             .filter(C::InvalidatedAt.is_null())
             .col_expr(C::UpdatedAt, Expr::current_timestamp());

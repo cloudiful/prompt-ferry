@@ -29,18 +29,14 @@ pub(crate) enum RoutingSnapshot {
 impl ChatGptQuotaService {
     pub(crate) async fn contributed_snapshot(
         &self,
-        account_id: Uuid,
-        revision: Uuid,
+        credential: crate::worker_admin::chatgpt_backend::Credential,
         client: &reqwest::Client,
     ) -> Option<ChatGptQuotaRoutingSnapshot> {
         let _slot = self.inner.quota_slots.acquire().await.ok()?;
         let repository = &self.inner.repository;
-        let token = repository
-            .public_oauth_token_at(account_id, revision)
-            .await
-            .ok()??;
-        let quota = crate::worker_admin::chatgpt_backend::fetch_stored_endpoint_quota(
-            repository, client, account_id, &token,
+        let token = credential.load(repository).await.ok()?;
+        let quota = crate::worker_admin::chatgpt_backend::fetch_credential_quota(
+            repository, client, credential, &token,
         )
         .await
         .ok()?;

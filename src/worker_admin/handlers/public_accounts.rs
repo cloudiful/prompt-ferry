@@ -1,5 +1,5 @@
 use super::*;
-use db::public_accounts::{Account, Change, Destination};
+use db::public_accounts::{Account, Change, Destination, Sharing, SharingError, SharingScope};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -61,6 +61,10 @@ pub struct PublicAccount {
     plan: db::EndpointPlan,
     owner_user_id: i64,
     owner_username: String,
+    #[schema(inline)]
+    sharing_scope: SharingScope,
+    sharing_revision: Uuid,
+    member_usernames: Vec<String>,
     label: String,
     enabled: bool,
     admin_disabled: bool,
@@ -96,6 +100,9 @@ impl From<Account> for PublicAccount {
             plan: account.binding.plan,
             owner_user_id: row.owner_user_id,
             owner_username: account.username,
+            sharing_scope: account.sharing_scope,
+            sharing_revision: row.credential_revision,
+            member_usernames: account.member_usernames,
             label: row.label,
             enabled: row.enabled,
             admin_disabled: row.admin_disabled,
@@ -122,13 +129,20 @@ pub struct PublicAccountCreate {
     endpoint_id: Uuid,
     label: String,
     api_key: Option<String>,
+    #[schema(inline)]
+    sharing_scope: Option<SharingScope>,
+    member_usernames: Option<Vec<String>>,
 }
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublicAccountUpdate {
+    expected_sharing_revision: Option<Uuid>,
     label: Option<String>,
     enabled: Option<bool>,
     api_key: Option<String>,
+    #[schema(inline)]
+    sharing_scope: Option<SharingScope>,
+    member_usernames: Option<Vec<String>>,
 }
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +192,22 @@ pub(super) fn public_account_routes() -> Router<AdminState> {
             post(public_account_browser_complete),
         )
         .layer(axum::extract::DefaultBodyLimit::max(32768))
+}
+
+fn account_error(state: &AdminState, error: anyhow::Error) -> ApiError {
+    match error.downcast_ref::<SharingError>() {
+        Some(SharingError::InvalidMembers) => ApiError::bad_request("invalid account members"),
+        Some(SharingError::Stale) => stale(),
+        None => ApiError::internal(state, error),
+    }
+}
+
+fn stale() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "stale_sharing_revision",
+        "account changed; reload before retrying",
+    )
 }
 
 fn missing() -> ApiError {
@@ -319,10 +349,14 @@ pub async fn create_public_account(
             owner.auth_version,
             body.endpoint_id,
             clean_label(body.label)?,
+            Sharing {
+                scope: body.sharing_scope.unwrap_or_default(),
+                usernames: body.member_usernames.unwrap_or_default(),
+            },
             body.api_key.map(clean_key).transpose()?,
         )
         .await
-        .map_err(|e| ApiError::internal(&state, e))?
+        .map_err(|e| account_error(&state, e))?
         .ok_or_else(|| {
             ApiError::bad_request("destination unavailable or credential type mismatch")
         })?;
@@ -335,17 +369,28 @@ pub async fn update_public_account(
     Path(id): Path<Uuid>,
     Json(body): Json<PublicAccountUpdate>,
 ) -> Result<Json<PublicAccount>, ApiError> {
-    let owner = own(&state, &headers).await?;
+    let owner = ensure_user(&state, &headers, UserAction::PublicAccountManage).await?;
+    let sharing = match (body.sharing_scope, body.member_usernames) {
+        (None, None) => None,
+        (None, Some(_)) => return Err(ApiError::bad_request("sharing_scope required")),
+        (Some(scope), names) => Some(Sharing {
+            scope,
+            usernames: names.unwrap_or_default(),
+        }),
+    };
     let change = Change::Owner {
+        auth_version: owner.auth_version,
+        expected_revision: body.expected_sharing_revision,
+        sharing,
         label: body.label.map(clean_label).transpose()?,
         enabled: body.enabled,
         key: body.api_key.map(clean_key).transpose()?,
     };
     let account = state
         .config_repository
-        .change_public_account(Some(owner), id, change)
+        .change_public_account(Some(owner.user_id), id, change)
         .await
-        .map_err(|e| ApiError::internal(&state, e))?
+        .map_err(|e| account_error(&state, e))?
         .ok_or_else(missing)?;
     Ok(Json(account.into()))
 }

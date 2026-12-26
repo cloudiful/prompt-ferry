@@ -2947,6 +2947,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: expected_sharing_revision
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
       responses:
         '200':
           description: Browser login started
@@ -2987,6 +2993,12 @@ paths:
       parameters:
       - name: account_id
         in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: expected_sharing_revision
+        in: query
         required: true
         schema:
           type: string
@@ -7541,6 +7553,9 @@ components:
       - plan
       - owner_user_id
       - owner_username
+      - sharing_scope
+      - sharing_revision
+      - member_usernames
       - label
       - enabled
       - admin_disabled
@@ -7579,6 +7594,10 @@ components:
           format: date-time
         label:
           type: string
+        member_usernames:
+          type: array
+          items:
+            type: string
         oauth_state:
           oneOf:
           - $ref: '#/components/schemas/EndpointOAuthState'
@@ -7596,6 +7615,15 @@ components:
           oneOf:
           - $ref: '#/components/schemas/EndpointRegion'
           - type: 'null'
+        sharing_revision:
+          type: string
+          format: uuid
+        sharing_scope:
+          type: string
+          enum:
+          - private
+          - public
+          - members
         updated_at:
           type: string
           format: date-time
@@ -7614,6 +7642,20 @@ components:
           format: uuid
         label:
           type: string
+        member_usernames:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        sharing_scope:
+          oneOf:
+          - type: string
+            enum:
+            - private
+            - public
+            - members
+          - type: 'null'
       additionalProperties: false
     PublicAccountEndpoint:
       type: object
@@ -7694,10 +7736,29 @@ components:
           type:
           - boolean
           - 'null'
+        expected_sharing_revision:
+          type:
+          - string
+          - 'null'
+          format: uuid
         label:
           type:
           - string
           - 'null'
+        member_usernames:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        sharing_scope:
+          oneOf:
+          - type: string
+            enum:
+            - private
+            - public
+            - members
+          - type: 'null'
       additionalProperties: false
     QuotaKeyObservationHistoryItem:
       type: object
