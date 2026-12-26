@@ -71,7 +71,11 @@ pub(super) async fn forward_non_stream_responses_to_chat_response(
                 request,
                 request_ctx,
                 route_ctx,
-                CompatError::new(reqwest::StatusCode::BAD_GATEWAY, err.code, err.message),
+                if route_ctx.route.contributor().is_some() {
+                    super::contributed_error(reqwest::StatusCode::BAD_GATEWAY)
+                } else {
+                    CompatError::new(reqwest::StatusCode::BAD_GATEWAY, err.code, err.message)
+                },
             ))
             .await;
         }

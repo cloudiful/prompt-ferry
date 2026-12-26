@@ -554,6 +554,57 @@ pub async fn rekey_database(
         fencing: FENCING,
     };
     report.owners.push(factors(&tx, apply, old, new).await?);
+    if exists(&tx, "public_accounts").await? {
+        use super::entities::postgres::public_accounts::{Column, Entity};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+        if apply {
+            lock(&tx, "LOCK TABLE public_accounts IN ACCESS EXCLUSIVE MODE").await?;
+        }
+        let mut item = OwnerRekeyReport {
+            table: "public_accounts",
+            present: true,
+            ..Default::default()
+        };
+        let mut cursor = None;
+        loop {
+            let mut query = Entity::find()
+                .select_only()
+                .columns([Column::AccountId, Column::Credential])
+                .filter(Column::Credential.is_not_null());
+            if let Some(id) = cursor {
+                query = query.filter(Column::AccountId.gt(id));
+            }
+            let rows = query
+                .order_by_asc(Column::AccountId)
+                .limit(PAGE_SIZE)
+                .into_tuple::<(Uuid, serde_json::Value)>()
+                .all(&tx)
+                .await
+                .map_err(|_| failure())?;
+            if rows.is_empty() {
+                break;
+            }
+            for (id, value) in rows {
+                let envelope = serde_json::from_value(value).map_err(|_| failure())?;
+                let updated = rekey_envelope(&envelope, old, new)?;
+                if apply {
+                    Entity::update_many()
+                        .filter(Column::AccountId.eq(id))
+                        .col_expr(
+                            Column::Credential,
+                            Expr::val(serde_json::to_value(updated)?),
+                        )
+                        .exec(&tx)
+                        .await
+                        .map_err(|_| failure())?;
+                }
+                cursor = Some(id);
+                item.rows += 1;
+                item.envelopes += 1;
+            }
+        }
+        report.owners.push(item);
+    }
     let mut item = OwnerRekeyReport {
         table: "mcp_oauth_credentials",
         present: credential,

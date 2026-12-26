@@ -12,6 +12,8 @@ pub mod model_endpoint_rules;
 pub mod model_route_targets;
 pub mod openrouter_catalog_sources;
 pub mod provider_endpoints;
+pub mod public_account_pools;
+pub mod public_accounts;
 pub mod upgrade_gate;
 pub mod user_endpoint_settings;
 pub mod user_redaction_configs;

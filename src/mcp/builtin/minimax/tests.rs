@@ -1016,6 +1016,8 @@ async fn disabled_and_blank_keys_are_excluded() {
         updated_at: chrono::Utc::now(),
         api_keys: vec![
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: enabled,
                 endpoint_id,
                 key_label: "enabled".to_string(),
@@ -1026,6 +1028,8 @@ async fn disabled_and_blank_keys_are_excluded() {
                 updated_at: chrono::Utc::now(),
             },
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: Uuid::new_v4(),
                 endpoint_id,
                 key_label: "disabled".to_string(),
@@ -1036,6 +1040,8 @@ async fn disabled_and_blank_keys_are_excluded() {
                 updated_at: chrono::Utc::now(),
             },
             db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: Uuid::new_v4(),
                 endpoint_id,
                 key_label: "blank".to_string(),
@@ -1106,6 +1112,8 @@ fn endpoint_with(
             .into_iter()
             .enumerate()
             .map(|(position, (secret, enabled))| db::EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: Uuid::new_v4(),
                 endpoint_id,
                 key_label: format!("key-{position}"),

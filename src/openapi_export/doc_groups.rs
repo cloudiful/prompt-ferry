@@ -60,6 +60,9 @@ use crate::{
         me_delete_client_key,
         me_list_models,
         me_list_endpoint_catalog,
+        my_public_accounts, admin_public_accounts, set_endpoint_contributions, moderate_public_account,
+        create_public_account, update_public_account, delete_public_account,
+        public_account_device_start, public_account_device_poll, public_account_browser_start, public_account_browser_complete,
         me_list_model_route_catalog,
         me_endpoint_quota,
         my_wallet, user_wallet, adjust_wallet, billing_cases, billing_users, price_history, save_price,
@@ -76,6 +79,8 @@ use crate::{
     ),
     components(
         schemas(
+            PublicAccountEndpoint, PublicAccount, PublicAccountPoolResponse, PublicAccountOAuthLoginResponse,
+            PublicAccountCreate, PublicAccountUpdate, PublicAccountModeration, EndpointContributions,
             WalletView, WalletLine, WalletChange, CostDetail, BillingCase, BillingUser, ModelRate, PriceVersion,
             SetupStatus,
             SetupRequest,

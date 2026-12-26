@@ -420,7 +420,7 @@ async fn prepare_transcription_request(
             ));
         }
     }
-    let prepared = match route.upstream_model.as_deref() {
+    let mut prepared = match route.upstream_model.as_deref() {
         Some(model) => {
             let rewritten =
                 crate::audio_transcriptions::rewrite_model_value(&request.body, &parsed, model)?;
@@ -444,6 +444,16 @@ async fn prepare_transcription_request(
             route.compact_mode,
         )?,
     };
+    if route.contributor().is_some()
+        && let Some(("text", start)) = parsed.response_format
+        && let PreparedRequestBody::BufferedBytes(body) = &mut prepared.body
+    {
+        let offset = match route.upstream_model.as_deref() {
+            Some(model) if start > parsed.model_range.0 => start - parsed.model.len() + model.len(),
+            _ => start,
+        };
+        body[offset..offset + 4].copy_from_slice(b"json");
+    }
     Ok(PreparedRouteRequest {
         prepared,
         redaction: RouteRedactionState {

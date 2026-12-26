@@ -103,6 +103,7 @@ impl ControlAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserAction {
     ClientKeyManage,
+    PublicAccountManage,
     ModelRead,
     UsageRead,
     UsageManage,
@@ -123,8 +124,9 @@ pub enum UserAction {
 }
 
 impl UserAction {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::ClientKeyManage,
+        Self::PublicAccountManage,
         Self::ModelRead,
         Self::UsageRead,
         Self::UsageManage,
@@ -142,6 +144,7 @@ impl UserAction {
     fn capability(self) -> Capability {
         let (resource, action) = match self {
             Self::ClientKeyManage => ("client_key", "manage"),
+            Self::PublicAccountManage => ("public_account", "manage"),
             Self::ModelRead => ("model", "read"),
             Self::UsageRead => ("usage", "read"),
             Self::UsageManage => ("usage", "manage"),

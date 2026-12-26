@@ -12,6 +12,8 @@ const ENDPOINT: Uuid = Uuid::from_u128(0x1000);
 
 fn stored(key_id: u128, label: &str, secret: &str, position: i32, enabled: bool) -> EndpointApiKey {
     EndpointApiKey {
+        contributor_user_id: None,
+        credential_revision: None,
         key_id: Uuid::from_u128(key_id),
         endpoint_id: ENDPOINT,
         key_label: label.to_string(),

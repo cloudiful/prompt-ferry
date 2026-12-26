@@ -20,6 +20,21 @@ pub(super) async fn refresh_candidate_quota(
     let Some(state) = services.admin_state() else {
         return;
     };
+    let now = db::worker_local_minutes_now();
+    state.token_plan_quota.refresh_contributions(
+        state.chatgpt_quota_service.as_ref(),
+        candidate.rule_id,
+        candidate
+            .targets
+            .iter()
+            .filter(|target| db::candidate_target_is_active(target, now))
+            .flat_map(|target| {
+                target
+                    .api_keys
+                    .iter()
+                    .map(move |key| (target.provider, target.base_url.as_str(), key))
+            }),
+    );
     for target in &candidate.targets {
         state
             .token_plan_quota

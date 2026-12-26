@@ -15,6 +15,7 @@ mod providers;
 
 fn text() -> QuotaContext<'static> {
     QuotaContext {
+        user_id: None,
         model: Some("arbitrary-alias"),
         path: "/v1/responses",
     }

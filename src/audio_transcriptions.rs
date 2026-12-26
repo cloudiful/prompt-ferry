@@ -16,6 +16,7 @@ pub struct ParsedTranscription<'a> {
     pub boundary: std::borrow::Cow<'a, str>,
     pub model: &'a str,
     pub json_response: bool,
+    pub response_format: Option<(&'a str, usize)>,
     pub file: &'a [u8],
     pub model_range: (usize, usize),
     pub text_fragments: Vec<&'a str>,
@@ -190,7 +191,7 @@ pub fn parse<'a>(
     let mut file: Option<&[u8]> = None;
     let mut model: Option<(&str, (usize, usize))> = None;
     let mut stream: Option<&str> = None;
-    let mut response_format: Option<&str> = None;
+    let mut response_format = None;
     let mut prompt_seen = false;
     let mut text_fragments = Vec::new();
     let mut metadata_bytes = 0usize;
@@ -263,7 +264,7 @@ pub fn parse<'a>(
                 let text = std::str::from_utf8(value)
                     .map_err(|_| invalid("the `response_format` part must be valid UTF-8"))?;
                 metadata_bytes = metadata_bytes.saturating_add(value.len());
-                response_format = Some(text);
+                response_format = Some((text, value_start));
                 text_fragments.push(text);
             }
             Some("prompt") => {
@@ -314,7 +315,8 @@ pub fn parse<'a>(
         }
     }
     Ok(ParsedTranscription {
-        json_response: matches!(response_format, None | Some("json" | "verbose_json")),
+        json_response: matches!(response_format, None | Some(("json" | "verbose_json", _))),
+        response_format,
         boundary,
         model,
         file,

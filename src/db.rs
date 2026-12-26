@@ -12,6 +12,7 @@ pub mod mcp_oauth;
 mod partition_maintenance;
 mod pool_wait;
 pub mod pricing;
+pub(crate) mod public_accounts;
 pub mod quota_key_observations;
 pub mod quota_snapshots;
 pub mod rekey;

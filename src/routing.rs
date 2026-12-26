@@ -98,7 +98,7 @@ pub(crate) fn credential_binding(
     selection: &EndpointApiKeySelection,
 ) -> ResponseAffinityBinding {
     let (key_id, secret) = if target.has_oauth_token {
-        (None, "")
+        (selection.key_id, "")
     } else {
         (selection.key_id, selection.secret.as_str())
     };
@@ -131,6 +131,25 @@ pub fn select_bound_credential(
     binding: &ResponseAffinityBinding,
 ) -> Option<EndpointApiKeySelection> {
     if target.has_oauth_token {
+        if let Some(id) = binding.endpoint_key_id {
+            return target
+                .api_keys
+                .iter()
+                .find(|key| {
+                    key.endpoint_id == target.endpoint_id
+                        && key.enabled
+                        && key.key_id == id
+                        && !id.is_nil()
+                        && key.contributor_user_id.is_some()
+                        && key.api_key.is_empty()
+                        && binding.endpoint_key_fingerprint == api_key_fingerprint("")
+                })
+                .map(|key| EndpointApiKeySelection {
+                    key_id: Some(id),
+                    key_label: Some(key.key_label.clone()),
+                    secret: String::new(),
+                });
+        }
         return (binding.endpoint_key_id.is_none()
             && binding.endpoint_key_fingerprint == api_key_fingerprint(""))
         .then(subscription_selection);

@@ -234,6 +234,8 @@ mod tests {
 
     fn key(key_id: Uuid, label: &str, position: i32, enabled: bool) -> EndpointApiKey {
         EndpointApiKey {
+            contributor_user_id: None,
+            credential_revision: None,
             key_id,
             endpoint_id: Uuid::from_u64_pair(1, 0),
             key_label: label.to_string(),

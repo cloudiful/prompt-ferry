@@ -48,16 +48,41 @@ pub(super) fn select<'a>(
     audit: &AffinityFailureAudit,
     permission: NewSessionPreferencePermission,
 ) -> anyhow::Result<CandidateSelection<'a>> {
+    if let Some(key) = log.conversation_override_endpoint_key_id {
+        let target = candidate
+            .targets
+            .iter()
+            .find(|target| {
+                log.conversation_override_endpoint_id
+                    .is_none_or(|id| target.endpoint_id == id)
+                    && db::candidate_target_is_active(target, db::worker_local_minutes_now())
+                    && key_pool::override_key(target, key).is_some()
+            })
+            .ok_or_else(|| RouteAffinityError::target_unavailable(audit.clone()))?;
+        let pool = target_pool(target, Some(cache), context, Some(key));
+        let unit = pool
+            .units
+            .iter()
+            .find(|unit| unit.key.key_id == Some(key))
+            .ok_or(super::quota_unavailable::QuotaUnavailableError)?;
+        return Ok(candidate_quota_selection::selection(
+            candidate,
+            unit,
+            Some(key),
+            db::RouteSelectionReason::ConversationOverride,
+        ));
+    }
     if let Some(id) = log.conversation_override_endpoint_id {
         let target = candidate_target_by_endpoint(candidate, id)
             .filter(|target| db::candidate_target_is_active(target, db::worker_local_minutes_now()))
             .ok_or_else(|| RouteAffinityError::target_unavailable(audit.clone()))?;
-        let pool = target_pool(
+        let mut pool = target_pool(
             target,
             Some(cache),
             context,
             log.conversation_override_endpoint_key_id,
         );
+        key_pool::prefer_owned(&mut pool.units, context.user_id);
         if let Some(unit) = key_pool::draw(&pool.units, stable) {
             return Ok(candidate_quota_selection::selection(
                 candidate,
@@ -66,17 +91,22 @@ pub(super) fn select<'a>(
                 db::RouteSelectionReason::ConversationOverride,
             ));
         }
+        return Err(super::quota_unavailable::QuotaUnavailableError.into());
+    }
+    if let Some(owned) = key_pool::owned_selection(candidate, Some(cache), context, stable) {
+        return Ok(owned);
     }
     if let Some(target) = log
         .preferred_endpoint_id
         .and_then(|id| candidate_target_by_endpoint(candidate, id))
     {
-        let pool = target_pool(
+        let mut pool = target_pool(
             target,
             Some(cache),
             context,
             log.conversation_override_endpoint_key_id,
         );
+        key_pool::prefer_owned(&mut pool.units, context.user_id);
         if let Some(unit) = key_pool::draw(&pool.units, stable) {
             return Ok(candidate_quota_selection::selection(
                 candidate,
@@ -97,12 +127,13 @@ pub(super) fn select<'a>(
             .iter()
             .find(|target| target.prefer_new_sessions)
     {
-        let pool = target_pool(
+        let mut pool = target_pool(
             target,
             Some(cache),
             context,
             log.conversation_override_endpoint_key_id,
         );
+        key_pool::prefer_owned(&mut pool.units, context.user_id);
         if let Some(unit) = key_pool::draw(&pool.units, stable) {
             return Ok(candidate_quota_selection::selection(
                 candidate,

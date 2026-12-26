@@ -524,7 +524,14 @@ pub async fn fetch_stored_endpoint_quota(
         let account_id = codex_account_id_from_access_token(&stored.access_token);
         (stored.access_token.clone(), account_id, false)
     };
-    match fetch_chatgpt_quota(client, &access_token, account_id.as_deref()).await {
+    let fetch = async |token: &str, account: Option<&str>| {
+        if stored.contributed {
+            fetch_chatgpt_quota_at(client, CHATGPT_BACKEND_BASE_URL, token, account).await
+        } else {
+            fetch_chatgpt_quota(client, token, account).await
+        }
+    };
+    match fetch(&access_token, account_id.as_deref()).await {
         Ok(quota) => Ok(quota),
         Err(ChatgptBackendError::Upstream {
             status: Some(401), ..
@@ -534,7 +541,7 @@ pub async fn fetch_stored_endpoint_quota(
                     .await?;
             access_token = tokens.access_token;
             account_id = codex_account_id_from_access_token(&access_token);
-            fetch_chatgpt_quota(client, &access_token, account_id.as_deref()).await
+            fetch(&access_token, account_id.as_deref()).await
         }
         Err(error) => Err(error),
     }
@@ -670,13 +677,12 @@ async fn refresh_endpoint_token(
     if reuse_current {
         return Ok(current_token_response(stored));
     }
-    let tokens = match refresh_chatgpt_tokens(
-        client,
-        &chatgpt_oauth_issuer(),
-        &stored.refresh_token,
-    )
-    .await
-    {
+    let issuer = if stored.contributed {
+        CHATGPT_ISSUER.to_owned()
+    } else {
+        chatgpt_oauth_issuer()
+    };
+    let tokens = match refresh_chatgpt_tokens(client, &issuer, &stored.refresh_token).await {
         Ok(tokens) => tokens,
         Err(ChatgptOAuthError::InvalidGrant(message)) => {
             let invalidated = repository

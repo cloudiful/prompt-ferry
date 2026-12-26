@@ -73,7 +73,7 @@ pub(super) async fn initialize_request(
         prepare_request_prompt_log(
             state,
             request,
-            request.user_id.filter(|id| *id > 0),
+            user_id.filter(|id| *id > 0),
             request_model.as_deref(),
             &prompt_logging_policy,
             redact_content,

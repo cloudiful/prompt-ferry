@@ -1073,6 +1073,8 @@ mod route_test_probe_tests {
         position: i32,
     ) -> db::EndpointApiKey {
         db::EndpointApiKey {
+            contributor_user_id: None,
+            credential_revision: None,
             key_id,
             endpoint_id,
             key_label: "primary".to_string(),

@@ -213,6 +213,7 @@ impl EndpointPlan {
 /// responses.
 #[derive(Clone)]
 pub struct EndpointOAuthToken {
+    pub(crate) contributed: bool,
     pub endpoint_id: uuid::Uuid,
     pub access_token: String,
     pub refresh_token: String,
@@ -269,8 +270,24 @@ pub fn normalize_service_tier(raw: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+impl std::fmt::Debug for EndpointApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndpointApiKey")
+            .field("key_id", &self.key_id)
+            .field("endpoint_id", &self.endpoint_id)
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct EndpointApiKey {
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub contributor_user_id: Option<i64>,
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub credential_revision: Option<uuid::Uuid>,
     pub key_id: uuid::Uuid,
     pub endpoint_id: uuid::Uuid,
     pub key_label: String,
@@ -688,6 +705,7 @@ mod tests {
         // impl renders byte counts; a regression that echoes a secret fails
         // this test instead of leaking at runtime.
         let token = EndpointOAuthToken {
+            contributed: false,
             endpoint_id: uuid::Uuid::new_v4(),
             access_token: "access-secret-value".to_string(),
             refresh_token: "refresh-secret-value".to_string(),

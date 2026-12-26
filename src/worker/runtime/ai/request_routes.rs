@@ -5,12 +5,13 @@ use crate::{config::WorkerConfig, db};
 use super::super::{
     RequestExecutionContext, context::RuntimeServices, discover_dynamic_model_route,
     materialize_route_api_key_selection_with_quota, request_assembly::BufferedBridgeRequest,
-    routing::clear_invalid_conversation_endpoint_key_override, select_route_for_candidate,
+    select_route_for_candidate,
 };
 
 pub(super) enum RouteResolution {
     Ready {
         route: Box<db::RouteConfig>,
+        invalid_override: bool,
         quota_probe: Option<crate::worker::runtime::routing::QuotaProbePermit>,
     },
 }
@@ -40,6 +41,7 @@ async fn resolve_no_state_route(
 ) -> anyhow::Result<RouteResolution> {
     Ok(RouteResolution::Ready {
         route: Box::new(default_route(config, request)),
+        invalid_override: false,
         quota_probe: None,
     })
 }
@@ -64,7 +66,11 @@ async fn resolve_admin_route(
     )
     .await?;
 
-    if let Some(candidate) = candidate {
+    if let Some(mut candidate) = candidate {
+        state
+            .config_repository
+            .attach_public_accounts(&mut candidate)
+            .await?;
         let selected = select_route_for_candidate(
             services,
             request_ctx,
@@ -77,6 +83,7 @@ async fn resolve_admin_route(
         .ok_or_else(|| anyhow!("route not found"))?;
         return Ok(RouteResolution::Ready {
             route: Box::new(selected.route),
+            invalid_override: selected.invalid_override,
             quota_probe: selected.quota_probe,
         });
     }
@@ -97,6 +104,18 @@ async fn resolve_admin_route(
     let mut route = dynamic_route
         .or(fallback_route)
         .ok_or_else(|| anyhow!("route not found"))?;
+    state
+        .config_repository
+        .attach_public_route_accounts(&mut route)
+        .await?;
+    state.token_plan_quota.refresh_contributions(
+        state.chatgpt_quota_service.as_ref(),
+        route.route_id,
+        route
+            .api_keys
+            .iter()
+            .map(|key| (route.provider, route.base_url.as_str(), key)),
+    );
     state
         .token_plan_quota
         .hydrate_chatgpt_subscription(
@@ -122,17 +141,12 @@ async fn resolve_admin_route(
         &request_ctx.request_prompt_log,
         Some(&state.token_plan_quota),
     )?;
-    clear_invalid_conversation_endpoint_key_override(
-        services,
-        &request_ctx.request_prompt_log,
-        key_selection.invalid_conversation_override,
-    )
-    .await;
     route.api_key = key_selection.selection.secret;
     route.endpoint_key_id = key_selection.selection.key_id;
     route.endpoint_key_label = key_selection.selection.key_label;
     Ok(RouteResolution::Ready {
         route: Box::new(route),
+        invalid_override: key_selection.invalid_conversation_override,
         quota_probe: key_selection.quota_probe,
     })
 }

@@ -274,12 +274,16 @@ async fn resolve_realtime_route(
     };
     let InitializedRequest { request_ctx, .. } =
         super::request_init::initialize_request(&fake_request, services).await?;
-    let super::request_routes::RouteResolution::Ready { route, quota_probe } =
-        resolve_route(&fake_request, config, services, &request_ctx).await?;
+    let super::request_routes::RouteResolution::Ready {
+        route, quota_probe, ..
+    } = resolve_route(&fake_request, config, services, &request_ctx).await?;
     let (mut route, quota_probe) = (*route, quota_probe);
     super::request::resolve_auto_protocol(&mut route, &request.path)
         .map_err(|err| anyhow!("{}: {}", err.code, err.message))?;
-    let supports_realtime = route.native_api == NativeApi::Realtime;
+    let supports_realtime = route.native_api == NativeApi::Realtime && !route.has_oauth_token;
+    if supports_realtime {
+        super::super::routing::reserve_route(services, &fake_request, &route);
+    }
     supports_realtime
         .then_some((route, quota_probe))
         .ok_or_else(|| {

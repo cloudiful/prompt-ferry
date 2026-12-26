@@ -124,6 +124,7 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/me/client-keys/{key_id}",
             patch(me::update_client_key).delete(me::delete_client_key),
         )
+        .merge(public_accounts::public_account_routes())
         .route("/me/models", get(me::list_available_models))
         // Issue #99 P1: the safe, read-only catalogs for ordinary
         // authenticated users. They never reach a control action.

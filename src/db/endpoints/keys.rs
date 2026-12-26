@@ -59,6 +59,8 @@ where
             .entry(row.endpoint_id)
             .or_default()
             .push(EndpointApiKey {
+                contributor_user_id: None,
+                credential_revision: None,
                 key_id: row.key_id,
                 endpoint_id: row.endpoint_id,
                 key_label: row.key_label,

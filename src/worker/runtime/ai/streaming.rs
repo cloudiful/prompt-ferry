@@ -339,8 +339,11 @@ pub(super) async fn forward_streaming_response(
         &mut stream_diag,
     )
     .await?;
-    let log_stream_adapter_error =
-        |provider_response_id: Option<&str>, provider_model: Option<&str>, err: &CompatError| {
+    let stream_adapter_error =
+        |provider_response_id: Option<&str>, provider_model: Option<&str>, err: CompatError| {
+            if route_ctx.route.contributor().is_some() {
+                return super::forward::contributed_error(err.status);
+            }
             error!(
                 request_id = %request.request_id,
                 model = request_ctx
@@ -353,6 +356,7 @@ pub(super) async fn forward_streaming_response(
                 streaming = true,
                 "failed adapting invalid upstream tool call arguments"
             );
+            err
         };
 
     let mut stream = response.bytes_stream();
@@ -543,10 +547,10 @@ pub(super) async fn forward_streaming_response(
                     match adapter.push_chunk(&chunk) {
                         Ok(output_chunks) => output_chunks,
                         Err(err) => {
-                            log_stream_adapter_error(
+                            let err = stream_adapter_error(
                                 adapter.provider_response_id(),
                                 adapter.model_name(),
-                                &err,
+                                err,
                             );
                             stream_diag.record_timings(request_ctx.elapsed_ms(), ttft_ms);
                             stream_diag
@@ -566,10 +570,10 @@ pub(super) async fn forward_streaming_response(
                     match adapter.push_chunk(&chunk) {
                         Ok(output_chunks) => output_chunks,
                         Err(err) => {
-                            log_stream_adapter_error(
+                            let err = stream_adapter_error(
                                 adapter.provider_response_id(),
                                 adapter.model_name(),
-                                &err,
+                                err,
                             );
                             stream_diag.record_timings(request_ctx.elapsed_ms(), ttft_ms);
                             stream_diag
@@ -589,10 +593,10 @@ pub(super) async fn forward_streaming_response(
                     match adapter.push_chunk(&chunk) {
                         Ok(output_chunks) => output_chunks,
                         Err(err) => {
-                            log_stream_adapter_error(
+                            let err = stream_adapter_error(
                                 adapter.provider_response_id(),
                                 adapter.model_name(),
-                                &err,
+                                err,
                             );
                             stream_diag.record_timings(request_ctx.elapsed_ms(), ttft_ms);
                             stream_diag
@@ -655,11 +659,8 @@ pub(super) async fn forward_streaming_response(
         let output_chunks = match adapter.finish() {
             Ok(output_chunks) => output_chunks,
             Err(err) => {
-                log_stream_adapter_error(
-                    adapter.provider_response_id(),
-                    adapter.model_name(),
-                    &err,
-                );
+                let err =
+                    stream_adapter_error(adapter.provider_response_id(), adapter.model_name(), err);
                 return Box::pin(respond_with_client_error(
                     services,
                     request,
@@ -683,11 +684,8 @@ pub(super) async fn forward_streaming_response(
         let output_chunks = match adapter.finish() {
             Ok(output_chunks) => output_chunks,
             Err(err) => {
-                log_stream_adapter_error(
-                    adapter.provider_response_id(),
-                    adapter.model_name(),
-                    &err,
-                );
+                let err =
+                    stream_adapter_error(adapter.provider_response_id(), adapter.model_name(), err);
                 return Box::pin(respond_with_client_error(
                     services,
                     request,
@@ -711,11 +709,8 @@ pub(super) async fn forward_streaming_response(
         let output_chunks = match adapter.finish() {
             Ok(output_chunks) => output_chunks,
             Err(err) => {
-                log_stream_adapter_error(
-                    adapter.provider_response_id(),
-                    adapter.model_name(),
-                    &err,
-                );
+                let err =
+                    stream_adapter_error(adapter.provider_response_id(), adapter.model_name(), err);
                 return Box::pin(respond_with_client_error(
                     services,
                     request,

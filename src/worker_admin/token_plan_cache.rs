@@ -9,6 +9,7 @@ use std::{
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
+mod contributions;
 mod eligibility;
 mod observation;
 mod refresh;
@@ -33,6 +34,7 @@ struct ReservationState {
 pub(crate) struct TokenPlanQuotaCache {
     entries: Arc<RwLock<HashMap<Uuid, CachedUsage>>>,
     refresh_locks: Arc<Mutex<HashMap<Uuid, Arc<Mutex<refresh::RefreshState>>>>>,
+    contribution_cursors: Arc<std::sync::Mutex<HashMap<Uuid, Uuid>>>,
     reservations: Arc<std::sync::Mutex<HashMap<(Uuid, Uuid), ReservationState>>>,
     subscription: Arc<
         std::sync::RwLock<HashMap<Uuid, super::chatgpt_quota_service::ChatGptQuotaRoutingSnapshot>>,

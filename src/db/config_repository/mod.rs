@@ -47,11 +47,15 @@ pub use snapshot_source::build_config_snapshot;
 #[derive(Clone)]
 pub struct ConfigRepository {
     pool: PgPool,
+    pub(crate) account_manager: Option<crate::relay_secrets::RelaySecretManager>,
 }
 
 impl ConfigRepository {
     pub fn postgres(pool: &PgPool) -> Self {
-        Self { pool: pool.clone() }
+        Self {
+            pool: pool.clone(),
+            account_manager: None,
+        }
     }
 
     pub fn pool(&self) -> &PgPool {

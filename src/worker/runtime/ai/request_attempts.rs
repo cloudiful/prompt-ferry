@@ -88,9 +88,36 @@ impl std::error::Error for UpstreamAttemptFailure {
     }
 }
 
-#[derive(Debug)]
+pub(super) fn route_error(route: &db::RouteConfig, error: anyhow::Error) -> anyhow::Error {
+    use super::super::bridge::BridgeSendError;
+    if route.contributor().is_none() {
+        return error;
+    }
+    if let Some(bridge) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<BridgeSendError>())
+    {
+        return anyhow::Error::new(match bridge {
+            BridgeSendError::Closed => BridgeSendError::Closed,
+            BridgeSendError::TooLarge => BridgeSendError::TooLarge,
+            BridgeSendError::Encoding(_) => {
+                BridgeSendError::Encoding("relay encoding failed".into())
+            }
+        });
+    }
+    if error.to_string().contains("upstream_response_too_large") {
+        return anyhow!("upstream_response_too_large");
+    }
+    anyhow!("upstream request failed")
+}
+
 pub(super) enum ForwardOutcome {
     Handled,
+    Retry(
+        Box<db::RouteConfig>,
+        Option<crate::worker::runtime::routing::QuotaProbePermit>,
+        usize,
+    ),
     CompatError(CompatError),
     TransportError {
         error: anyhow::Error,
@@ -111,7 +138,9 @@ pub(super) struct RouteForwardRequest<'a> {
 
 pub(super) async fn forward_route_request_with_probe(
     input: RouteForwardRequest<'_>,
-    mut quota_probe: Option<crate::worker::runtime::routing::QuotaProbePermit>,
+    quota_probe: Option<crate::worker::runtime::routing::QuotaProbePermit>,
+    quota_failovers: usize,
+    attempt_offset: usize,
 ) -> anyhow::Result<ForwardOutcome> {
     let RouteForwardRequest {
         services,
@@ -123,25 +152,29 @@ pub(super) async fn forward_route_request_with_probe(
         content_logging_enabled,
         raw_content_logging_enabled,
     } = input;
-    let mut route = route.clone();
     let transcription = crate::audio_transcriptions::is_path(&request.path);
     let images_request = images::is_images_request(&request.path);
-    let mut feedback_factory = AttemptFeedbackFactory::new(
+    let feedback_factory = AttemptFeedbackFactory::new(
         services.admin_state().map(|state| &state.token_plan_quota),
-        &route,
-        quota_probe.clone(),
+        route,
+        quota_probe,
     );
 
     let prepared = match prepare_upstream_request_for_route(
         services.admin_state(),
-        &route,
+        route,
         request,
         request_ctx.request_prompt_log.conversation_id,
     )
     .await
     {
         Ok(prepared) => prepared,
-        Err(err) => return Ok(ForwardOutcome::CompatError(err)),
+        Err(mut err) => {
+            if route.contributor().is_some() {
+                err.message = "upstream request preparation failed".into();
+            }
+            return Ok(ForwardOutcome::CompatError(err));
+        }
     };
     // Issue #564 Task 1: the prepared turn owns the redaction session; publish
     // it on the request context before any record is written so the failure and
@@ -156,21 +189,23 @@ pub(super) async fn forward_route_request_with_probe(
         redaction.redacted_request_json,
         redaction.session,
     );
-    let upstream_url = upstream_url_for_route(&route, &prepared.path);
+    let upstream_url = upstream_url_for_route(route, &prepared.path);
     // Issue #599 R2c: a stored ChatGPT OAuth token routes this endpoint to the
     // Codex backend with the subscription credential. Resolution refreshes an
     // expired token up front (best effort) and reports a revoked login as a
     // clear client error instead of silently falling back to the platform key.
-    let mut chatgpt_auth = if transcription && !route.has_oauth_token {
-        None
-    } else {
-        match resolve_chatgpt_auth(services, &route).await {
-            Ok(auth) => auth,
-            Err(err) => return Ok(ForwardOutcome::CompatError(err)),
-        }
+    let mut chatgpt_auth = match resolve_chatgpt_auth(services, route).await {
+        Ok(auth) => auth,
+        Err(err) => return Ok(ForwardOutcome::CompatError(err)),
     };
     let chatgpt_url = if chatgpt_auth.is_some() {
-        match chatgpt_backend::chatgpt_codex_url(&prepared.path) {
+        let url = if route.contributor().is_some() {
+            chatgpt_backend::chatgpt_codex_path(&prepared.path)
+                .map(|path| format!("{}{path}", chatgpt_backend::CHATGPT_BACKEND_BASE_URL))
+        } else {
+            chatgpt_backend::chatgpt_codex_url(&prepared.path)
+        };
+        match url {
             Some(url) => Some(url),
             None => {
                 return Ok(ForwardOutcome::CompatError(CompatError::new(
@@ -199,7 +234,7 @@ pub(super) async fn forward_route_request_with_probe(
         )
         .await;
     }
-    log_prepared_upstream_summary(&route, &prepared);
+    log_prepared_upstream_summary(route, &prepared);
     // Issue #502 Task 4: ferry-side self-summarize compact. Non-Responses
     // targets with `compact_mode=self_summarize` never call upstream
     // compact; prune + one same-route summarize call produce the plaintext
@@ -209,7 +244,7 @@ pub(super) async fn forward_route_request_with_probe(
             services,
             request,
             request_ctx,
-            &route,
+            route,
             &prepared,
             &feedback_factory,
             ResponseLoggingContext {
@@ -232,7 +267,7 @@ pub(super) async fn forward_route_request_with_probe(
     let thinking_downgrade = thinking_downgrade::resolve_thinking_disposition(
         services.admin_state(),
         request_ctx.request_prompt_log.parent_event_id,
-        &route,
+        route,
         prepared_body_bytes(&prepared.body),
     )
     .await;
@@ -256,12 +291,12 @@ pub(super) async fn forward_route_request_with_probe(
     let thinking_downgrade_enabled = !transcription
         && !images_request
         && !thinking_downgrade_bypassed
-        && thinking_downgrade::thinking_downgrade_enabled_for(&route);
+        && thinking_downgrade::thinking_downgrade_enabled_for(route);
     // The downgraded copy is only materialized when a downgrade is actually
     // going to be sent: the pre-flight decision here, or a fingerprint
     // rejection later.
     let mut downgraded_body = if thinking_downgrade_enabled && thinking_downgrade.is_downgraded() {
-        downgrade_prepared_body(&route, &prepared.body)
+        downgrade_prepared_body(route, &prepared.body)
     } else {
         None
     };
@@ -270,12 +305,15 @@ pub(super) async fn forward_route_request_with_probe(
     let mut pending_thinking_echo: Option<ThinkingEchoRetrySignal> = None;
     let mut retried = false;
     let mut last_retried_phase = None;
-    let mut attempt = 0usize;
-    let mut quota_failovers = 0usize;
+    let mut attempt = attempt_offset;
+    anyhow::ensure!(
+        attempt < MAX_UPSTREAM_ATTEMPTS,
+        "upstream attempt limit reached"
+    );
     loop {
         let attempt_number = attempt + 1;
         if images_request {
-            if let Err(err) = images::ensure_subscription_route(&route) {
+            if let Err(err) = images::ensure_subscription_route(route) {
                 return Ok(ForwardOutcome::CompatError(err));
             }
             if chatgpt_auth.is_none() {
@@ -287,16 +325,14 @@ pub(super) async fn forward_route_request_with_probe(
         // Issue #368 Phase D: per-route proxy client. Direct routes clone
         // the shared client unchanged; proxy routes use the pooled client.
         // Invalid proxy fails closed without echoing userinfo.
-        let proxy_client = match proxy::client_for_route(&services.client, &route) {
+        let proxy_client = match proxy::client_for_route(&services.client, route) {
             Ok(client) => client,
             Err(message) => {
                 tracing::warn!(
                     event = "invalid_proxy_url",
                     request_id = %request_ctx.request_id,
                     endpoint_id = %route.route_id,
-                    proxy = %crate::db::redact_proxy_url_for_log(
-                        route.proxy_url.as_deref().unwrap_or_default()
-                    ),
+                    proxy = %proxy::redacted_proxy_for_log(route),
                     "rejecting upstream request with invalid proxy configuration"
                 );
                 return Ok(ForwardOutcome::TransportError {
@@ -305,12 +341,12 @@ pub(super) async fn forward_route_request_with_probe(
                 });
             }
         };
-        if !proxy::redacted_proxy_for_log(&route).is_empty() {
+        if !proxy::redacted_proxy_for_log(route).is_empty() {
             tracing::debug!(
                 event = "upstream_via_proxy",
                 request_id = %request_ctx.request_id,
                 endpoint_id = %route.route_id,
-                proxy = %proxy::redacted_proxy_for_log(&route),
+                proxy = %proxy::redacted_proxy_for_log(route),
                 "sending upstream request via configured proxy"
             );
         }
@@ -321,7 +357,7 @@ pub(super) async fn forward_route_request_with_probe(
                     client: &proxy_client,
                     method,
                     url,
-                    route: &route,
+                    route,
                     path: &prepared.path,
                     body,
                 },
@@ -333,7 +369,7 @@ pub(super) async fn forward_route_request_with_probe(
                     client: &proxy_client,
                     method,
                     url: &upstream_url,
-                    route: &route,
+                    route,
                     path: &prepared.path,
                     body,
                 },
@@ -344,8 +380,17 @@ pub(super) async fn forward_route_request_with_probe(
                 request_ctx.request_id,
             ),
         };
-        if route.provider == db::EndpointProvider::OpenAi
+        if route.contributor().is_some()
+            && let Some(state) = services.admin_state()
+        {
+            state.token_plan_quota.refresh_selected_contribution(
+                state.chatgpt_quota_service.as_ref(),
+                route,
+                false,
+            );
+        } else if route.provider == db::EndpointProvider::OpenAi
             && chatgpt_auth.is_some()
+            && route.endpoint_key_id.is_none()
             && let Some(service) = services
                 .admin_state()
                 .and_then(|state| state.chatgpt_quota_service.as_deref())
@@ -359,11 +404,15 @@ pub(super) async fn forward_route_request_with_probe(
                 let retryable = UpstreamFailurePhase::BeforeResponseHeaders.is_transient(&err);
                 let failure = UpstreamAttemptFailure {
                     phase: UpstreamFailurePhase::BeforeResponseHeaders,
-                    error: anyhow!(err).context("upstream request failed"),
+                    error: if route.contributor().is_some() {
+                        anyhow!("upstream request failed")
+                    } else {
+                        anyhow!(err).context("upstream request failed")
+                    },
                     retryable,
                 };
                 if !transcription && failure.retryable && attempt_number < MAX_UPSTREAM_ATTEMPTS {
-                    if retry_after_backoff(request_ctx, &route, attempt, &failure, &cancellation)
+                    if retry_after_backoff(request_ctx, route, attempt, &failure, &cancellation)
                         .await
                     {
                         retried = true;
@@ -377,7 +426,7 @@ pub(super) async fn forward_route_request_with_probe(
                     });
                 }
                 if failure.retryable {
-                    log_retry_exhausted(request_ctx, &route, attempt_number, &failure);
+                    log_retry_exhausted(request_ctx, route, attempt_number, &failure);
                 }
                 return Ok(ForwardOutcome::TransportError {
                     error: failure.error,
@@ -389,7 +438,8 @@ pub(super) async fn forward_route_request_with_probe(
                 // rejects the subscription access token. The `refreshed` guard
                 // bounds it to a single retry, so a token that is still
                 // rejected after a successful refresh is surfaced unchanged.
-                if response.status() == reqwest::StatusCode::UNAUTHORIZED
+                if attempt_number < MAX_UPSTREAM_ATTEMPTS
+                    && response.status() == reqwest::StatusCode::UNAUTHORIZED
                     && chatgpt_auth.as_ref().is_some_and(|auth| !auth.refreshed)
                     && let Some(repository) = chatgpt_repository(services)
                 {
@@ -406,7 +456,7 @@ pub(super) async fn forward_route_request_with_probe(
                     match chatgpt_backend::refresh_rejected_endpoint_token(
                         &repository,
                         &proxy_client,
-                        route.route_id,
+                        route.endpoint_key_id.unwrap_or(route.route_id),
                         &rejected_access_token,
                     )
                     .await
@@ -416,27 +466,20 @@ pub(super) async fn forward_route_request_with_probe(
                             attempt += 1;
                             continue;
                         }
-                        Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(message)) => {
-                            return Ok(ForwardOutcome::CompatError(CompatError::new(
-                                reqwest::StatusCode::UNAUTHORIZED,
-                                "chatgpt_login_invalid",
-                                format!(
-                                    "ChatGPT subscription login is no longer valid; complete the OAuth login again ({message})"
-                                ),
-                            )));
+                        Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(_)) => {
+                            return Ok(ForwardOutcome::CompatError(chatgpt_login_invalid()));
                         }
-                        Err(error) => {
+                        Err(_) => {
                             tracing::warn!(
                                 event = "chatgpt_token_refresh_failed",
                                 request_id = %request_ctx.request_id,
                                 endpoint_id = %route.route_id,
-                                error = %error,
                                 "returning the upstream 401 after a failed ChatGPT token refresh"
                             );
                         }
                     }
                 }
-                let route_ctx = RouteExecutionContext::new(&route)
+                let route_ctx = RouteExecutionContext::new(route)
                     .with_attempt_feedback(attempt_feedback.clone());
                 let response_ctx = ResponseForwardContext {
                     route_ctx: &route_ctx,
@@ -452,7 +495,9 @@ pub(super) async fn forward_route_request_with_probe(
                     response_adapter: prepared.response_adapter,
                     attempt_feedback: route_ctx.attempt_feedback.clone(),
                     services,
-                    quota_failover_enabled: !transcription && !route.api_keys.is_empty(),
+                    quota_failover_enabled: !transcription
+                        && attempt_number < MAX_UPSTREAM_ATTEMPTS
+                        && !route.api_keys.is_empty(),
                 };
                 let outcome =
                     Box::pin(handle_attempt_response(response, response_ctx.cloned())).await?;
@@ -461,7 +506,7 @@ pub(super) async fn forward_route_request_with_probe(
                         if retried {
                             log_retry_succeeded(
                                 request_ctx,
-                                &route,
+                                route,
                                 attempt_number,
                                 last_retried_phase,
                             );
@@ -481,9 +526,13 @@ pub(super) async fn forward_route_request_with_probe(
                         return Ok(ForwardOutcome::Handled);
                     }
                     AttemptOutcome::ThinkingEchoRetry(signal) => {
-                        if !thinking_retried && !thinking_off && thinking_downgrade_enabled {
+                        if attempt_number < MAX_UPSTREAM_ATTEMPTS
+                            && !thinking_retried
+                            && !thinking_off
+                            && thinking_downgrade_enabled
+                        {
                             if downgraded_body.is_none() {
-                                downgraded_body = downgrade_prepared_body(&route, &prepared.body);
+                                downgraded_body = downgrade_prepared_body(route, &prepared.body);
                             }
                             if downgraded_body.is_some() {
                                 thinking_retried = true;
@@ -529,25 +578,21 @@ pub(super) async fn forward_route_request_with_probe(
                     }
                     AttemptOutcome::QuotaFailover(signal) => {
                         if let Some((failover_route, failover_probe)) = next_quota_failover_route(
-                            &route,
+                            route,
                             request,
                             request_ctx,
                             services,
                             quota_failovers,
                         )
                         .await
+                        .transpose()?
                         {
-                            log_quota_failover_retry(request_ctx, &route, &failover_route);
-                            quota_failovers += 1;
-                            route = failover_route;
-                            quota_probe = failover_probe;
-                            feedback_factory = AttemptFeedbackFactory::new(
-                                services.admin_state().map(|state| &state.token_plan_quota),
-                                &route,
-                                quota_probe.clone(),
-                            );
-                            attempt += 1;
-                            continue;
+                            log_quota_failover_retry(request_ctx, route, &failover_route);
+                            return Ok(ForwardOutcome::Retry(
+                                Box::new(failover_route),
+                                failover_probe,
+                                attempt_number,
+                            ));
                         }
                         Box::pin(respond_upstream_error(
                             &response_ctx,
@@ -558,14 +603,15 @@ pub(super) async fn forward_route_request_with_probe(
                         .await?;
                         return Ok(ForwardOutcome::Handled);
                     }
-                    AttemptOutcome::Failure(failure) => {
+                    AttemptOutcome::Failure(mut failure) => {
+                        failure.error = route_error(route, failure.error);
                         if !transcription
                             && failure.retryable
                             && attempt_number < MAX_UPSTREAM_ATTEMPTS
                         {
                             if retry_after_backoff(
                                 request_ctx,
-                                &route,
+                                route,
                                 attempt,
                                 &failure,
                                 &cancellation,
@@ -583,7 +629,7 @@ pub(super) async fn forward_route_request_with_probe(
                             });
                         }
                         if failure.retryable {
-                            log_retry_exhausted(request_ctx, &route, attempt_number, &failure);
+                            log_retry_exhausted(request_ctx, route, attempt_number, &failure);
                         }
                         return Ok(ForwardOutcome::TransportError {
                             error: failure.error,
@@ -661,7 +707,11 @@ async fn handle_self_summarize_compact(
             Err(err) => {
                 return Ok(fail(
                     "compact_summarize_failed",
-                    format!("self-summarize compact failed: {err}"),
+                    if route.contributor().is_some() {
+                        "self-summarize compact failed".to_owned()
+                    } else {
+                        format!("self-summarize compact failed: {err}")
+                    },
                 ));
             }
         };
@@ -838,21 +888,84 @@ async fn next_quota_failover_route(
     request_ctx: &RequestExecutionContext,
     services: &RuntimeServices,
     quota_failovers: usize,
-) -> Option<(
-    db::RouteConfig,
-    Option<crate::worker::runtime::routing::QuotaProbePermit>,
-)> {
+) -> Option<
+    anyhow::Result<(
+        db::RouteConfig,
+        Option<crate::worker::runtime::routing::QuotaProbePermit>,
+    )>,
+> {
     if quota_failovers >= MAX_QUOTA_FAILOVERS {
         return None;
+    }
+    let log = &request_ctx.request_prompt_log;
+    if log.conversation_override_endpoint_key_id.is_some() {
+        return None;
+    }
+    if let Some(rule_id) = route.model_route_rule_id
+        && route
+            .api_keys
+            .iter()
+            .any(|key| key.contributor_user_id.is_some())
+    {
+        let state = services.admin_state()?;
+        let user = request.user_id?;
+        let (_, candidate) = db::resolve_model_route_with_fallback(
+            &state.pool,
+            user,
+            request_ctx.request_model.as_deref(),
+            false,
+        )
+        .await
+        .ok()?;
+        let mut candidate = candidate.filter(|candidate| candidate.rule_id == rule_id)?;
+        if log.request_previous_response_id.is_some()
+            || log.conversation_override_endpoint_id.is_some()
+        {
+            candidate.targets.retain(|target| {
+                target.endpoint_id == route.route_id
+                    && target.upstream_model == route.upstream_model
+            });
+        }
+        state
+            .config_repository
+            .attach_public_accounts(&mut candidate)
+            .await
+            .ok()?;
+        let selected = super::super::select_route_for_candidate(
+            services,
+            request_ctx,
+            &candidate,
+            request,
+            user,
+            request.client_key_hash.as_deref(),
+        )
+        .await;
+        let selected = match selected {
+            Ok(selected) => selected?,
+            Err(err) if err.is::<super::super::billing::PaymentRejection>() => {
+                return Some(Err(err));
+            }
+            Err(_) => return None,
+        };
+        let mut next = selected.route;
+        if next.route_id == route.route_id
+            && (next.endpoint_key_id == route.endpoint_key_id
+                || (!route.has_oauth_token && next.api_key == route.api_key))
+        {
+            return None;
+        }
+        next.route_selection_reason = db::RouteSelectionReason::QuotaFailover;
+        return Some(Ok((next, selected.quota_probe)));
     }
     let failed_key_id = route.endpoint_key_id;
     let failed_secret = route.api_key.as_str();
     let mut candidate = route.clone();
     candidate.api_keys.retain(|key| {
         key.endpoint_id != route.route_id
-            || (Some(key.key_id) != failed_key_id && key.api_key.as_str() != failed_secret)
+            || (Some(key.key_id) != failed_key_id
+                && (route.has_oauth_token || key.api_key.as_str() != failed_secret))
     });
-    if candidate.api_keys.is_empty() {
+    if candidate.api_keys.is_empty() && !route.has_oauth_token {
         return None;
     }
     if let Some(state) = services.admin_state() {
@@ -873,14 +986,16 @@ async fn next_quota_failover_route(
         quota_cache,
     )
     .ok()?;
-    if selection.selection.secret == route.api_key {
+    if selection.selection.key_id == route.endpoint_key_id
+        || (!route.has_oauth_token && selection.selection.secret == route.api_key)
+    {
         return None;
     }
     candidate.api_key = selection.selection.secret;
     candidate.endpoint_key_id = selection.selection.key_id;
     candidate.endpoint_key_label = selection.selection.key_label;
     candidate.route_selection_reason = db::RouteSelectionReason::QuotaFailover;
-    Some((candidate, selection.quota_probe))
+    Some(Ok((candidate, selection.quota_probe)))
 }
 
 fn log_quota_failover_retry(
@@ -1049,43 +1164,43 @@ async fn resolve_chatgpt_auth(
     services: &RuntimeServices,
     route: &db::RouteConfig,
 ) -> Result<Option<CodexAuth>, CompatError> {
-    if route.provider != db::EndpointProvider::OpenAi {
+    if !route.has_oauth_token {
         return Ok(None);
     }
+    if route.provider != db::EndpointProvider::OpenAi {
+        return Err(chatgpt_login_required("invalid subscription provider"));
+    }
     let Some(repository) = chatgpt_repository(services) else {
-        return Ok(None);
+        return Err(chatgpt_login_required("subscription store unavailable"));
     };
-    let token = match repository.get_endpoint_oauth_token(route.route_id).await {
-        Ok(Some(token)) => token,
-        Ok(None) => {
-            if route.has_oauth_token {
-                return Err(chatgpt_login_required(
-                    "the ChatGPT subscription login for this endpoint is no longer stored",
-                ));
-            }
-            return Ok(None);
-        }
-        Err(err) => {
-            tracing::warn!(
-                event = "chatgpt_token_read_failed",
-                endpoint_id = %route.route_id,
-                error = %err,
-                "falling back to the platform route after a ChatGPT token read failure"
-            );
-            if route.has_oauth_token {
-                return Err(chatgpt_login_required(
-                    "the ChatGPT subscription credential for this endpoint could not be read",
-                ));
-            }
-            return Ok(None);
-        }
-    };
-    if token.invalidated_at.is_some() {
-        return Err(CompatError::new(
-            reqwest::StatusCode::UNAUTHORIZED,
-            "chatgpt_login_invalid",
-            "ChatGPT subscription login is no longer valid; complete the OAuth login again",
+    if route.endpoint_key_id.is_some() && route.contributor().is_none() {
+        return Err(chatgpt_login_required(
+            "contributed subscriptions require official ChatGPT endpoints",
         ));
+    }
+    let credential_id = route.endpoint_key_id.unwrap_or(route.route_id);
+    let token = if route.contributor().is_some() {
+        repository
+            .public_oauth_token_at(credential_id, route.quota_identity())
+            .await
+    } else {
+        repository.get_endpoint_oauth_token(credential_id).await
+    }
+    .map_err(|_| {
+        chatgpt_login_required(
+            "the ChatGPT subscription credential for this endpoint could not be read",
+        )
+    })?
+    .filter(|token| {
+        token.endpoint_id == credential_id && token.contributed == route.contributor().is_some()
+    })
+    .ok_or_else(|| {
+        chatgpt_login_required(
+            "the ChatGPT subscription login for this endpoint is no longer stored",
+        )
+    })?;
+    if token.invalidated_at.is_some() {
+        return Err(chatgpt_login_invalid());
     }
     if !chatgpt_backend::access_token_expired(token.expires_at) {
         return Ok(Some(CodexAuth::new(token.access_token, false)));
@@ -1093,37 +1208,36 @@ async fn resolve_chatgpt_auth(
     // Expired token: refresh up front so the turn never wastes a 401.
     let client = match proxy::client_for_route(&services.client, route) {
         Ok(client) => client,
-        Err(message) => {
+        Err(_) => {
             tracing::warn!(
                 event = "invalid_proxy_url",
                 endpoint_id = %route.route_id,
-                error = %message,
                 "cannot refresh the ChatGPT token without a usable proxy client"
             );
             return Ok(Some(CodexAuth::new(token.access_token, false)));
         }
     };
-    match chatgpt_backend::refresh_expired_endpoint_token(&repository, &client, route.route_id)
-        .await
+    match chatgpt_backend::refresh_expired_endpoint_token(&repository, &client, credential_id).await
     {
         Ok(tokens) => Ok(Some(CodexAuth::new(tokens.access_token, true))),
-        Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(message)) => Err(CompatError::new(
-            reqwest::StatusCode::UNAUTHORIZED,
-            "chatgpt_login_invalid",
-            format!(
-                "ChatGPT subscription login is no longer valid; complete the OAuth login again ({message})"
-            ),
-        )),
-        Err(error) => {
+        Err(chatgpt_backend::ChatgptBackendError::InvalidGrant(_)) => Err(chatgpt_login_invalid()),
+        Err(_) => {
             tracing::warn!(
                 event = "chatgpt_token_refresh_failed",
                 endpoint_id = %route.route_id,
-                error = %error,
                 "sending the stale ChatGPT token; the upstream 401 retry still applies"
             );
             Ok(Some(CodexAuth::new(token.access_token, false)))
         }
     }
+}
+
+fn chatgpt_login_invalid() -> CompatError {
+    CompatError::new(
+        reqwest::StatusCode::UNAUTHORIZED,
+        "chatgpt_login_invalid",
+        "ChatGPT subscription login is no longer valid; complete the OAuth login again",
+    )
 }
 
 /// Issue #1004 P1: the actionable prerequisite for a subscription route whose

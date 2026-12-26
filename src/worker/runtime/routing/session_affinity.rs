@@ -23,7 +23,7 @@ use super::session_affinity_quota::{
 };
 use super::session_quota_selection::NewSessionPreferencePermission;
 use super::{
-    quota_eligibility::{QuotaContext, reserve},
+    quota_eligibility::QuotaContext,
     quota_probe::{self, ProbeClaim, QuotaProbePermit},
 };
 
@@ -122,8 +122,19 @@ pub(super) async fn select<'a>(
     refresh_candidate_quota(services, candidate).await;
     let model = request_model(request);
     let estimated = estimate_input_tokens(&request.body);
-    let skip_token_reservation = crate::audio_transcriptions::is_path(&request.path);
+    let admit = async |selection: &SessionAffinitySelection<'_>| -> Result<()> {
+        let own = super::key_pool::is_owned(
+            &selection.target.api_keys,
+            selection.key_selection.key_id,
+            request_ctx.user_id,
+        );
+        services
+            .authorize_payment(request_ctx, own, false)
+            .await
+            .map_err(anyhow::Error::new)
+    };
 
+    let mut stale = None;
     for _ in 0..2 {
         if let Some(current_binding) = binding.clone() {
             let audit = binding_audit(
@@ -141,7 +152,30 @@ pub(super) async fn select<'a>(
                 Some(quota_cache),
             ) {
                 BindingSelection::Selected(mut selection) => {
-                    if claim_selection_probe(quota_cache, &mut selection) {
+                    let prefer_owned = request_prompt_log
+                        .conversation_override_endpoint_id
+                        .is_none()
+                        && request_prompt_log
+                            .conversation_override_endpoint_key_id
+                            .is_none()
+                        && request_prompt_log.request_previous_response_id.is_none()
+                        && !super::key_pool::is_owned(
+                            &selection.target.api_keys,
+                            selection.key_selection.key_id,
+                            request.user_id,
+                        )
+                        && super::key_pool::owned_selection(
+                            candidate,
+                            Some(quota_cache),
+                            QuotaContext {
+                                user_id: request.user_id,
+                                model: model.as_deref(),
+                                path: &request.path,
+                            },
+                            &stable_identity,
+                        )
+                        .is_some();
+                    if !prefer_owned && claim_selection_probe(quota_cache, &mut selection) {
                         BindingSelection::Selected(selection)
                     } else {
                         BindingSelection::QuotaExhausted
@@ -151,15 +185,8 @@ pub(super) async fn select<'a>(
             };
             match binding_selection {
                 BindingSelection::Selected(selection) => {
+                    Box::pin(admit(&selection)).await?;
                     heal_stale_binding(&store, &cache_key, &current_binding, &selection).await;
-                    if !skip_token_reservation {
-                        reserve(
-                            Some(quota_cache),
-                            selection.target.endpoint_id,
-                            selection.key_selection.key_id,
-                            estimated,
-                        );
-                    }
                     return Ok(selection);
                 }
                 BindingSelection::QuotaExhausted => {
@@ -174,6 +201,7 @@ pub(super) async fn select<'a>(
                     ) else {
                         return Err(anyhow::Error::new(QuotaUnavailableError));
                     };
+                    Box::pin(admit(&selection)).await?;
                     match store
                         .replace_if_current(&cache_key, &current_binding, &replacement)
                         .await
@@ -185,14 +213,6 @@ pub(super) async fn select<'a>(
                                 &replacement,
                                 request_prompt_log,
                             );
-                            if !skip_token_reservation {
-                                reserve(
-                                    Some(quota_cache),
-                                    selection.target.endpoint_id,
-                                    selection.key_selection.key_id,
-                                    estimated,
-                                );
-                            }
                             return Ok(selection);
                         }
                         Ok(false) => {
@@ -230,25 +250,9 @@ pub(super) async fn select<'a>(
                     let binding_state =
                         crate::routing::bound_binding_state(candidate, &current_binding);
                     if !matches!(binding_state, crate::routing::BoundBindingState::Active) {
-                        match store.delete(&cache_key).await {
-                            Ok(_) => {
-                                tracing::warn!(
-                                    event = "session_affinity_auto_rebind",
-                                    model_route_rule_id = %candidate.rule_id,
-                                    stale_endpoint_id = %current_binding.endpoint_id,
-                                    ?binding_state,
-                                    "stale session binding cleared, rebuilding",
-                                );
-                                binding = None;
-                                continue;
-                            }
-                            Err(err) => {
-                                crate::response_affinity::log_unavailable(&err);
-                                return Err(anyhow::Error::new(
-                                    RouteAffinityError::backend_unavailable(),
-                                ));
-                            }
-                        }
+                        stale = Some(current_binding);
+                        binding = None;
+                        continue;
                     }
                     return Err(anyhow::Error::new(RouteAffinityError::target_unavailable(
                         audit,
@@ -265,11 +269,30 @@ pub(super) async fn select<'a>(
             &AffinityFailureAudit::default(),
             quota_cache,
             QuotaContext {
+                user_id: request.user_id,
                 model: model.as_deref(),
                 path: &request.path,
             },
             NewSessionPreferencePermission::for_attempt(observed_existing_binding),
         )?;
+        Box::pin(admit(&selection)).await?;
+        if let Some(previous) = stale.take() {
+            match store
+                .replace_if_current(&cache_key, &previous, &candidate_binding)
+                .await
+            {
+                Ok(true) => return Ok(selection),
+                Ok(false) => {
+                    return Err(anyhow::Error::new(RouteAffinityError::conflict(
+                        binding_audit(candidate.rule_id, Some(&previous), request_prompt_log),
+                    )));
+                }
+                Err(err) => {
+                    log_unavailable(&err);
+                    return Err(anyhow::Error::new(RouteAffinityError::backend_unavailable()));
+                }
+            }
+        }
         let created = match store.get_or_create(&cache_key, &candidate_binding).await {
             Ok(binding) => binding,
             Err(err) => {
@@ -278,14 +301,6 @@ pub(super) async fn select<'a>(
             }
         };
         if created == candidate_binding {
-            if !skip_token_reservation {
-                reserve(
-                    Some(quota_cache),
-                    selection.target.endpoint_id,
-                    selection.key_selection.key_id,
-                    estimated,
-                );
-            }
             return Ok(selection);
         }
         // A concurrent worker bound the session first; the loaded binding is
@@ -305,7 +320,11 @@ fn claim_selection_probe(
 ) -> bool {
     match quota_probe::claim(
         Some(quota_cache),
-        selection.target.endpoint_id,
+        super::quota_identity(
+            selection.target.endpoint_id,
+            &selection.target.api_keys,
+            selection.key_selection.key_id,
+        ),
         selection.key_selection.key_id,
     ) {
         ProbeClaim::NotRequired => true,

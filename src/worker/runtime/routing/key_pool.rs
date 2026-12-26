@@ -27,11 +27,26 @@ pub(super) struct RouteKeyUnit {
 }
 
 pub(super) fn eligible_keys(target: &db::ModelRouteCandidateTarget) -> Vec<&db::EndpointApiKey> {
-    let mut keys = target
-        .api_keys
+    eligible_credentials(&target.api_keys, target.endpoint_id, target.has_oauth_token)
+}
+
+pub(super) fn eligible_credentials(
+    keys: &[db::EndpointApiKey],
+    endpoint: Uuid,
+    oauth: bool,
+) -> Vec<&db::EndpointApiKey> {
+    let mut keys = keys
         .iter()
         .filter(|key| {
-            key.endpoint_id == target.endpoint_id && key.enabled && !key.api_key.trim().is_empty()
+            key.endpoint_id == endpoint
+                && key.enabled
+                && if oauth {
+                    key.contributor_user_id.is_some()
+                        && !key.key_id.is_nil()
+                        && key.api_key.is_empty()
+                } else {
+                    !key.api_key.trim().is_empty()
+                }
         })
         .collect::<Vec<_>>();
     keys.sort_by(|a, b| {
@@ -42,6 +57,57 @@ pub(super) fn eligible_keys(target: &db::ModelRouteCandidateTarget) -> Vec<&db::
     });
     keys
 }
+pub(super) fn load_balanced(
+    keys: Vec<&db::EndpointApiKey>,
+    all: bool,
+) -> impl Iterator<Item = &db::EndpointApiKey> {
+    let mut legacy = false;
+    keys.into_iter().filter(move |key| {
+        all || key.contributor_user_id.is_some() || !std::mem::replace(&mut legacy, true)
+    })
+}
+
+pub(super) fn is_owned(keys: &[db::EndpointApiKey], id: Option<Uuid>, user: Option<i64>) -> bool {
+    user.is_some_and(|user| {
+        user > 0
+            && keys
+                .iter()
+                .any(|key| Some(key.key_id) == id && key.contributor_user_id == Some(user))
+    })
+}
+
+pub(super) fn prefer_owned(units: &mut Vec<PoolUnit<'_>>, user: Option<i64>) {
+    let owned = |unit: &PoolUnit<'_>| is_owned(&unit.target.api_keys, unit.key.key_id, user);
+    if units.iter().any(owned) {
+        units.retain(owned);
+    }
+}
+
+pub(super) fn owned_selection<'a>(
+    candidate: &'a db::ModelRouteCandidate,
+    cache: Option<&TokenPlanQuotaCache>,
+    context: QuotaContext<'_>,
+    stable: &str,
+) -> Option<super::candidate_quota_selection::CandidateSelection<'a>> {
+    if !candidate.targets.iter().any(|target| {
+        target.api_keys.iter().any(|key| {
+            key.contributor_user_id.is_some() && key.contributor_user_id == context.user_id
+        })
+    }) {
+        return None;
+    }
+    let mut pool = candidate_units(candidate, cache, context, None, false);
+    pool.units
+        .retain(|unit| is_owned(&unit.target.api_keys, unit.key.key_id, context.user_id));
+    let unit = draw(&pool.units, stable)?;
+    Some(super::candidate_quota_selection::selection(
+        candidate,
+        unit,
+        None,
+        db::RouteSelectionReason::SessionAffinity,
+    ))
+}
+
 pub(super) fn selection_from_key(key: &db::EndpointApiKey) -> db::EndpointApiKeySelection {
     db::EndpointApiKeySelection {
         key_id: (!key.key_id.is_nil()).then_some(key.key_id),
@@ -53,9 +119,6 @@ pub(super) fn override_key(
     target: &db::ModelRouteCandidateTarget,
     id: uuid::Uuid,
 ) -> Option<db::EndpointApiKeySelection> {
-    if target.has_oauth_token {
-        return None;
-    }
     eligible_keys(target)
         .into_iter()
         .find(|key| key.key_id == id)
@@ -87,10 +150,9 @@ pub(super) fn target_units<'a>(
                 weight,
             },
         );
-        return pool;
     }
     let keys = eligible_keys(target);
-    if keys.is_empty() {
+    if !target.has_oauth_token && keys.is_empty() {
         let secret = target.api_key.trim();
         if !secret.is_empty() {
             pool.consider(
@@ -109,11 +171,7 @@ pub(super) fn target_units<'a>(
         }
         return pool;
     }
-    for key in keys.into_iter().take(if all_keys || target.key_lb_enabled {
-        usize::MAX
-    } else {
-        1
-    }) {
+    for key in load_balanced(keys, all_keys || target.key_lb_enabled) {
         pool.consider(
             assess_target_credential(
                 cache,
@@ -144,23 +202,42 @@ pub(super) fn assess_target_credential(
     key_id: Option<Uuid>,
     context: QuotaContext<'_>,
 ) -> Eligibility {
-    if target.has_oauth_token {
-        subscription_eligibility(cache, target.endpoint_id)
-    } else {
-        assess(cache, target.endpoint_id, key_id, context)
+    assess_credential(
+        cache,
+        target.endpoint_id,
+        &target.api_keys,
+        target.has_oauth_token,
+        key_id,
+        context,
+    )
+}
+
+pub(super) fn assess_credential(
+    cache: Option<&TokenPlanQuotaCache>,
+    endpoint: Uuid,
+    keys: &[db::EndpointApiKey],
+    oauth: bool,
+    key_id: Option<Uuid>,
+    context: QuotaContext<'_>,
+) -> Eligibility {
+    let identity = super::quota_identity(endpoint, keys, key_id);
+    if !oauth {
+        return assess(cache, identity, key_id, context);
     }
+    subscription_eligibility(cache, identity, key_id)
 }
 
 pub(super) fn subscription_eligibility(
     cache: Option<&TokenPlanQuotaCache>,
     endpoint: Uuid,
+    key: Option<Uuid>,
 ) -> Eligibility {
     let Some(cache) = cache else {
         return Eligibility::Eligible(1.0);
     };
     match cache
         .feedback
-        .eligibility(QuotaFeedbackScope::new(endpoint, None), Instant::now())
+        .eligibility(QuotaFeedbackScope::new(endpoint, key), Instant::now())
     {
         QuotaFeedbackEligibility::Cooling => return Eligibility::Cooling,
         QuotaFeedbackEligibility::ProbeBusy => return Eligibility::ProbeBusy,
@@ -225,6 +302,8 @@ mod tests {
 
     fn endpoint_key(endpoint_id: uuid::Uuid, key_id: uuid::Uuid) -> db::EndpointApiKey {
         db::EndpointApiKey {
+            contributor_user_id: None,
+            credential_revision: None,
             key_id,
             endpoint_id,
             key_label: "primary".to_string(),
@@ -278,6 +357,7 @@ mod tests {
 
     fn context() -> QuotaContext<'static> {
         QuotaContext {
+            user_id: None,
             model: None,
             path: "/v1/responses",
         }

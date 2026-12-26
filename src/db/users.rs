@@ -345,11 +345,20 @@ pub async fn reset_password(pool: &PgPool, user_id: i64, password_hash: String) 
 
 pub async fn delete_user(pool: &PgPool, user_id: i64) -> Result<bool> {
     let db = postgres_connection(pool);
+    use super::entities::postgres::public_accounts;
+    use sea_orm::TransactionTrait;
+    let tx = db.begin().await.map_err(native_error)?;
     let result = users::Entity::delete_many()
         .filter(users::Column::UserId.eq(user_id))
-        .exec(&db)
+        .exec(&tx)
         .await
         .map_err(native_error)?;
+    public_accounts::Entity::delete_many()
+        .filter(public_accounts::Column::OwnerUserId.eq(user_id))
+        .exec(&tx)
+        .await
+        .map_err(native_error)?;
+    tx.commit().await.map_err(native_error)?;
     Ok(result.rows_affected > 0)
 }
 

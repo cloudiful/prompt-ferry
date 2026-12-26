@@ -56,6 +56,38 @@ pub(super) async fn apply(
         .execute(&mut *conn)
         .await
         .context("failed to lock the identity tables for the configuration import")?;
+    {
+        use crate::db::entities::postgres::{public_accounts, users};
+        use sea_orm::{ColumnTrait, QueryFilter, QuerySelect, sea_query::Query};
+        let owners = users::Entity::find()
+            .select_only()
+            .columns([users::Column::UserId, users::Column::LoginName])
+            .filter(
+                users::Column::UserId.in_subquery(
+                    Query::select()
+                        .column(public_accounts::Column::OwnerUserId)
+                        .from(public_accounts::Entity)
+                        .to_owned(),
+                ),
+            )
+            .into_tuple::<(i64, String)>()
+            .all(&PostgresNativeConnection::new(conn))
+            .await
+            .context("read account owners")?;
+        let restored = domains
+            .users
+            .iter()
+            .map(|user| (user.user_id, user.login_name.as_str()))
+            .collect::<std::collections::HashMap<_, _>>();
+        if owners
+            .iter()
+            .any(|(id, login)| restored.get(id).copied() != Some(login.as_str()))
+        {
+            return Err(ImportError::InvalidArchive(
+                "cannot remove or replace public account owners",
+            ));
+        }
+    }
     let mut existing = std::collections::HashMap::new();
     for row in sqlx::query_file!("src/sql/config_import/user_factors.sql")
         .fetch_all(&mut *conn)
@@ -98,6 +130,13 @@ pub(super) async fn apply(
             "cannot remove or replace second factor binding",
         ));
     }
+    {
+        use sea_orm::ConnectionTrait;
+        PostgresNativeConnection::new(conn)
+            .execute_unprepared("LOCK TABLE public.provider_endpoints IN EXCLUSIVE MODE")
+            .await
+            .context("lock endpoint bindings for configuration import")?;
+    }
     delete_configuration(conn).await?;
     insert_users(conn, domains, &factors).await?;
     insert_client_keys(conn, domains).await?;
@@ -105,6 +144,8 @@ pub(super) async fn apply(
     postgres_domains::insert_user_endpoint_settings(conn, domains).await?;
     insert_endpoint_api_keys(conn, domains).await?;
     insert_endpoint_oauth(conn, domains).await?;
+    crate::db::public_accounts::revoke_changed_pools(&PostgresNativeConnection::new(conn), None)
+        .await?;
     insert_route_rules(conn, domains).await?;
     postgres_domains::insert_route_targets(conn, domains).await?;
     postgres_domains::insert_mcp_servers(conn, domains).await?;

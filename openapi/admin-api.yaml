@@ -444,6 +444,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/admin/endpoints/{endpoint_id}/contributions:
+    put:
+      tags:
+      - endpoints
+      operationId: set_endpoint_contributions
+      parameters:
+      - name: endpoint_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointContributions'
+        required: true
+      responses:
+        '200':
+          description: Updated endpoint contribution settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccountEndpoint'
   /api/v1/admin/endpoints/{endpoint_id}/models:
     get:
       tags:
@@ -1513,6 +1538,43 @@ paths:
                 $ref: '#/components/schemas/OpenRouterCatalogResponse'
         '429':
           description: OpenRouter model catalog refresh is rate limited
+  /api/v1/admin/public-accounts:
+    get:
+      tags:
+      - endpoints
+      operationId: admin_public_accounts
+      responses:
+        '200':
+          description: Visible account pools and contributions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccountPoolResponse'
+  /api/v1/admin/public-accounts/{account_id}:
+    put:
+      tags:
+      - endpoints
+      operationId: moderate_public_account
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicAccountModeration'
+        required: true
+      responses:
+        '200':
+          description: Saved public account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccount'
   /api/v1/admin/request-records:
     get:
       tags:
@@ -2805,6 +2867,162 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/me/public-accounts:
+    get:
+      tags:
+      - me
+      operationId: my_public_accounts
+      responses:
+        '200':
+          description: Visible account pools and contributions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccountPoolResponse'
+    post:
+      tags:
+      - me
+      operationId: create_public_account
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicAccountCreate'
+        required: true
+      responses:
+        '200':
+          description: Saved public account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccount'
+  /api/v1/me/public-accounts/{account_id}:
+    delete:
+      tags:
+      - me
+      operationId: delete_public_account
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Public account deleted
+    patch:
+      tags:
+      - me
+      operationId: update_public_account
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicAccountUpdate'
+        required: true
+      responses:
+        '200':
+          description: Saved public account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccount'
+  /api/v1/me/public-accounts/{account_id}/oauth/browser:
+    post:
+      tags:
+      - me
+      operationId: public_account_browser_start
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Browser login started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthBrowserStartResponse'
+  /api/v1/me/public-accounts/{account_id}/oauth/browser/complete:
+    post:
+      tags:
+      - me
+      operationId: public_account_browser_complete
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthBrowserCompleteRequest'
+        required: true
+      responses:
+        '200':
+          description: Public account login status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccountOAuthLoginResponse'
+  /api/v1/me/public-accounts/{account_id}/oauth/device:
+    post:
+      tags:
+      - me
+      operationId: public_account_device_start
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Device login started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthDeviceStartResponse'
+  /api/v1/me/public-accounts/{account_id}/oauth/device/poll:
+    post:
+      tags:
+      - me
+      operationId: public_account_device_poll
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthFlowRequest'
+        required: true
+      responses:
+        '200':
+          description: Public account login status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicAccountOAuthLoginResponse'
   /api/v1/me/totp:
     get:
       tags:
@@ -4691,6 +4909,14 @@ components:
           description: '`true` when the provider exposes a quota surface for this endpoint.'
         visibility:
           $ref: '#/components/schemas/CatalogVisibility'
+    EndpointContributions:
+      type: object
+      required:
+      - open
+      properties:
+        open:
+          type: boolean
+      additionalProperties: false
     EndpointModelsResponse:
       type: object
       description: |-
@@ -7288,6 +7514,166 @@ components:
         updated_at:
           type: string
           format: date-time
+    PublicAccount:
+      type: object
+      required:
+      - account_id
+      - endpoint_id
+      - endpoint_name
+      - provider
+      - plan
+      - owner_user_id
+      - owner_username
+      - label
+      - enabled
+      - admin_disabled
+      - endpoint_open
+      - endpoint_enabled
+      - created_at
+      - updated_at
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        admin_disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        enabled:
+          type: boolean
+        endpoint_enabled:
+          type: boolean
+        endpoint_id:
+          type: string
+          format: uuid
+        endpoint_name:
+          type: string
+        endpoint_open:
+          type: boolean
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        label:
+          type: string
+        oauth_state:
+          oneOf:
+          - $ref: '#/components/schemas/EndpointOAuthState'
+          - type: 'null'
+        owner_user_id:
+          type: integer
+          format: int64
+        owner_username:
+          type: string
+        plan:
+          $ref: '#/components/schemas/EndpointPlan'
+        provider:
+          $ref: '#/components/schemas/EndpointProvider'
+        provider_region:
+          oneOf:
+          - $ref: '#/components/schemas/EndpointRegion'
+          - type: 'null'
+        updated_at:
+          type: string
+          format: date-time
+    PublicAccountCreate:
+      type: object
+      required:
+      - endpoint_id
+      - label
+      properties:
+        api_key:
+          type:
+          - string
+          - 'null'
+        endpoint_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+      additionalProperties: false
+    PublicAccountEndpoint:
+      type: object
+      required:
+      - endpoint_id
+      - name
+      - provider
+      - plan
+      - enabled
+      - open
+      properties:
+        enabled:
+          type: boolean
+        endpoint_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        open:
+          type: boolean
+        plan:
+          $ref: '#/components/schemas/EndpointPlan'
+        provider:
+          $ref: '#/components/schemas/EndpointProvider'
+        provider_region:
+          oneOf:
+          - $ref: '#/components/schemas/EndpointRegion'
+          - type: 'null'
+    PublicAccountModeration:
+      type: object
+      required:
+      - admin_disabled
+      properties:
+        admin_disabled:
+          type: boolean
+      additionalProperties: false
+    PublicAccountOAuthLoginResponse:
+      type: object
+      required:
+      - flow_id
+      - status
+      properties:
+        account:
+          oneOf:
+          - $ref: '#/components/schemas/PublicAccount'
+          - type: 'null'
+        flow_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OAuthLoginStatus'
+    PublicAccountPoolResponse:
+      type: object
+      required:
+      - endpoints
+      - accounts
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicAccount'
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicAccountEndpoint'
+    PublicAccountUpdate:
+      type: object
+      properties:
+        api_key:
+          type:
+          - string
+          - 'null'
+        enabled:
+          type:
+          - boolean
+          - 'null'
+        label:
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
     QuotaKeyObservationHistoryItem:
       type: object
       required:
