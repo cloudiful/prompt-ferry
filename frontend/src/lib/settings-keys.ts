@@ -16,6 +16,7 @@ export const SETTING_KEY_PREFIX = 'setting'
 
 /** One gated settings resource, as the surfaces name it. */
 export type SettingSection =
+  | 'crossModelReplay'
   | 'rawRetention'
   | 'streamDeltaBatching'
   | 'modelRouteWhitelist'

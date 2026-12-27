@@ -91,13 +91,16 @@ async fn build_postgres_admin_state(
     // These settings live on independent rows so their reads are safe to
     // overlap; previously they ran one after another and added several
     // round-trips of cold-start latency.
+    let user_store = db::UserStore::postgres(&pool);
     let (
+        cross_model_replay_opt_outs,
         redaction_config,
         user_redaction_configs,
         model_route_whitelist_enabled,
         request_content_logging,
         stream_delta_batching,
     ) = tokio::join!(
+        user_store.cross_model_replay_opt_outs(),
         db::get_redaction_config(&pool),
         db::list_user_redaction_configs(&pool),
         async { db::get_bool_setting(&pool, "model_route_whitelist_enabled", true).await },
@@ -122,7 +125,7 @@ async fn build_postgres_admin_state(
     let mcp_session_store = mcp_session_store;
     let mcp_catalog_service =
         crate::mcp::McpCatalogService::new(pool.clone(), mcp_catalog_cache.clone());
-    let user_store = db::UserStore::postgres(&pool);
+    let cross_model_replay_opt_outs = cross_model_replay_opt_outs?;
     let authorizer = Arc::new(
         authz::build()
             .await
@@ -153,6 +156,7 @@ async fn build_postgres_admin_state(
     })
     .with_user_store(user_store)
     .with_cache_alert(cache_alert);
+    *state.cross_model_replay_opt_outs.write().await = cross_model_replay_opt_outs;
     let state = attach_mcp_oauth(state, config);
     let quota_service = Arc::new(
         worker_admin::chatgpt_quota_service::ChatGptQuotaService::new_with_feedback(

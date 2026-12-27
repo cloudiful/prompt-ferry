@@ -293,6 +293,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
                 .delete(delete_conversation_endpoint_override),
         )
         .route(
+            "/settings/cross-model-replay",
+            get(get_cross_model_replay).patch(set_cross_model_replay),
+        )
+        .route(
             "/settings/endpoint",
             get(get_endpoint_setting).patch(set_endpoint_setting),
         )

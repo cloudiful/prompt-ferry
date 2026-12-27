@@ -5,8 +5,8 @@ use crate::{
     config::NativeApi,
     openai_compat::{
         CompatError, chat_request_to_responses, normalize_chat_request_for_native,
-        normalize_native_responses_request, responses_stateless_request_to_chat,
-        validate_raw_compact_request_body,
+        normalize_native_responses_request_with_reasoning_filter,
+        responses_stateless_request_to_chat, validate_raw_compact_request_body,
     },
     redact_upstream::UpstreamRedactionSession,
     usage::upstream_body,
@@ -258,6 +258,28 @@ pub fn prepare_upstream_request_for_provider(
     thinking_effort_override: Option<&str>,
     compact_mode: crate::db::CompactMode,
 ) -> Result<PreparedUpstreamRequest, CompatError> {
+    prepare_upstream_request_with_replay(
+        request_path,
+        request_body,
+        native_api,
+        provider,
+        dev_system_normalize,
+        thinking_effort_override,
+        compact_mode,
+        false,
+    )
+}
+
+pub(crate) fn prepare_upstream_request_with_replay(
+    request_path: &str,
+    request_body: &[u8],
+    native_api: NativeApi,
+    provider: Option<crate::db::EndpointProvider>,
+    dev_system_normalize: bool,
+    thinking_effort_override: Option<&str>,
+    compact_mode: crate::db::CompactMode,
+    cross_model_replay: bool,
+) -> Result<PreparedUpstreamRequest, CompatError> {
     // Issue #1032: an embeddings target serves only `/v1/embeddings`. Reject
     // every other path here, before the compact/self-summarize shortcut below
     // can route it into a chat pipeline.
@@ -293,6 +315,7 @@ pub fn prepare_upstream_request_for_provider(
         native_api,
         provider,
         dev_system_normalize,
+        cross_model_replay,
     )?;
     // Issue #464: per-target thinking effort override. `None`/empty means
     // inherit (follow the caller, zero-copy); an explicit value
@@ -470,6 +493,7 @@ fn prepare_upstream_request_inner(
     native_api: NativeApi,
     provider: Option<crate::db::EndpointProvider>,
     dev_system_normalize: bool,
+    cross_model_replay: bool,
 ) -> Result<PreparedUpstreamRequest, CompatError> {
     match (request_path, native_api) {
         ("/v1/messages", NativeApi::AnthropicMessages) => {
@@ -488,9 +512,12 @@ fn prepare_upstream_request_inner(
             "Anthropic /v1/messages requests require an anthropic-native endpoint",
         )),
         ("/v1/responses" | "/v1/responses/compact", NativeApi::Responses) => {
-            let body = normalize_native_responses_request(
+            let body = normalize_native_responses_request_with_reasoning_filter(
                 request_body,
                 request_path == "/v1/responses/compact",
+                cross_model_replay
+                    && provider == Some(crate::db::EndpointProvider::OpenAi)
+                    && request_path == "/v1/responses",
             )?;
             Ok(PreparedUpstreamRequest {
                 path: request_path.to_string(),

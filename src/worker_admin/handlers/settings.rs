@@ -653,6 +653,55 @@ pub(super) async fn set_stream_delta_batching(
 
 #[utoipa::path(
     get,
+    path = "/api/v1/settings/cross-model-replay",
+    responses((status = 200, body = CrossModelReplaySetting, description = "Cross-model replay preference")),
+    tag = "settings"
+)]
+pub(super) async fn get_cross_model_replay(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+) -> Response {
+    let user = match ensure_user(&state, &headers, UserAction::SettingsRead).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    match state.user_store.cross_model_replay(user.user_id).await {
+        Ok(enabled) => Json(CrossModelReplaySetting { enabled }).into_response(),
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/settings/cross-model-replay",
+    request_body = CrossModelReplaySetting,
+    responses((status = 204, description = "Cross-model replay preference updated")),
+    tag = "settings"
+)]
+pub(super) async fn set_cross_model_replay(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Json(body): Json<CrossModelReplaySetting>,
+) -> Response {
+    let user = match ensure_user(&state, &headers, UserAction::SettingsManage).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    match state
+        .user_store
+        .set_cross_model_replay(user.user_id, body.enabled)
+        .await
+    {
+        Ok(()) => {
+            let _ = publish_snapshot(&state).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(err) => internal(&state, err),
+    }
+}
+
+#[utoipa::path(
+    get,
     path = "/api/v1/settings/endpoint",
     responses((status = 200, body = EndpointSettingResponse, description = "Endpoint preference")),
     tag = "settings"

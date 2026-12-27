@@ -266,6 +266,7 @@ async fn refresh_configuration(
     let (
         redaction_config,
         user_redaction_configs,
+        cross_model_replay_opt_outs,
         model_route_whitelist_enabled,
         request_content_logging,
         stream_delta_batching,
@@ -274,6 +275,7 @@ async fn refresh_configuration(
     ) = tokio::try_join!(
         db::get_redaction_config(&pool),
         db::list_user_redaction_configs(&pool),
+        state.user_store.cross_model_replay_opt_outs(),
         async { db::get_bool_setting(&pool, "model_route_whitelist_enabled", true).await },
         db::get_request_content_logging(&pool),
         db::get_stream_delta_batching(&pool),
@@ -342,6 +344,7 @@ async fn refresh_configuration(
             info!("refreshed the cache alert policy");
         }
     }
+    *state.cross_model_replay_opt_outs.write().await = cross_model_replay_opt_outs;
     Ok(())
 }
 

@@ -23,6 +23,8 @@ pub struct Model {
     pub is_admin: bool,
     #[sea_orm(column_type = "Boolean", default_expr = "Expr::cust(\"TRUE\")")]
     pub is_active: bool,
+    #[sea_orm(column_type = "Boolean", default_expr = "Expr::cust(\"TRUE\")")]
+    pub cross_model_replay: bool,
     #[sea_orm(
         column_type = "TimestampWithTimeZone",
         default_expr = "Expr::current_timestamp()"

@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { CrossModelReplayCard } from '@/components/settings/CrossModelReplayCard'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { SettingsTimeZoneSelect } from '@/components/settings/SettingsTimeZoneSelect'
 import { localeOptions, type Locale } from '@/i18n'
@@ -86,6 +87,8 @@ export function SettingsGeneralTab() {
           </p>
         </div>
       </SettingsCard>
+
+      <CrossModelReplayCard />
     </div>
   )
 }

@@ -37,8 +37,18 @@ pub struct UserSnapshot {
     pub password_hash: Option<String>,
     pub is_admin: bool,
     pub is_active: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub cross_model_replay: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

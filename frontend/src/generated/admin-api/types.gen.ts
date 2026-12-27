@@ -494,6 +494,10 @@ export type CreateUserRequest = {
     password: string;
 };
 
+export type CrossModelReplaySetting = {
+    enabled: boolean;
+};
+
 export type CustomStringMatchSchema = 'exact' | 'contains' | 'regex' | 'word' | 'whole_line' | 'wildcard';
 
 export type CustomStringRuleSchema = {
@@ -5907,6 +5911,38 @@ export type SetCacheAlertSettingResponses = {
 };
 
 export type SetCacheAlertSettingResponse = SetCacheAlertSettingResponses[keyof SetCacheAlertSettingResponses];
+
+export type GetCrossModelReplayData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/cross-model-replay';
+};
+
+export type GetCrossModelReplayResponses = {
+    /**
+     * Cross-model replay preference
+     */
+    200: CrossModelReplaySetting;
+};
+
+export type GetCrossModelReplayResponse = GetCrossModelReplayResponses[keyof GetCrossModelReplayResponses];
+
+export type SetCrossModelReplayData = {
+    body: CrossModelReplaySetting;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings/cross-model-replay';
+};
+
+export type SetCrossModelReplayResponses = {
+    /**
+     * Cross-model replay preference updated
+     */
+    204: void;
+};
+
+export type SetCrossModelReplayResponse = SetCrossModelReplayResponses[keyof SetCrossModelReplayResponses];
 
 export type GetEndpointSettingData = {
     body?: never;

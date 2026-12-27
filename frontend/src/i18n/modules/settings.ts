@@ -124,6 +124,11 @@ export const settingsMessages = {
     rawRetentionDays: '原始 JSON 保留天数',
     relayIpWhitelist: '入口 IP 白名单',
     settingsGeneral: '常规',
+    crossModelReplay: '跨模型续聊兼容',
+    crossModelReplayEffect:
+      '向 OpenAI 发送无状态 Responses 请求时，可能略过不兼容的旧推理摘要。消息、工具记录和原会话均保留。',
+    crossModelReplayLoadFailed: '无法读取设置',
+    crossModelReplaySaveFailed: '保存失败，请重新切换。',
     settingsUsage: '请求与路由',
     settingsNetwork: '网络访问',
     settingsStorage: '共享 Valkey',
@@ -298,6 +303,11 @@ export const settingsMessages = {
     rawRetentionDays: 'Raw JSON retention days',
     relayIpWhitelist: 'Ingress IP whitelist',
     settingsGeneral: 'General',
+    crossModelReplay: 'Cross-model conversation compatibility',
+    crossModelReplayEffect:
+      'Stateless Responses requests to OpenAI may skip incompatible reasoning summaries from earlier turns. Messages, tool history and the original conversation are preserved.',
+    crossModelReplayLoadFailed: 'Could not load this setting',
+    crossModelReplaySaveFailed: 'Could not save. Toggle the switch to retry.',
     settingsUsage: 'Requests & routing',
     settingsNetwork: 'Network',
     settingsStorage: 'Shared Valkey',

@@ -6,6 +6,12 @@ use crate::{
     redact::{RedactionConfig, RedactionPreviewRequest, RedactionPreviewResponse},
 };
 
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CrossModelReplaySetting {
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RedactionScope {

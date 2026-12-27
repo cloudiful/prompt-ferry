@@ -51,6 +51,33 @@ pub fn normalize_native_responses_request(
     body: &[u8],
     compact: bool,
 ) -> Result<Vec<u8>, CompatError> {
+    normalize_native_responses_request_with_reasoning_filter(body, compact, false)
+}
+
+fn is_nonportable_reasoning(item: &Value, references: &HashSet<String>) -> bool {
+    if item["type"] != "reasoning" {
+        return false;
+    }
+    let Some(id) = item["id"].as_str() else {
+        return false;
+    };
+    id.strip_prefix("rs_").is_some_and(|suffix| {
+        suffix.len() == 32
+            && suffix
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) && !references.contains(id)
+        && (item["encrypted_content"].is_null() || item["encrypted_content"] == "")
+        && (item["content"].is_null()
+            || item["content"] == ""
+            || item["content"].as_array().is_some_and(Vec::is_empty))
+}
+
+pub fn normalize_native_responses_request_with_reasoning_filter(
+    body: &[u8],
+    compact: bool,
+    filter_reasoning: bool,
+) -> Result<Vec<u8>, CompatError> {
     let mut value = if compact {
         validate::parse_raw_compact_request_body(body)?
     } else {
@@ -85,6 +112,17 @@ pub fn normalize_native_responses_request(
             object.remove("id");
             changed = true;
         }
+    }
+    if filter_reasoning
+        && !compact
+        && value["store"] == false
+        && value.get("previous_response_id").is_none()
+        && value.get("conversation").is_none()
+        && let Some(Value::Array(items)) = value.get_mut("input")
+    {
+        let original_len = items.len();
+        items.retain(|item| !is_nonportable_reasoning(item, &references));
+        changed |= !items.is_empty() && items.len() != original_len;
     }
     if changed {
         return Ok(serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec()));
