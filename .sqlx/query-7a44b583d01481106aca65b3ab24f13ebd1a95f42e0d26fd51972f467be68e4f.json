@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE mcp_oauth_credentials AS credential\nSET credentials_ciphertext = $6,\n    credentials_nonce = $7,\n    credentials_key_version = $8,\n    scopes = $9,\n    expires_at = $10,\n    issuer = $11,\n    generation = credential.generation + 1,\n    updated_at = NOW()\nWHERE credential.server_id = $1\n  AND credential.owner_user_id = $2\n  AND credential.connection_id = $3\n  AND credential.generation = $4\n  AND credential.config_fingerprint = $5\n  AND EXISTS (\n      SELECT 1\n      FROM mcp_oauth_leases AS lease\n      WHERE lease.server_id = credential.server_id\n        AND lease.owner_user_id = credential.owner_user_id\n        AND lease.connection_id = credential.connection_id\n        AND lease.generation = credential.generation\n        AND lease.lease_owner = $12\n        AND lease.expires_at > NOW()\n  )\nRETURNING server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer,\n    created_at,\n    updated_at\n",
+  "query": "UPDATE mcp_oauth_credentials AS credential\nSET credentials_ciphertext = $6,\n    credentials_nonce = $7,\n    credentials_key_version = $8,\n    scopes = $9,\n    expires_at = $10,\n    issuer = $11,\n    next_refresh_at = $13,\n    refresh_started_at = NULL,\n    refresh_error = CASE WHEN $14 THEN 'invalid_grant' END,\n    refresh_failures = CASE WHEN $14 THEN credential.refresh_failures + 1 ELSE 0 END,\n    last_refreshed_at = CASE WHEN $14 THEN credential.last_refreshed_at ELSE now() END,\n    generation = credential.generation + 1,\n    updated_at = NOW()\nWHERE credential.server_id = $1\n  AND credential.owner_user_id = $2\n  AND credential.connection_id = $3\n  AND credential.generation = $4\n  AND credential.config_fingerprint = $5\n  AND credential.refresh_started_at IS NOT NULL\n  AND EXISTS (SELECT FROM mcp_oauth_eligible e WHERE e.server_id = credential.server_id AND e.owner_user_id = credential.owner_user_id)\n  AND EXISTS (\n      SELECT 1\n      FROM mcp_oauth_leases AS lease\n      WHERE lease.server_id = credential.server_id\n        AND lease.owner_user_id = credential.owner_user_id\n        AND lease.connection_id = credential.connection_id\n        AND lease.generation = credential.generation\n        AND lease.lease_owner = $12\n        AND lease.expires_at > clock_timestamp()\n  )\nRETURNING server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer,\n    created_at,\n    updated_at\n",
   "describe": {
     "columns": [
       {
@@ -193,7 +193,9 @@
         "Text",
         "Timestamptz",
         "Text",
-        "Uuid"
+        "Uuid",
+        "Timestamptz",
+        "Bool"
       ]
     },
     "nullable": [
@@ -215,5 +217,5 @@
       false
     ]
   },
-  "hash": "3536aca2e66f128fd049a48e5655857174137169f6a78159b559689b9680ff68"
+  "hash": "7a44b583d01481106aca65b3ab24f13ebd1a95f42e0d26fd51972f467be68e4f"
 }

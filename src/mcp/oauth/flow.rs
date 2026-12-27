@@ -38,6 +38,7 @@ const REFRESH_SKEW_SECONDS: i64 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpOAuthState {
     Connected,
+    Expired,
     Authorizing,
     ReauthRequired,
     Disconnected,
@@ -47,6 +48,7 @@ impl McpOAuthState {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Connected => "connected",
+            Self::Expired => "expired",
             Self::Authorizing => "authorizing",
             Self::ReauthRequired => "reauth_required",
             Self::Disconnected => "disconnected",
@@ -62,6 +64,18 @@ pub(crate) struct McpOAuthStatus {
     /// A safe, actionable explanation of why OAuth is unavailable, when the
     /// configuration itself is incomplete.
     pub reason: Option<String>,
+    pub renewal: Option<RenewalStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RenewalStatus {
+    pub enabled: bool,
+    pub last_refreshed_at: Option<DateTime<Utc>>,
+    pub next_refresh_at: Option<DateTime<Utc>>,
+    pub consecutive_failures: i32,
+    pub error_code: Option<String>,
+    pub paused_reason: Option<&'static str>,
+    pub reauth_required: bool,
 }
 
 /// Why one OAuth operation did not succeed. The variants map onto stable API
@@ -110,7 +124,7 @@ impl McpOAuthError {
             Self::AuthorizationRequired => "sign in to the MCP server again".to_string(),
             Self::RefreshInProgress => "a token refresh is already in progress".to_string(),
             Self::Unavailable => "the relay secret manager is not configured".to_string(),
-            Self::Upstream(reason) => reason.clone(),
+            Self::Upstream(_) => "MCP OAuth operation failed".to_string(),
         }
     }
 }
@@ -669,17 +683,85 @@ impl McpOAuthService {
         let owner_user_id = self.resolve_grant_owner(server).await?;
         tokio::time::timeout(
             self.operation_budget(),
-            self.refresh_inner(server, owner_user_id),
+            self.refresh_inner(server, owner_user_id, None, false),
         )
         .await
         .map_err(|_| McpOAuthError::Upstream("MCP OAuth token refresh timed out".to_string()))?
+    }
+
+    pub(crate) async fn renew_due(
+        &self,
+        cursor: Uuid,
+        shutdown: &crate::mcp::McpShutdownSignal,
+    ) -> Result<Uuid> {
+        use futures::{StreamExt, stream};
+        if self.secrets().is_err() || self.redirect_base.is_none() {
+            return Ok(cursor);
+        }
+        let due = self.repository.due_grants(cursor).await?;
+        let next = due.last().map_or(Uuid::nil(), |c| c.server_id);
+        stream::iter(due)
+            .for_each_concurrent(4, |grant| async move {
+                if shutdown.is_cancelled() {
+                    return;
+                }
+                let _ = tokio::time::timeout(self.operation_budget(), async {
+                    let Ok(Some(server)) = self.repository.get_mcp_server(grant.server_id).await
+                    else {
+                        return;
+                    };
+                    let _ = self
+                        .refresh_inner(
+                            &server,
+                            grant.owner_user_id,
+                            Some((grant.connection_id, grant.generation)),
+                            true,
+                        )
+                        .await;
+                })
+                .await;
+            })
+            .await;
+        Ok(next)
+    }
+
+    pub(crate) async fn set_renewal(
+        &self,
+        server: &McpServer,
+        viewer: i64,
+        enabled: bool,
+    ) -> Result<(), McpOAuthError> {
+        let owner = self.resolve_grant_owner(server).await?;
+        let fingerprint =
+            authorize_mcp_oauth_server(server, owner).map_err(|_| McpOAuthError::Forbidden)?;
+        let c = self
+            .repository
+            .mcp_oauth_credential_status(server.server_id, owner)
+            .await
+            .map_err(|_| McpOAuthError::Unavailable)?
+            .ok_or(McpOAuthError::AuthorizationRequired)?;
+        if c.config_fingerprint != fingerprint
+            || !self
+                .repository
+                .toggle_renewal(&c, viewer, enabled)
+                .await
+                .map_err(|_| McpOAuthError::Unavailable)?
+        {
+            return Err(McpOAuthError::Forbidden);
+        }
+        Ok(())
     }
 
     async fn refresh_inner(
         &self,
         server: &McpServer,
         owner_user_id: i64,
+        expected: Option<(Uuid, i64)>,
+        background: bool,
     ) -> Result<McpOAuthCredential, McpOAuthError> {
+        if !server.enabled || self.resolve_grant_owner(server).await? != owner_user_id {
+            return Err(McpOAuthError::AuthorizationRequired);
+        }
         let settings = self.settings(server, owner_user_id).await?;
         let loaded = self
             .repository
@@ -687,6 +769,25 @@ impl McpOAuthService {
             .await
             .map_err(|error| McpOAuthError::Upstream(error.to_string()))?
             .ok_or(McpOAuthError::AuthorizationRequired)?;
+        let c = &loaded.credential;
+        if c.config_fingerprint != settings.fingerprint || !loaded.credentials.can_refresh() {
+            return Err(McpOAuthError::AuthorizationRequired);
+        }
+        if expected.is_some_and(|epoch| epoch != (c.connection_id, c.generation)) {
+            return Err(McpOAuthError::RefreshInProgress);
+        }
+        let health = self
+            .repository
+            .renewal_health(c)
+            .await
+            .map_err(|_| McpOAuthError::Unavailable)?;
+        if health.refresh_error.is_some() && health.next_refresh_at.is_none()
+            || health.refresh_started_at.is_some_and(|t| {
+                t + ChronoDuration::seconds(crate::db::MCP_OAUTH_LEASE_TTL_SECONDS) <= Utc::now()
+            })
+        {
+            return Err(McpOAuthError::AuthorizationRequired);
+        }
         let registration = RegistrationSnapshot::from_registration(&loaded.registration)
             .map_err(|_| McpOAuthError::AuthorizationRequired)?;
         verify_auth_method(&registration)?;
@@ -702,10 +803,15 @@ impl McpOAuthService {
             settings.secrets.clone(),
             server.server_id,
             owner_user_id,
-            CredentialStoreMode::Refresh,
+            CredentialStoreMode::Refresh {
+                connection_id: c.connection_id,
+                generation: c.generation,
+                background,
+            },
             allowed_scopes.clone(),
         );
-        let http: Arc<dyn OAuthHttpClient> = self.http_client();
+        let pinned = self.http_client();
+        let http: Arc<dyn OAuthHttpClient> = pinned.clone();
         let mut manager =
             AuthorizationManager::new_with_oauth_http_client(registration.resource.clone(), http)
                 .await
@@ -722,8 +828,24 @@ impl McpOAuthService {
             .map_err(|error| McpOAuthError::Upstream(describe(&error)))?;
         manager.set_credential_store(store.clone());
 
-        let result = manager.refresh_token().await;
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(20), manager.refresh_token())
+                .await
+                .unwrap_or_else(|_| Err(AuthError::TokenRefreshFailed("timeout".into())));
         if let Some(fence) = store.take_fence() {
+            if result.is_err() && store.started() {
+                let failure = pinned.failure();
+                let _ = self
+                    .repository
+                    .refresh_failed(
+                        server.server_id,
+                        owner_user_id,
+                        fence,
+                        failure.code,
+                        failure.retry_after,
+                    )
+                    .await;
+            }
             let _ = self
                 .repository
                 .release_mcp_oauth_lease(server.server_id, owner_user_id, fence)
@@ -775,11 +897,11 @@ impl McpOAuthService {
     /// The connection epoch and generation are re-read after the refresh so a
     /// grant that was replaced or disconnected meanwhile never yields the
     /// stale token.
-    pub(crate) async fn access_token(
+    async fn access_token(
         &self,
         server: &McpServer,
         owner_user_id: i64,
-    ) -> Result<String, McpOAuthError> {
+    ) -> Result<(String, i64), McpOAuthError> {
         let settings = self.settings(server, owner_user_id).await?;
         let loaded = self
             .repository
@@ -795,9 +917,15 @@ impl McpOAuthService {
             loaded.credential.generation,
         );
         if let Some(token) = usable_token(&loaded.credentials, loaded.credential.expires_at) {
-            return Ok(token);
+            return Ok((token, epoch.1));
         }
-        self.refresh_inner(server, owner_user_id).await?;
+        match self
+            .refresh_inner(server, owner_user_id, Some(epoch), false)
+            .await
+        {
+            Ok(_) | Err(McpOAuthError::RefreshInProgress) => {}
+            Err(err) => return Err(err),
+        }
         let reloaded = self
             .repository
             .load_mcp_oauth_credential(&settings.secrets, server.server_id, owner_user_id)
@@ -811,10 +939,10 @@ impl McpOAuthService {
         if reloaded_epoch.0 != epoch.0 || reloaded_epoch.1 <= epoch.1 {
             // Either the grant was replaced while we refreshed, or the refresh
             // did not commit: never send an unverified token.
-            return usable_token(&reloaded.credentials, reloaded.credential.expires_at)
-                .ok_or(McpOAuthError::AuthorizationRequired);
+            return Err(McpOAuthError::RefreshInProgress);
         }
         usable_token(&reloaded.credentials, reloaded.credential.expires_at)
+            .map(|token| (token, reloaded_epoch.1))
             .ok_or(McpOAuthError::AuthorizationRequired)
     }
 
@@ -856,7 +984,7 @@ impl McpOAuthService {
         connection_id: Uuid,
         config_fingerprint: &str,
         url: &str,
-    ) -> Result<String, McpOAuthError> {
+    ) -> Result<(String, i64), McpOAuthError> {
         let (server, owner_user_id) = self
             .current_send_server(server_id, connection_id, config_fingerprint, url)
             .await?;
@@ -870,6 +998,39 @@ impl McpOAuthService {
             return Err(McpOAuthError::AuthorizationRequired);
         }
         Ok(token)
+    }
+
+    pub(crate) async fn refresh_undated(
+        &self,
+        server_id: Uuid,
+        connection_id: Uuid,
+        config_fingerprint: &str,
+        url: &str,
+        generation: i64,
+    ) {
+        let _ = tokio::time::timeout(self.operation_budget(), async {
+            let Ok((server, owner)) = self
+                .current_send_server(server_id, connection_id, config_fingerprint, url)
+                .await
+            else {
+                return;
+            };
+            let Ok(Some(c)) = self
+                .repository
+                .mcp_oauth_credential_status(server_id, owner)
+                .await
+            else {
+                return;
+            };
+            if c.expires_at.is_none()
+                && (generation == 1 || c.updated_at + ChronoDuration::seconds(30) <= Utc::now())
+            {
+                let _ = self
+                    .refresh_inner(&server, owner, Some((connection_id, generation)), false)
+                    .await;
+            }
+        })
+        .await;
     }
 
     async fn current_send_server(
@@ -994,6 +1155,7 @@ impl McpOAuthService {
             },
             scopes: Vec::new(),
             expires_at: None,
+            renewal: None,
             reason,
         };
         let Some(secrets) = self.secrets.clone() else {
@@ -1022,15 +1184,62 @@ impl McpOAuthService {
         };
         let scopes = loaded.credential.scopes.clone();
         let expires_at = loaded.credential.expires_at;
-        let state = if authorizing && access_token(&loaded.credentials).is_none() {
+        let health = self
+            .repository
+            .renewal_health(&loaded.credential)
+            .await
+            .map_err(|_| McpOAuthError::Unavailable)?;
+        let abandoned = health.refresh_started_at.is_some_and(|t| {
+            t + ChronoDuration::seconds(crate::db::MCP_OAUTH_LEASE_TTL_SECONDS) <= Utc::now()
+        });
+        let renewable = loaded.credentials.can_refresh();
+        let expired = expires_at.is_some_and(|t| t <= Utc::now());
+        let reauth_required = abandoned
+            || (health.refresh_error.is_some() && health.next_refresh_at.is_none())
+            || access_token(&loaded.credentials).is_none()
+            || (expired && !renewable);
+        let state = if authorizing && reauth_required {
             McpOAuthState::Authorizing
-        } else if usable_token(&loaded.credentials, expires_at).is_some() {
-            McpOAuthState::Connected
-        } else {
+        } else if reauth_required {
             McpOAuthState::ReauthRequired
+        } else if expired {
+            McpOAuthState::Expired
+        } else {
+            McpOAuthState::Connected
+        };
+        let paused_reason = if reauth_required {
+            Some("reauth_required")
+        } else if !server.enabled {
+            Some("server_disabled")
+        } else if disabled_reason.is_some() {
+            Some("unavailable")
+        } else if !health.renewal_enabled {
+            Some("disabled")
+        } else if !renewable {
+            Some("no_refresh_token")
+        } else if expires_at.is_none() {
+            Some("no_expiry")
+        } else if health.refresh_started_at.is_some() {
+            Some("refreshing")
+        } else {
+            None
+        };
+        let renewal = RenewalStatus {
+            enabled: health.renewal_enabled,
+            last_refreshed_at: health.last_refreshed_at,
+            next_refresh_at: health.next_refresh_at.filter(|_| paused_reason.is_none()),
+            consecutive_failures: health.refresh_failures + i32::from(abandoned),
+            error_code: if abandoned {
+                Some("outcome_unknown".into())
+            } else {
+                health.refresh_error
+            },
+            paused_reason,
+            reauth_required,
         };
         Ok(McpOAuthStatus {
             state,
+            renewal: Some(renewal),
             scopes,
             expires_at,
             reason: disabled_reason,
@@ -1043,10 +1252,17 @@ fn usable_token(
     expires_at: Option<DateTime<Utc>>,
 ) -> Option<String> {
     let token = access_token(credentials)?;
-    if let Some(expiry) = expires_at
-        && expiry <= Utc::now() + ChronoDuration::seconds(REFRESH_SKEW_SECONDS)
-    {
-        return None;
+    if let Some(expiry) = expires_at {
+        let skew = credentials
+            .engine
+            .pointer("/token_response/expires_in")
+            .and_then(|v| v.as_i64())
+            .map_or(REFRESH_SKEW_SECONDS, |ttl| {
+                (ttl / 5).clamp(0, REFRESH_SKEW_SECONDS)
+            });
+        if expiry <= Utc::now() + ChronoDuration::seconds(skew) {
+            return None;
+        }
     }
     Some(token)
 }

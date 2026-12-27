@@ -259,6 +259,10 @@ fn api_router(state: AdminState) -> Router<AdminState> {
             "/admin/mcp-servers/{server_id}/oauth/refresh",
             post(refresh_mcp_oauth),
         )
+        .route(
+            "/admin/mcp-servers/{server_id}/oauth/renewal",
+            axum::routing::put(set_mcp_oauth_renewal),
+        )
         .route("/admin/request-records/summary", get(usage_summary))
         .route("/admin/request-records/overview", get(usage_overview))
         .route("/admin/request-records", get(usage_events))

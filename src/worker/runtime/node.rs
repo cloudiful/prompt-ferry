@@ -878,6 +878,10 @@ fn spawn_background_tasks(
         chatgpt_quota,
         Some(quota_observation),
         Some(mcp_catalog_refresh),
+        admin_state
+            .mcp_oauth
+            .clone()
+            .map(|service| super::mcp_oauth_renewal::spawn(service, control.clone())),
         Some(config_refresh),
         Some(openrouter_catalog_refresh),
         stale_reconciler,

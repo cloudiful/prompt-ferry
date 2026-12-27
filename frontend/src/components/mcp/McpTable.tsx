@@ -50,7 +50,12 @@ import { McpUsageCell } from '@/components/mcp/McpUsageCell'
 import { useLocale, type Translate } from '@/lib/i18n'
 import { copyText } from '@/lib/clipboard'
 import {
-  isMcpSharedServer,
+  canManageMcpOAuth,
+  oauthLabel,
+  renewalLabel,
+  useMcpOAuthStatus,
+} from '@/lib/mcp-oauth'
+import {
   mcpAccessAddress,
   mcpActionKey,
   mcpProviderUsageSupported,
@@ -124,7 +129,6 @@ type McpCell = CellContext<
 
 function serverAccess(server: McpServer, me: MeResponse | null) {
   const owner = me != null && server.owner_user_id === me.user_id
-  const shared = isMcpSharedServer(server)
   const callable =
     me != null &&
     server.enabled &&
@@ -136,10 +140,7 @@ function serverAccess(server: McpServer, me: MeResponse | null) {
   return {
     callable,
     configure: me?.is_admin === true && (server.owner_user_id == null || owner),
-    oauth:
-      server.auth_mode === 'oauth' &&
-      server.transport === 'http' &&
-      (shared ? me?.is_admin === true : owner && server.scope === 'user'),
+    oauth: canManageMcpOAuth(server, me),
     usage: canManageCredentials && mcpProviderUsageSupported(server),
   }
 }
@@ -395,7 +396,26 @@ function McpStatusField({
   )
 }
 
+function OAuthSummary({ server }: { server: McpServer }) {
+  const { t, locale } = useLocale()
+  const query = useMcpOAuthStatus(server)
+  const health = query.isSuccess ? query.data?.renewal : null
+  const warning =
+    health?.reauth_required || health?.consecutive_failures || query.isError
+  return (
+    <span
+      className={`basis-full whitespace-normal text-xs ${warning ? 'text-destructive' : 'text-muted-foreground'}`}
+    >
+      OAuth · {oauthLabel(query, t)}
+      {health &&
+        !health.reauth_required &&
+        ` · ${renewalLabel(health, t)}${health.next_refresh_at ? `: ${new Date(health.next_refresh_at).toLocaleString(locale)}` : ''}`}
+    </span>
+  )
+}
+
 function McpNameContent({ item }: { item: McpServerListItemView }) {
+  const { oauth } = useServerAccess(item.server)
   return (
     <div className="flex min-w-0 max-w-[36rem] flex-wrap items-center gap-1.5">
       <span
@@ -407,6 +427,7 @@ function McpNameContent({ item }: { item: McpServerListItemView }) {
       <Badge className="shrink-0 px-1.5 py-0 text-[11px] font-normal">
         {item.scope_label}
       </Badge>
+      {oauth && <OAuthSummary server={item.server} />}
     </div>
   )
 }
