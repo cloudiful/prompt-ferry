@@ -7,27 +7,20 @@ import { useSessionStore } from '@/lib/session'
 
 let deniedEpoch: number | null = null
 
-export function EndpointAccess({
-  children,
-  pools = false,
-}: {
-  children: ReactNode
-  pools?: boolean
-}) {
+export function EndpointAccess({ children }: { children: ReactNode }) {
   const { t } = useLocale()
   const epoch = useSessionStore((state) => state.epoch)
   const admin = useSessionStore((state) => state.me?.is_admin)
   const [denied, setDenied] = useState(() => deniedEpoch === epoch)
   useLayoutEffect(() => {
-    if ((!admin && !pools) || denied) return
+    if (denied) return
     const requests = new WeakSet<Request>()
     const track = client.interceptors.request.use((request) => {
       const path = new URL(request.url).pathname
       if (
-        (pools &&
-          /^\/api\/v1\/(?:me|admin)\/public-accounts(?:\/|$)/.test(path)) ||
+        /^\/api\/v1\/me\/(public-accounts|endpoint-catalog)(\/|$)/.test(path) ||
         (admin &&
-          /^\/api\/v1\/admin\/endpoints(?:$|\/[^/]+(?:$|\/(?:keys|oauth|contributions)(?:\/|$)))/.test(
+          /^\/api\/v1\/admin\/(public-accounts|endpoints|users\/options)(\/|$)/.test(
             path,
           ))
       ) {
@@ -53,11 +46,11 @@ export function EndpointAccess({
       client.interceptors.request.eject(track)
       client.interceptors.response.eject(check)
     }
-  }, [admin, denied, epoch, pools])
-  if (!denied || (!admin && !pools)) return children
+  }, [admin, denied, epoch])
+  if (!denied) return children
   return (
     <Alert tone="danger">
-      {t(pools ? 'poolFailed' : 'endpointAccessDenied')}{' '}
+      {t('endpointAccessDenied')}{' '}
       <Button
         onClick={() => {
           deniedEpoch = null

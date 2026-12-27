@@ -109,12 +109,6 @@ export const navSections: NavSection[] = [
         adminOnly: false,
       },
       {
-        id: 'R-PUBLIC-ACCOUNTS',
-        path: '/endpoints/accounts',
-        titleKey: 'accountPools',
-        adminOnly: false,
-      },
-      {
         id: 'R-ENDPOINTS-ROUTES',
         path: '/endpoints/routes',
         titleKey: 'modelRoute',

@@ -65,9 +65,7 @@ export function AccountEditor({
   ...dialog
 }: Props) {
   const { t } = useLocale()
-  const [initialEndpoint] = useState(
-    account?.endpoint_id ?? initialPool ?? endpoints[0]?.endpoint_id ?? '',
-  )
+  const [initialEndpoint] = useState(account?.endpoint_id ?? initialPool ?? '')
   const [unavailable, setUnavailable] = useState(false)
   const form = useForm({
     defaultValues: {

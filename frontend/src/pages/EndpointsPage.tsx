@@ -5,7 +5,7 @@ import { HeaderActions } from '@/components/layout/HeaderActions'
 import { CatalogQuota } from '@/components/endpoints/CatalogQuota'
 import { EndpointAccess } from '@/components/endpoints/EndpointAccess'
 import { EndpointDialog } from '@/components/endpoints/EndpointDialog'
-import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
+import { PoolAccounts } from './PublicAccountsPage'
 import { TokenPlanUsageDialog } from '@/components/endpoints/TokenPlanUsageDialog'
 import {
   testResultKey,
@@ -17,6 +17,8 @@ import type {
   ProviderEndpoint,
 } from '@/generated/admin-api'
 import {
+  adminPublicAccountsQueryKey,
+  myPublicAccountsQueryKey,
   createEndpointMutation,
   deleteEndpointMutation,
   listEndpointsOptions,
@@ -366,8 +368,18 @@ function EndpointRecords() {
     }
   }
 
-  async function invalidateModelRoutePages(): Promise<void> {
+  function refreshAccounts() {
+    const keys = isAdmin
+      ? [myPublicAccountsQueryKey(), adminPublicAccountsQueryKey()]
+      : [myPublicAccountsQueryKey()]
+    return Promise.all(
+      keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    )
+  }
+
+  async function invalidateEndpointDependents(): Promise<void> {
     await Promise.all([
+      refreshAccounts(),
       queryClient.invalidateQueries({
         queryKey: modelRoutePagesQueryKey(),
         refetchType: 'none',
@@ -397,7 +409,7 @@ function EndpointRecords() {
                 body,
               })
             : await createEndpoint.mutateAsync({ body })
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           const refreshedPage = await refreshEndpointsPage(
             queryClient,
             capturedFirst,
@@ -441,7 +453,7 @@ function EndpointRecords() {
           await deleteEndpointRecord.mutateAsync({
             path: { endpoint_id: capturedId },
           })
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           const refreshedPage = await refreshEndpointsPage(
             queryClient,
             capturedFirst,
@@ -473,7 +485,7 @@ function EndpointRecords() {
             body: buildEndpointEnabledRequest(capturedEndpoint, enabled),
           })
           patchEndpointPages(queryClient, saved)
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           return saved
         },
         'toggle',
@@ -516,7 +528,10 @@ function EndpointRecords() {
           ENDPOINTS_REFRESH_KEY,
           async () => {
             const [readResults] = await Promise.all([
-              Promise.allSettled([catalogPageQuery.refetch()]),
+              Promise.allSettled([
+                catalogPageQuery.refetch(),
+                refreshAccounts(),
+              ]),
               refreshCatalogQuotaBatch(queryClient, capturedQuotaIds),
             ])
             return readResults
@@ -539,7 +554,10 @@ function EndpointRecords() {
       const outcome = await asyncAction.run(
         ENDPOINTS_REFRESH_KEY,
         async () => {
-          const reads: Promise<unknown>[] = [endpointPageQuery.refetch()]
+          const reads: Promise<unknown>[] = [
+            endpointPageQuery.refetch(),
+            refreshAccounts(),
+          ]
           if (isAdmin) reads.push(userOptionsQuery.refetch())
           const [readResults, quotaOutcomes] = await Promise.all([
             Promise.allSettled(reads),
@@ -600,7 +618,12 @@ function EndpointRecords() {
           </Button>
         )}
       </HeaderActions>
-      <EndpointsTable
+      <PoolAccounts
+        adminPage={isAdmin ? endpointPageQuery : undefined}
+        directoryError={
+          isAdmin ? endpointPageQuery.isError : catalogPageQuery.isError
+        }
+        refreshAccounts={refreshAccounts}
         first={page?.first ?? first}
         items={items}
         loading={

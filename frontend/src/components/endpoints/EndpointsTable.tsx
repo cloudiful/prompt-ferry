@@ -52,6 +52,7 @@ import {
 
 type EndpointsTableProps = {
   first: number
+  renderName: (item: EndpointListItemView) => React.ReactNode
   items: EndpointListItemView[]
   loading: boolean
   onDelete: (endpointId: string) => void
@@ -73,6 +74,7 @@ type EndpointsTableProps = {
 }
 
 type EndpointsMenuValue = {
+  renderName: EndpointsTableProps['renderName']
   getTrigger: (endpointId: string) => HTMLButtonElement | null
   onDelete: (endpointId: string) => void
   onEdit: (endpointId: string, trigger?: HTMLButtonElement | null) => void
@@ -180,7 +182,6 @@ function EndpointRowMenu({
   children: RowContextMenuTriggerProps['children']
   item: EndpointListItemView
 }) {
-  const menu = useEndpointsMenu()
   return (
     <ContextMenu>
       <RowContextMenuTrigger>{children}</RowContextMenuTrigger>
@@ -196,10 +197,11 @@ function EndpointRowMenu({
 function EndpointMenuTrigger({ item }: { item: EndpointListItemView }) {
   const menu = useEndpointsMenu()
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const { registerTrigger } = menu
   useEffect(() => {
-    menu.registerTrigger(item.endpoint_id, triggerRef.current)
-    return () => menu.registerTrigger(item.endpoint_id, null)
-  }, [item.endpoint_id, menu.registerTrigger])
+    registerTrigger(item.endpoint_id, triggerRef.current)
+    return () => registerTrigger(item.endpoint_id, null)
+  }, [item.endpoint_id, registerTrigger])
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -286,13 +288,7 @@ function EndpointNameCell({ cell }: { cell: EndpointCell }) {
     <div className="flex min-w-0 items-start gap-2">
       <ProviderIcon provider={item.provider} />
       <div className="min-w-0">
-        <div
-          className="break-words font-medium"
-          data-endpoint-name
-          title={item.name}
-        >
-          {item.name}
-        </div>
+        {menu.renderName(item)}
         {item.owner_label ? (
           <div className="text-xs text-muted-foreground" data-endpoint-owner>
             {item.owner_label}
@@ -370,6 +366,7 @@ const endpointColumns = (
 
 export function EndpointsTable({
   first,
+  renderName,
   items,
   loading,
   onDelete,
@@ -402,6 +399,7 @@ export function EndpointsTable({
 
   const menuValue: EndpointsMenuValue = {
     getTrigger,
+    renderName,
     onDelete,
     onEdit,
     onResultOpenChange,
@@ -432,6 +430,7 @@ export function EndpointsTable({
           loading={loading}
           renderCard={(item) => (
             <EndpointMobileCard
+              title={renderName(item)}
               item={item}
               onDelete={onDelete}
               onEdit={onEdit}

@@ -34,6 +34,7 @@ import {
 
 type EndpointMobileCardProps = {
   item: EndpointListItemView
+  title: React.ReactNode
   onDelete: (endpointId: string) => void
   onEdit: (endpointId: string, trigger?: HTMLButtonElement | null) => void
   onResultOpenChange: (key: string, open: boolean) => void
@@ -53,6 +54,7 @@ type EndpointCardMenuItem = typeof ContextMenuItem | typeof DropdownMenuItem
 
 export function EndpointMobileCard({
   item,
+  title,
   onDelete,
   onEdit,
   onResultOpenChange,
@@ -129,15 +131,7 @@ export function EndpointMobileCard({
     >
       <div className="flex min-w-0 items-start gap-2">
         <ProviderIcon provider={item.provider} size="md" />
-        <div className="min-w-0 flex-1">
-          <div
-            className="break-words font-semibold"
-            data-endpoint-name
-            title={item.name}
-          >
-            {item.name}
-          </div>
-        </div>
+        <div className="min-w-0 flex-1">{title}</div>
         {readOnly ? null : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

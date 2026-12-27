@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   hashKey,
   useMutation,
-  useQuery,
+  type UseQueryResult,
   useQueryClient,
 } from '@tanstack/react-query'
 import { useForm, useStore } from '@tanstack/react-form'
@@ -18,7 +18,11 @@ import {
   endpointKeysToRequest,
   endpointKeysToForm,
 } from '@/admin-mappers/forms/endpoint'
-import type { ErrorEnvelope, ProviderEndpoint } from '@/generated/admin-api'
+import type {
+  EndpointPageResponse,
+  ErrorEnvelope,
+  ProviderEndpoint,
+} from '@/generated/admin-api'
 import {
   adminPublicAccountsQueryKey,
   myPublicAccountsQueryKey,
@@ -28,12 +32,12 @@ import {
 import {
   endpointRecordsQueryKey,
   endpointsPagesQueryKey,
-  listAllEndpointRecords,
+  endpointsPageQueryKey,
   modelRoutePagesQueryKey,
 } from '@/lib/endpoints'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
-import { useSessionStore } from '@/lib/session'
+import type { TablePageChange } from '@/models/pagination'
 import { useAsyncAction } from '@/lib/use-async-action'
 import type { EndpointKeysForm } from '@/models'
 import { endpointActionKey } from '@/models/endpoints'
@@ -41,58 +45,91 @@ import type { RunOAuthAction } from '@/models/endpoints/oauth'
 import { EndpointApiKeysEditor } from './EndpointApiKeysEditor'
 import { EndpointOAuthSection } from './EndpointOAuthSection'
 
-export function usePlatformAccounts(admin: boolean, dialogOpen: boolean) {
-  const epoch = useSessionStore((state) => state.epoch)
+export function usePlatformAccounts(
+  query: UseQueryResult<EndpointPageResponse, unknown> | undefined,
+  dialogOpen: boolean,
+  onPage: (change: TablePageChange) => void,
+  activate: (id: string | null) => void,
+) {
   const { t } = useLocale()
   const client = useQueryClient()
+  const guard = useAsyncAction()
   const [selected, setSelected] = useState<ProviderEndpoint | null>(null)
+  const [missing, setMissing] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const query = useQuery({
-    queryKey: [...endpointRecordsQueryKey(), epoch],
-    queryFn: listAllEndpointRecords,
-    enabled: admin,
-    staleTime: 0,
-    gcTime: 0,
-  })
   const [params, setParams] = useSearchParams()
-  const requested = params.get('endpoint')
-  useEffect(() => {
-    if (
-      !admin ||
-      dialogOpen ||
-      !requested ||
-      selected ||
-      query.isFetching ||
-      query.isError
-    )
-      return
-    const match = query.data?.find((item) => item.endpoint_id === requested)
-    if (!match) return
-    trigger.current = null
-    setSelected(match)
+  const [lookup, setLookup] = useState<string | null>(null)
+  const linked = query && params.get('endpoint')
+  const requested = lookup ?? linked
+  const page = query?.data
+  const clearRequest = useCallback(() => {
+    setLookup(null)
+    if (!linked) return
     const next = new URLSearchParams(params)
     next.delete('endpoint')
     setParams(next, { replace: true })
+  }, [linked, params, setParams])
+  useEffect(() => {
+    if (
+      !page ||
+      dialogOpen ||
+      !requested ||
+      selected ||
+      query?.isFetching ||
+      query?.isError
+    )
+      return
+    const match = page.endpoints.find((item) => item.endpoint_id === requested)
+    const first = page.first + page.rows
+    if (
+      !match &&
+      page.rows > 0 &&
+      first < page.total &&
+      page.endpoints.length
+    ) {
+      onPage({ first, rows: page.rows, page: first / page.rows })
+      return
+    }
+    if (match) {
+      if (!lookup) trigger.current = null
+      activate(requested)
+      setSelected(match)
+    }
+    setMissing(!match)
+    clearRequest()
   }, [
-    admin,
+    page,
     dialogOpen,
     requested,
     selected,
-    query.data,
-    query.isFetching,
-    query.isError,
-    params,
-    setParams,
+    query?.isFetching,
+    query?.isError,
+    onPage,
+    activate,
+    lookup,
+    clearRequest,
   ])
 
-  function manage(endpoint: ProviderEndpoint) {
+  function manage(id: string, name: string) {
     return (
       <Button
         variant="outline"
-        aria-label={`${t('platformManage')} · ${endpoint.name}`}
+        loading={requested === id && !query?.isError}
+        disabled={
+          guard.isPending(endpointActionKey(id)) || !page || query?.isError
+        }
+        aria-label={`${t('platformManage')} · ${name}`}
         onClick={(event) => {
           trigger.current = event.currentTarget
-          setSelected(endpoint)
+          setMissing(false)
+          setLookup(id)
+          if (
+            page &&
+            page.first > 0 &&
+            !page.endpoints.some((item) => item.endpoint_id === id)
+          ) {
+            onPage({ first: 0, rows: page.rows, page: 0 })
+          }
         }}
       >
         {t('platformAccounts')}
@@ -100,32 +137,40 @@ export function usePlatformAccounts(admin: boolean, dialogOpen: boolean) {
     )
   }
 
-  const current = query.data?.find(
+  const current = page?.endpoints.find(
     (item) => item.endpoint_id === selected?.endpoint_id,
   )
   return {
-    query,
     manage,
-    platformLink: admin && params.get('tab') === 'platform',
-    dialog: admin && (
+    activate(id: string | null) {
+      clearRequest()
+      setMissing(false)
+      activate(id)
+    },
+    dialog: query && (
       <>
-        {requested &&
-          query.isSuccess &&
-          !query.isFetching &&
-          !query.data.some((item) => item.endpoint_id === requested) && (
-            <Alert tone="danger">{t('platformAccountMissing')}</Alert>
-          )}
+        {query.isError && (
+          <Alert tone="danger">
+            {formatApiError(query.error)}{' '}
+            <Button loading={query.isFetching} onClick={() => query.refetch()}>
+              {t('retry')}
+            </Button>
+          </Alert>
+        )}
+        {missing && <Alert tone="danger">{t('platformAccountMissing')}</Alert>}
         {selected && (
           <PlatformDialog
             key={selected.endpoint_id}
             endpoint={selected}
             onPlanChange={(loggedIn) => {
+              if (!page) return
               const fresh = client
-                .getQueryData<ProviderEndpoint[]>([
-                  ...endpointRecordsQueryKey(),
-                  epoch,
-                ])
-                ?.find((item) => item.endpoint_id === selected.endpoint_id)
+                .getQueryData<EndpointPageResponse>(
+                  endpointsPageQueryKey(page.first, page.rows),
+                )
+                ?.endpoints.find(
+                  (item) => item.endpoint_id === selected.endpoint_id,
+                )
               if (!fresh || !!fresh.has_oauth_token !== loggedIn) return
               const expected = {
                 ...selected,
