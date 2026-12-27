@@ -35,6 +35,7 @@ fn seeded_user(user_id: i64, login: &str) -> UserSnapshot {
         password_hash: Some("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA".to_string()),
         is_admin: true,
         is_active: true,
+        cross_model_replay: true,
         created_at: stamp,
         updated_at: stamp,
     }

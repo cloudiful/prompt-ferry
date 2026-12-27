@@ -33,6 +33,7 @@ pub async fn build_config_snapshot(
 /// is an operator action, so the extra round trips are acceptable.
 pub async fn snapshot_users(users: &UserStore) -> Result<Vec<UserSnapshot>> {
     let mut snapshot = Vec::new();
+    let opt_outs = users.cross_model_replay_opt_outs().await?;
     for user in users.list_users().await? {
         let row = users
             .get_user_password_by_login(&user.login_name)
@@ -51,6 +52,7 @@ pub async fn snapshot_users(users: &UserStore) -> Result<Vec<UserSnapshot>> {
             password_hash: Some(row.password_hash),
             is_admin: user.is_admin,
             is_active: user.is_active,
+            cross_model_replay: !opt_outs.contains(&user.user_id),
             created_at: user.created_at,
             updated_at: user.updated_at,
         });

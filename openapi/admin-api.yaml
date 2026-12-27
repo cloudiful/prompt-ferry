@@ -3277,6 +3277,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CacheAlertSettingsResponse'
+  /api/v1/settings/cross-model-replay:
+    get:
+      tags:
+      - settings
+      operationId: get_cross_model_replay
+      responses:
+        '200':
+          description: Cross-model replay preference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrossModelReplaySetting'
+    patch:
+      tags:
+      - settings
+      operationId: set_cross_model_replay
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrossModelReplaySetting'
+        required: true
+      responses:
+        '204':
+          description: Cross-model replay preference updated
   /api/v1/settings/endpoint:
     get:
       tags:
@@ -4747,6 +4772,14 @@ components:
           type: string
         password:
           type: string
+    CrossModelReplaySetting:
+      type: object
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
+      additionalProperties: false
     CustomStringMatchSchema:
       type: string
       enum:

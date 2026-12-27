@@ -19,6 +19,41 @@ pub struct UserStore {
 }
 
 impl UserStore {
+    pub async fn cross_model_replay(&self, user_id: i64) -> Result<bool> {
+        users::Entity::find_by_id(user_id)
+            .select_only()
+            .column(users::Column::CrossModelReplay)
+            .into_tuple()
+            .one(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)?
+            .ok_or_else(|| anyhow!("user not found"))
+    }
+
+    pub async fn set_cross_model_replay(&self, user_id: i64, enabled: bool) -> Result<()> {
+        let result = users::Entity::update_many()
+            .col_expr(users::Column::CrossModelReplay, Expr::value(enabled))
+            .col_expr(users::Column::UpdatedAt, Expr::current_timestamp())
+            .filter(users::Column::UserId.eq(user_id))
+            .exec(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)?;
+        anyhow::ensure!(result.rows_affected == 1, "user not found");
+        Ok(())
+    }
+
+    pub async fn cross_model_replay_opt_outs(&self) -> Result<std::collections::HashSet<i64>> {
+        let ids = users::Entity::find()
+            .select_only()
+            .column(users::Column::UserId)
+            .filter(users::Column::CrossModelReplay.eq(false))
+            .into_tuple::<i64>()
+            .all(&postgres_connection(&self.pool))
+            .await
+            .map_err(native_error)?;
+        Ok(ids.into_iter().collect())
+    }
+
     pub async fn session_identity(
         &self,
         user_id: i64,

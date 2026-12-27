@@ -198,7 +198,16 @@ pub(super) async fn prepare_upstream_request_for_route(
     // Issue #637: thread the resolved route provider so the compatibility
     // translation accepts/forwards the caller `service_tier` only for
     // supported providers.
-    let mut prepared = prepare_upstream_request_for_provider(
+    let cross_model_replay = match (admin_state, request.user_id) {
+        (Some(state), Some(id))
+            if route.provider == db::EndpointProvider::OpenAi
+                && request.path == "/v1/responses" =>
+        {
+            !state.cross_model_replay_opt_outs.read().await.contains(&id)
+        }
+        _ => true,
+    };
+    let mut prepared = crate::upstream_adapter::prepare_upstream_request_with_replay(
         &request.path,
         prepared_body,
         route.native_api,
@@ -206,6 +215,7 @@ pub(super) async fn prepare_upstream_request_for_route(
         route.dev_system_normalize,
         route.thinking_effort_override.as_deref(),
         route.compact_mode,
+        cross_model_replay,
     )?;
     prepared.upstream_redacted_request_json = redacted_request
         .as_ref()

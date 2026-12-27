@@ -169,6 +169,7 @@ mod tests {
                 "display_name",
                 "is_admin",
                 "is_active",
+                "cross_model_replay",
             ],
             ignored: &[
                 "user_id",
@@ -567,6 +568,9 @@ mod tests {
                 table.table
             );
             let update_sql = match table.table {
+                "users" => {
+                    include_str!("../../migrations/20261227212937_cross_model_replay.up.sql")
+                }
                 "model_endpoint_rules" => {
                     include_str!("../../migrations/20261218165111_route_capabilities.up.sql")
                 }

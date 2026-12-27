@@ -279,7 +279,7 @@ async fn insert_users(
     }
     let mut query = QueryBuilder::new(
         "INSERT INTO users (user_id, login_name, password_hash, display_name, is_admin, \
-         is_active, created_at, updated_at, totp) ",
+         is_active, cross_model_replay, created_at, updated_at, totp) ",
     );
     query.push_values(&domains.users, |mut row, user| {
         row.push_bind(user.user_id)
@@ -288,6 +288,7 @@ async fn insert_users(
             .push_bind(user.display_name.clone())
             .push_bind(user.is_admin)
             .push_bind(user.is_active)
+            .push_bind(user.cross_model_replay)
             .push_bind(user.created_at)
             .push_bind(user.updated_at)
             .push_bind(factors.get(&user.user_id).cloned());
