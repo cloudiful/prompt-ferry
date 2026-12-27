@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { Button, Input, Label, Select, Textarea } from '@cloudiful/ui/controls'
 import { Dialog, type DialogProps } from '@cloudiful/ui/overlay'
@@ -46,8 +45,8 @@ function incompleteMembers(scope: Scope, names: string[], draft: string) {
 
 type Props = Omit<DialogProps, 'title'> & {
   account?: PublicAccount
-  initialPool?: string
-  endpoints: PublicAccountEndpoint[]
+  initialPool?: PublicAccountEndpoint
+  available: boolean
   error: string
   submit: (
     label: string,
@@ -59,29 +58,25 @@ type Props = Omit<DialogProps, 'title'> & {
 export function AccountEditor({
   account,
   initialPool,
-  endpoints,
+  available,
   error,
   submit,
   ...dialog
 }: Props) {
   const { t } = useLocale()
-  const [initialEndpoint] = useState(
-    account?.endpoint_id ?? initialPool ?? endpoints[0]?.endpoint_id ?? '',
-  )
-  const [unavailable, setUnavailable] = useState(false)
+  const target = account ?? initialPool
   const form = useForm({
     defaultValues: {
       scope: account?.sharing_scope ?? 'private',
       members: account?.member_usernames ?? [],
       username: '',
-      endpoint: initialEndpoint,
       label: account?.label ?? '',
       key: '',
     },
     onSubmit: async ({ value }) => {
-      const selected = endpoints.find((e) => e.endpoint_id === value.endpoint)
+      const selected = available ? initialPool : undefined
       const apiKey =
-        (account ?? selected)?.plan === 'platform_api_key'
+        target?.plan === 'platform_api_key'
           ? value.key.trim() || undefined
           : undefined
       if (
@@ -99,18 +94,6 @@ export function AccountEditor({
       )
     },
   })
-  useEffect(() => {
-    const selected = form.getFieldValue('endpoint')
-    if (
-      account ||
-      !selected ||
-      endpoints.some((e) => e.endpoint_id === selected)
-    )
-      return
-    form.setFieldValue('endpoint', '')
-    form.setFieldValue('key', '')
-    setUnavailable(true)
-  }, [account, endpoints, form])
   return (
     <Dialog
       {...dialog}
@@ -133,7 +116,7 @@ export function AccountEditor({
               <Button
                 type="submit"
                 form="public-account"
-                disabled={incomplete}
+                disabled={incomplete || (!account && !available)}
                 loading={dialog.pending}
               >
                 {t(account ? 'save' : 'poolAdd')}
@@ -151,42 +134,10 @@ export function AccountEditor({
           void form.handleSubmit()
         }}
       >
-        {account ? (
-          <strong className="break-all">{destination(account, t)}</strong>
-        ) : (
-          <form.Field name="endpoint">
-            {(field) => (
-              <Label className="grid min-w-0 gap-1">
-                {t('poolDestination')}
-                <Select
-                  required
-                  className="w-full min-w-0"
-                  disabled={dialog.pending}
-                  value={field.state.value}
-                  onChange={(event) => {
-                    field.handleChange(event.target.value)
-                    setUnavailable(false)
-                    form.setFieldValue('key', '')
-                  }}
-                >
-                  <option value="" disabled>
-                    {t('poolDestination')}
-                  </option>
-                  {endpoints.map((e) => (
-                    <option key={e.endpoint_id} value={e.endpoint_id}>
-                      {destination(e, t)}
-                    </option>
-                  ))}
-                </Select>
-              </Label>
-            )}
-          </form.Field>
+        {target && (
+          <strong className="break-all">{destination(target, t)}</strong>
         )}
-        {unavailable && (
-          <p role="alert">
-            {t(endpoints.length ? 'poolUnavailable' : 'poolEmpty')}
-          </p>
-        )}
+        {!account && !available && <p role="alert">{t('poolUnavailable')}</p>}
         <form.Field name="label">
           {(field) => (
             <Label className="grid gap-1">
@@ -203,32 +154,25 @@ export function AccountEditor({
             </Label>
           )}
         </form.Field>
-        <form.Subscribe selector={(state) => state.values.endpoint}>
-          {(id) =>
-            (account ?? endpoints.find((e) => e.endpoint_id === id))?.plan ===
-              'platform_api_key' && (
-              <form.Field name="key">
-                {(field) => (
-                  <Label className="grid gap-1">
-                    {t(account ? 'poolReplace' : 'poolKey')}
-                    <Input
-                      required={!account}
-                      maxLength={8192}
-                      pattern=".*\S.*"
-                      type="password"
-                      autoComplete="new-password"
-                      disabled={dialog.pending}
-                      value={field.state.value}
-                      onChange={(event) =>
-                        field.handleChange(event.target.value)
-                      }
-                    />
-                  </Label>
-                )}
-              </form.Field>
-            )
-          }
-        </form.Subscribe>
+        {target?.plan === 'platform_api_key' && (
+          <form.Field name="key">
+            {(field) => (
+              <Label className="grid gap-1">
+                {t(account ? 'poolReplace' : 'poolKey')}
+                <Input
+                  required={!account}
+                  maxLength={8192}
+                  pattern=".*\S.*"
+                  type="password"
+                  autoComplete="new-password"
+                  disabled={dialog.pending}
+                  value={field.state.value}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+              </Label>
+            )}
+          </form.Field>
+        )}
         <form.Field name="scope">
           {(field) => (
             <Label className="grid min-w-0 gap-1">

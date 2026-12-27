@@ -15,7 +15,6 @@ import { ApiKeysPage } from '@/pages/ApiKeysPage'
 import { AvailableModelsPage } from '@/pages/AvailableModelsPage'
 import { WalletPage, BillingPage } from '@/pages/WalletPage'
 import { UsersPage } from '@/pages/UsersPage'
-import { PublicAccountsPage } from '@/pages/PublicAccountsPage'
 import { EndpointsPage } from '@/pages/EndpointsPage'
 import { ModelRoutesPage } from '@/pages/ModelRoutesPage'
 import { McpPage } from '@/pages/McpPage'
@@ -37,7 +36,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 function LegacyPools() {
   const { search, hash } = useLocation()
   return (
-    <Navigate replace to={{ pathname: '/endpoints/accounts', search, hash }} />
+    <Navigate replace to={{ pathname: '/endpoints/upstreams', search, hash }} />
   )
 }
 
@@ -63,8 +62,6 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       )
     case 'R-ENDPOINTS-UPSTREAMS':
       return <EndpointsPage />
-    case 'R-PUBLIC-ACCOUNTS':
-      return <PublicAccountsPage />
     case 'R-ENDPOINTS-ROUTES':
       return <ModelRoutesPage />
     case 'R-MCP':
@@ -156,6 +153,7 @@ export default function App() {
                       </AdminGuard>
                     }
                   />
+                  <Route path="/endpoints/accounts" element={<LegacyPools />} />
                   <Route
                     path="/endpoints/account-pools"
                     element={<LegacyPools />}

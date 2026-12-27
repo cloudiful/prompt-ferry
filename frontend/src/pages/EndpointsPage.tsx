@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { Alert } from '@cloudiful/ui/feedback'
+import { formatApiError } from '@/api'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import { CatalogQuota } from '@/components/endpoints/CatalogQuota'
 import { EndpointAccess } from '@/components/endpoints/EndpointAccess'
 import { EndpointDialog } from '@/components/endpoints/EndpointDialog'
-import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
+import { PoolAccounts } from './PublicAccountsPage'
 import { TokenPlanUsageDialog } from '@/components/endpoints/TokenPlanUsageDialog'
 import {
   testResultKey,
@@ -17,6 +27,8 @@ import type {
   ProviderEndpoint,
 } from '@/generated/admin-api'
 import {
+  adminPublicAccountsQueryKey,
+  myPublicAccountsQueryKey,
   createEndpointMutation,
   deleteEndpointMutation,
   listEndpointsOptions,
@@ -90,8 +102,51 @@ function EndpointRecords() {
   // The normal view is the same page in read-only mode: it reads the safe
   // catalog and never mounts the administrator controls.
   const readOnly = !isAdmin
-  const [first, setFirst] = useState(0)
+  const [params, setParams] = useSearchParams()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const active = params.get('node') || (isAdmin ? params.get('endpoint') : null)
+  const origin = location.state?.upstreamList as
+    | { id: string; first: number; scroll: number; other: boolean; key: string }
+    | undefined
+  const restore = useRef(origin)
+  const [listFirst, setFirst] = useState(origin?.first ?? 0)
+  const [lookup, setLookup] = useState<{
+    id: string
+    first: number
+    scan?: { start: number; total: number }
+  } | null>(null)
+  const first = active
+    ? lookup?.id === active
+      ? lookup.first
+      : origin?.id === active && !origin.other
+        ? origin.first
+        : 0
+    : listFirst
   const [rows, setRows] = useStoredPageSize('endpoints')
+  function openNode(id: string, other = false) {
+    const next = new URLSearchParams(params)
+    next.delete('endpoint')
+    next.set('node', id)
+    const upstreamList = {
+      id,
+      first: listFirst,
+      scroll: document.querySelector('main')?.scrollTop ?? 0,
+      other,
+      key: location.key,
+    }
+    setParams(next, { state: { upstreamList } })
+  }
+  function backToNodes() {
+    if (origin) {
+      void navigate(-1)
+      return
+    }
+    const next = new URLSearchParams(params)
+    next.delete('node')
+    next.delete('endpoint')
+    setParams(next, { replace: true })
+  }
   const [testResults, setTestResults] = useState<
     Record<string, EndpointTestResponse>
   >({})
@@ -157,10 +212,66 @@ function EndpointRecords() {
     if (userOptionsQuery.error) reportApiError(userOptionsQuery.error)
   }, [reportApiError, userOptionsQuery.error])
 
-  const page = isAdmin ? endpointPageQuery.data : catalogPageQuery.data
+  const directory = isAdmin ? endpointPageQuery : catalogPageQuery
+  const page = directory.data
+  const matched = page?.endpoints.some((row) => row.endpoint_id === active)
+  const scan = lookup?.id === active ? lookup.scan : undefined
+  let nextFirst: number | null = null
+  if (active && !matched && page && page.rows > 0 && !directory.isError) {
+    const start = scan?.start ?? first
+    let candidate = scan ? first + page.rows : 0
+    if (candidate === start) candidate += page.rows
+    if (candidate < Math.min(page.total, scan?.total ?? page.total)) {
+      nextFirst = candidate
+    }
+  }
+  useEffect(() => {
+    if (!active) {
+      setLookup(null)
+      return
+    }
+    if (!page || directory.isFetching || directory.isError) return
+    if (matched && scan) setLookup({ id: active, first })
+    else if (nextFirst !== null) {
+      setLookup({
+        id: active,
+        first: nextFirst,
+        scan: scan ?? { start: first, total: page.total },
+      })
+    }
+  }, [
+    active,
+    first,
+    page,
+    matched,
+    scan,
+    nextFirst,
+    directory.isFetching,
+    directory.isError,
+  ])
+  useLayoutEffect(() => {
+    if (active) {
+      restore.current = origin
+      document.querySelector('main')?.scrollTo(0, 0)
+    }
+  }, [active, origin])
+  function restoreList() {
+    const saved = restore.current
+    if (active || !saved || saved.key !== location.key || !page) return
+    const selector = saved.other
+      ? '[data-other-nodes]'
+      : `[data-account-node="${CSS.escape(saved.id)}"]`
+    const target = Array.from(
+      document.querySelectorAll<HTMLElement>(selector),
+    ).find((el) => el.offsetWidth > 0)
+    if (!target) return
+    restore.current = undefined
+    document.querySelector('main')?.scrollTo(0, saved.scroll)
+    target.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
-    if (!page || page.rows <= 0) return
+    if (active || !page || page.rows <= 0) return
     if (page.endpoints.length === 0 && page.first >= page.total) {
       const correctedFirst =
         page.total > 0
@@ -180,7 +291,7 @@ function EndpointRecords() {
       rowsRef.current = page.rows
       setRows(page.rows)
     }
-  }, [page, first, rows, setRows])
+  }, [active, page, first, rows, setRows])
 
   const endpoints = endpointPageQuery.data?.endpoints ?? EMPTY_ENDPOINTS
   const catalogEndpoints =
@@ -192,18 +303,18 @@ function EndpointRecords() {
     [endpoints],
   )
   useEffect(() => {
-    if (!isAdmin || eligibleQuotaIds.length === 0) return
-    let active = true
+    if (active || !isAdmin || eligibleQuotaIds.length === 0) return
+    let running = true
     void prefetchTokenPlanUsageBatch(
       queryClient,
       eligibleQuotaIds,
       4,
-      () => active,
+      () => running,
     )
     return () => {
-      active = false
+      running = false
     }
-  }, [eligibleQuotaIds, isAdmin, queryClient])
+  }, [active, eligibleQuotaIds, isAdmin, queryClient])
   const probeInFlightId =
     endpoints.find((endpoint) =>
       asyncAction.isPending(networkTestKey('endpoint', endpoint.endpoint_id)),
@@ -366,8 +477,18 @@ function EndpointRecords() {
     }
   }
 
-  async function invalidateModelRoutePages(): Promise<void> {
+  function refreshAccounts() {
+    const keys = isAdmin
+      ? [myPublicAccountsQueryKey(), adminPublicAccountsQueryKey()]
+      : [myPublicAccountsQueryKey()]
+    return Promise.all(
+      keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    )
+  }
+
+  async function invalidateEndpointDependents(): Promise<void> {
     await Promise.all([
+      refreshAccounts(),
       queryClient.invalidateQueries({
         queryKey: modelRoutePagesQueryKey(),
         refetchType: 'none',
@@ -397,7 +518,7 @@ function EndpointRecords() {
                 body,
               })
             : await createEndpoint.mutateAsync({ body })
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           const refreshedPage = await refreshEndpointsPage(
             queryClient,
             capturedFirst,
@@ -441,7 +562,7 @@ function EndpointRecords() {
           await deleteEndpointRecord.mutateAsync({
             path: { endpoint_id: capturedId },
           })
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           const refreshedPage = await refreshEndpointsPage(
             queryClient,
             capturedFirst,
@@ -473,7 +594,7 @@ function EndpointRecords() {
             body: buildEndpointEnabledRequest(capturedEndpoint, enabled),
           })
           patchEndpointPages(queryClient, saved)
-          await invalidateModelRoutePages()
+          await invalidateEndpointDependents()
           return saved
         },
         'toggle',
@@ -504,6 +625,17 @@ function EndpointRecords() {
   }
 
   async function refresh(): Promise<void> {
+    if (active) {
+      await asyncAction.run(
+        ENDPOINTS_REFRESH_KEY,
+        () => {
+          setLookup({ id: active, first })
+          return Promise.all([directory.refetch(), refreshAccounts()])
+        },
+        'refresh',
+      )
+      return
+    }
     if (readOnly) {
       // The normal refresh only refetches the safe catalog and the cached
       // quota: it never collects quota and never forces an administrator
@@ -516,7 +648,10 @@ function EndpointRecords() {
           ENDPOINTS_REFRESH_KEY,
           async () => {
             const [readResults] = await Promise.all([
-              Promise.allSettled([catalogPageQuery.refetch()]),
+              Promise.allSettled([
+                catalogPageQuery.refetch(),
+                refreshAccounts(),
+              ]),
               refreshCatalogQuotaBatch(queryClient, capturedQuotaIds),
             ])
             return readResults
@@ -539,7 +674,10 @@ function EndpointRecords() {
       const outcome = await asyncAction.run(
         ENDPOINTS_REFRESH_KEY,
         async () => {
-          const reads: Promise<unknown>[] = [endpointPageQuery.refetch()]
+          const reads: Promise<unknown>[] = [
+            endpointPageQuery.refetch(),
+            refreshAccounts(),
+          ]
           if (isAdmin) reads.push(userOptionsQuery.refetch())
           const [readResults, quotaOutcomes] = await Promise.all([
             Promise.allSettled(reads),
@@ -589,7 +727,7 @@ function EndpointRecords() {
           ) : null}
           {t('refresh')}
         </Button>
-        {readOnly ? null : (
+        {readOnly || active ? null : (
           <Button
             className="text-sm"
             onClick={(event) => openCreateDialog(event.currentTarget)}
@@ -600,12 +738,29 @@ function EndpointRecords() {
           </Button>
         )}
       </HeaderActions>
-      <EndpointsTable
+      {directory.isError && (
+        <Alert tone="danger">
+          {formatApiError(directory.error)}{' '}
+          <Button
+            loading={directory.isFetching}
+            onClick={() => directory.refetch()}
+          >
+            {t('retry')}
+          </Button>
+        </Alert>
+      )}
+      <PoolAccounts
+        key={active || ''}
+        active={active}
+        openNode={openNode}
+        backToNodes={backToNodes}
+        restoreList={restoreList}
+        adminPage={isAdmin ? endpointPageQuery : undefined}
+        directoryError={directory.isError}
+        refreshAccounts={refreshAccounts}
         first={page?.first ?? first}
         items={items}
-        loading={
-          isAdmin ? endpointPageQuery.isPending : catalogPageQuery.isPending
-        }
+        loading={directory.isPending || nextFirst !== null}
         onDelete={(endpointId) => void deleteEndpoint(endpointId)}
         onEdit={openEditDialog}
         onPage={changePage}
