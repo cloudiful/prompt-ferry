@@ -49,7 +49,7 @@ export type AccountAction =
   | 'poolBlock'
   | 'poolAllow'
 type Selection =
-  | { action: 'poolAdd'; initialPool: string }
+  | { action: 'poolAdd'; initialPool: PublicAccountEndpoint }
   | { action: 'poolOpen' | 'poolClose'; endpoint: PublicAccountEndpoint }
   | { action: AccountAction; account: PublicAccount }
 
@@ -62,35 +62,38 @@ function staleRevision(cause: unknown) {
 
 type Props = Omit<React.ComponentProps<typeof EndpointsTable>, 'renderName'> & {
   adminPage?: UseQueryResult<EndpointPageResponse, unknown>
+  active: string | null
+  openNode: (id: string, other?: boolean) => void
+  backToNodes: () => void
+  restoreList: () => void
   directoryError: boolean
   refreshAccounts: () => Promise<unknown>
 }
 
 export function PoolAccounts({
   adminPage,
+  active,
+  openNode,
+  backToNodes,
+  restoreList,
   directoryError,
   refreshAccounts,
   ...table
 }: Props) {
   const userId = useSessionStore((state) => state.me?.user_id)
   const admin = !!adminPage
-  const [active, setActive] = useState<string | null>(null)
+  const [incomeOpen, setIncomeOpen] = useState(false)
   const { t } = useLocale()
   const { notifyError, notifySuccess } = useNotifier()
   const client = useQueryClient()
   const pool = useQuery(myPublicAccountsOptions())
   const moderation = useQuery({
     ...adminPublicAccountsOptions(),
-    enabled: admin,
+    enabled: admin && !!active,
   })
   const [selection, setSelection] = useState<Selection | null>(null)
-  const platform = usePlatformAccounts(
-    adminPage,
-    !!selection,
-    table.onPage,
-    setActive,
-  )
-  const queries = admin ? [pool, moderation] : [pool]
+  const platform = usePlatformAccounts(adminPage, !!selection, active)
+  const queries = admin && active ? [pool, moderation] : [pool]
   const busy = queries.some((query) => query.isFetching)
   const loading = queries.some((query) => query.isPending)
   const failed = queries.some((query) => query.isError)
@@ -113,26 +116,22 @@ export function PoolAccounts({
     accounts.every((account) => account.earnings) &&
     pool.data.earnings.count >
       accounts.reduce((sum, account) => sum + (account.earnings?.count ?? 0), 0)
-  const endpoints = pool.data?.endpoints ?? []
-  const visible = new Map(table.items.map((item) => [item.endpoint_id, item]))
-  const accepting = new Set(
-    moderation.data?.endpoints
-      .filter((row) => row.open && row.enabled)
-      .map((row) => row.endpoint_id),
+  const item = table.items.find((row) => row.endpoint_id === active)
+  const destination = pool.data?.endpoints.find(
+    (e) =>
+      e.endpoint_id === active &&
+      e.open &&
+      e.enabled &&
+      (!item ||
+        (item.enabled &&
+          item.scope !== 'owned' &&
+          item.scope !== 'user' &&
+          !item.owner_label)) &&
+      (!admin ||
+        moderation.data?.endpoints.some(
+          (row) => row.endpoint_id === active && row.open && row.enabled,
+        )),
   )
-  const open = endpoints.filter((e) => {
-    if (!e.open || !e.enabled) return false
-    const item = visible.get(e.endpoint_id)
-    if (
-      item &&
-      (!item.enabled ||
-        item.scope === 'owned' ||
-        item.scope === 'user' ||
-        item.owner_label)
-    )
-      return false
-    return !admin || accepting.has(e.endpoint_id)
-  })
   const action = selection?.action
   const account =
     selection && 'account' in selection ? selection.account : undefined
@@ -287,8 +286,7 @@ export function PoolAccounts({
           moderation.isError ||
           busy ||
           guard.isPending(endpointActionKey(e.endpoint_id)) ||
-          (!e.open &&
-            (!e.enabled || visible.get(e.endpoint_id)?.enabled === false))
+          (!e.open && (!e.enabled || item?.enabled === false))
         }
         onClick={(event) =>
           show(
@@ -301,14 +299,15 @@ export function PoolAccounts({
       </Button>
     )
   }
-  function add(initialPool: string) {
+  function add(initialPool: PublicAccountEndpoint) {
     return (
       <Button
         disabled={
           directoryError ||
           failed ||
           busy ||
-          guard.isPending(endpointActionKey(initialPool)) ||
+          table.loading ||
+          guard.isPending(endpointActionKey(initialPool.endpoint_id)) ||
           guard.isPending('public-account:create')
         }
         onClick={(event) =>
@@ -341,32 +340,39 @@ export function PoolAccounts({
         </Alert>
       )}
       {platform.dialog}
-      {pool.data?.earnings &&
-        (accounts.length > 0 || pool.data.earnings.count > 0) && (
-          <div className="grid gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <h2 className="font-semibold">{t('contributionIncome')}</h2>
-              <span className="text-xs text-muted-foreground">
-                {t('bwZone')}
-                {includesDeleted && ` · ${t('poolIncludesDeleted')}`}
-              </span>
-            </div>
-            <Earnings data={pool.data.earnings} />
-          </div>
-        )}
-      {loading && <LoadingState>{t('loading')}</LoadingState>}
+      {incomeOpen && pool.data?.earnings && (
+        <Dialog
+          open
+          onOpenChange={setIncomeOpen}
+          title={t('allNodeIncome')}
+          closeLabel={t('close')}
+          description={`${t('bwZone')}${includesDeleted ? ` · ${t('poolIncludesDeleted')}` : ''}`}
+        >
+          <Earnings data={pool.data.earnings} />
+        </Dialog>
+      )}
+      {loading && !table.loading && <LoadingState>{t('loading')}</LoadingState>}
       <AccountPools
         active={active}
-        activate={platform.activate}
+        openNode={openNode}
+        backToNodes={backToNodes}
+        restoreList={restoreList}
+        income={
+          pool.data?.earnings &&
+          (accounts.length > 0 || pool.data.earnings.count > 0) && (
+            <Button variant="outline" onClick={() => setIncomeOpen(true)}>
+              {t('contributionIncome')}
+            </Button>
+          )
+        }
         fallback={fallback}
         table={table}
         userId={userId}
         personal={pool.data}
         moderation={admin ? moderation.data : undefined}
-        nodes={adminPage?.data?.endpoints}
-        available={open}
+        destination={destination}
         busy={busy}
-        incomplete={loading || failed}
+        incomplete={loading || failed || directoryError}
         manage={platform.manage}
         toggle={toggle}
         add={add}
@@ -408,7 +414,17 @@ export function PoolAccounts({
           initialPool={
             selection?.action === 'poolAdd' ? selection.initialPool : undefined
           }
-          endpoints={open}
+          available={
+            selection?.action === 'poolAdd' &&
+            !!destination &&
+            !failed &&
+            !directoryError &&
+            destination.endpoint_id === selection.initialPool.endpoint_id &&
+            destination.plan === selection.initialPool.plan &&
+            destination.provider === selection.initialPool.provider &&
+            destination.provider_region ===
+              selection.initialPool.provider_region
+          }
           error={error}
           submit={async (label, api_key, sharing, selected) => {
             if (account)

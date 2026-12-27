@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   hashKey,
@@ -37,7 +37,6 @@ import {
 } from '@/lib/endpoints'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
-import type { TablePageChange } from '@/models/pagination'
 import { useAsyncAction } from '@/lib/use-async-action'
 import type { EndpointKeysForm } from '@/models'
 import { endpointActionKey } from '@/models/endpoints'
@@ -48,148 +47,85 @@ import { EndpointOAuthSection } from './EndpointOAuthSection'
 export function usePlatformAccounts(
   query: UseQueryResult<EndpointPageResponse, unknown> | undefined,
   dialogOpen: boolean,
-  onPage: (change: TablePageChange) => void,
-  activate: (id: string | null) => void,
+  active: string | null,
 ) {
   const { t } = useLocale()
   const client = useQueryClient()
   const guard = useAsyncAction()
   const [selected, setSelected] = useState<ProviderEndpoint | null>(null)
-  const [missing, setMissing] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const [params, setParams] = useSearchParams()
-  const [lookup, setLookup] = useState<string | null>(null)
-  const linked = query && params.get('endpoint')
-  const requested = lookup ?? linked
   const page = query?.data
-  const clearRequest = useCallback(() => {
-    setLookup(null)
-    if (!linked) return
-    const next = new URLSearchParams(params)
-    next.delete('endpoint')
-    setParams(next, { replace: true })
-  }, [linked, params, setParams])
+  const current = page?.endpoints.find((item) => item.endpoint_id === active)
   useEffect(() => {
     if (
-      !page ||
+      !current ||
       dialogOpen ||
-      !requested ||
       selected ||
       query?.isFetching ||
-      query?.isError
+      query?.isError ||
+      params.get('endpoint') !== current.endpoint_id
     )
       return
-    const match = page.endpoints.find((item) => item.endpoint_id === requested)
-    const first = page.first + page.rows
-    if (
-      !match &&
-      page.rows > 0 &&
-      first < page.total &&
-      page.endpoints.length
-    ) {
-      onPage({ first, rows: page.rows, page: first / page.rows })
-      return
-    }
-    if (match) {
-      if (!lookup) trigger.current = null
-      activate(requested)
-      setSelected(match)
-    }
-    setMissing(!match)
-    clearRequest()
+    setSelected(current)
+    const next = new URLSearchParams(params)
+    next.delete('endpoint')
+    next.set('node', current.endpoint_id)
+    setParams(next, { replace: true })
   }, [
-    page,
+    current,
     dialogOpen,
-    requested,
     selected,
     query?.isFetching,
     query?.isError,
-    onPage,
-    activate,
-    lookup,
-    clearRequest,
+    params,
+    setParams,
   ])
-
-  function manage(id: string, name: string) {
-    return (
+  return {
+    manage: current && (
       <Button
+        ref={trigger}
         variant="outline"
-        loading={requested === id && !query?.isError}
         disabled={
-          guard.isPending(endpointActionKey(id)) || !page || query?.isError
+          guard.isPending(endpointActionKey(current.endpoint_id)) ||
+          query?.isError
         }
-        aria-label={`${t('platformManage')} · ${name}`}
-        onClick={(event) => {
-          trigger.current = event.currentTarget
-          setMissing(false)
-          setLookup(id)
-          if (
-            page &&
-            page.first > 0 &&
-            !page.endpoints.some((item) => item.endpoint_id === id)
-          ) {
-            onPage({ first: 0, rows: page.rows, page: 0 })
-          }
-        }}
+        aria-label={`${t('platformManage')} · ${current.name}`}
+        onClick={() => setSelected(current)}
       >
         {t('platformAccounts')}
       </Button>
-    )
-  }
-
-  const current = page?.endpoints.find(
-    (item) => item.endpoint_id === selected?.endpoint_id,
-  )
-  return {
-    manage,
-    activate(id: string | null) {
-      clearRequest()
-      setMissing(false)
-      activate(id)
-    },
-    dialog: query && (
-      <>
-        {query.isError && (
-          <Alert tone="danger">
-            {formatApiError(query.error)}{' '}
-            <Button loading={query.isFetching} onClick={() => query.refetch()}>
-              {t('retry')}
-            </Button>
-          </Alert>
-        )}
-        {missing && <Alert tone="danger">{t('platformAccountMissing')}</Alert>}
-        {selected && (
-          <PlatformDialog
-            key={selected.endpoint_id}
-            endpoint={selected}
-            onPlanChange={(loggedIn) => {
-              if (!page) return
-              const fresh = client
-                .getQueryData<EndpointPageResponse>(
-                  endpointsPageQueryKey(page.first, page.rows),
-                )
-                ?.endpoints.find(
-                  (item) => item.endpoint_id === selected.endpoint_id,
-                )
-              if (!fresh || !!fresh.has_oauth_token !== loggedIn) return
-              const expected = {
-                ...selected,
-                updated_at: fresh.updated_at,
-                plan: fresh.plan,
-                has_oauth_token: fresh.has_oauth_token,
-              }
-              if (hashKey([expected]) === hashKey([fresh])) {
-                setSelected((previous) =>
-                  previous === selected ? fresh : previous,
-                )
-              }
-            }}
-            current={query.isError ? undefined : current}
-            trigger={trigger.current}
-            onClose={() => setSelected(null)}
-          />
-        )}
-      </>
+    ),
+    dialog: query && selected && (
+      <PlatformDialog
+        key={selected.endpoint_id}
+        endpoint={selected}
+        onPlanChange={(loggedIn) => {
+          if (!page) return
+          const fresh = client
+            .getQueryData<EndpointPageResponse>(
+              endpointsPageQueryKey(page.first, page.rows),
+            )
+            ?.endpoints.find(
+              (item) => item.endpoint_id === selected.endpoint_id,
+            )
+          if (!fresh || !!fresh.has_oauth_token !== loggedIn) return
+          const expected = {
+            ...selected,
+            updated_at: fresh.updated_at,
+            plan: fresh.plan,
+            has_oauth_token: fresh.has_oauth_token,
+          }
+          if (hashKey([expected]) === hashKey([fresh])) {
+            setSelected((previous) =>
+              previous === selected ? fresh : previous,
+            )
+          }
+        }}
+        current={query.isError ? undefined : current}
+        trigger={trigger.current}
+        onClose={() => setSelected(null)}
+      />
     ),
   }
 }
