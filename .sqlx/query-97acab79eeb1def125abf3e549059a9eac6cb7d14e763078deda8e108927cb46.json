@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT renewal_enabled, last_refreshed_at, next_refresh_at, refresh_failures, refresh_error,\n    refresh_started_at\nFROM mcp_oauth_credentials\nWHERE server_id = $1 AND owner_user_id = $2 AND connection_id = $3 AND generation = $4\n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "renewal_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "renewal_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_refreshed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "last_refreshed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "next_refresh_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "next_refresh_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "refresh_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "refresh_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "refresh_error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "refresh_error"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "refresh_started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "mcp_oauth_credentials",
+            "name": "refresh_started_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "97acab79eeb1def125abf3e549059a9eac6cb7d14e763078deda8e108927cb46"
+}

@@ -23,6 +23,7 @@ mod inbound;
 pub(crate) mod json_walker;
 mod lifecycle;
 mod mcp_catalog_refresh;
+mod mcp_oauth_renewal;
 mod mcp_support;
 mod node;
 mod openrouter_catalog_refresh;

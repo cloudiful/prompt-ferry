@@ -1104,7 +1104,26 @@ impl<C> GuardedOAuthStreamableClient<C>
 where
     C: StreamableHttpClient + Send + Sync,
 {
-    async fn send_token(&self) -> Result<String, StreamableHttpError<C::Error>> {
+    async fn finish_send<T>(
+        &self,
+        generation: i64,
+        result: Result<T, StreamableHttpError<C::Error>>,
+    ) -> Result<T, StreamableHttpError<C::Error>> {
+        if matches!(result, Err(StreamableHttpError::AuthRequired(_))) {
+            self.service
+                .refresh_undated(
+                    self.server_id,
+                    self.connection_id,
+                    &self.config_fingerprint,
+                    &self.url,
+                    generation,
+                )
+                .await;
+        }
+        result
+    }
+
+    async fn send_token(&self) -> Result<(String, i64), StreamableHttpError<C::Error>> {
         self.service
             .send_token(
                 self.server_id,
@@ -1131,10 +1150,12 @@ where
         _auth_header: Option<String>,
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
-        let token = self.send_token().await?;
-        self.inner
+        let (token, generation) = self.send_token().await?;
+        let result = self
+            .inner
             .post_message(uri, message, session_id, Some(token), custom_headers)
-            .await
+            .await;
+        self.finish_send(generation, result).await
     }
 
     async fn post_message_with_max_sse_event_size(
@@ -1146,8 +1167,9 @@ where
         custom_headers: HashMap<HeaderName, HeaderValue>,
         max_sse_event_size: usize,
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
-        let token = self.send_token().await?;
-        self.inner
+        let (token, generation) = self.send_token().await?;
+        let result = self
+            .inner
             .post_message_with_max_sse_event_size(
                 uri,
                 message,
@@ -1156,7 +1178,8 @@ where
                 custom_headers,
                 max_sse_event_size,
             )
-            .await
+            .await;
+        self.finish_send(generation, result).await
     }
 
     async fn delete_session(
@@ -1166,10 +1189,12 @@ where
         _auth_header: Option<String>,
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<(), StreamableHttpError<Self::Error>> {
-        let token = self.send_token().await?;
-        self.inner
+        let (token, generation) = self.send_token().await?;
+        let result = self
+            .inner
             .delete_session(uri, session_id, Some(token), custom_headers)
-            .await
+            .await;
+        self.finish_send(generation, result).await
     }
 
     async fn get_stream(
@@ -1180,10 +1205,12 @@ where
         _auth_header: Option<String>,
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Self::Error>> {
-        let token = self.send_token().await?;
-        self.inner
+        let (token, generation) = self.send_token().await?;
+        let result = self
+            .inner
             .get_stream(uri, session_id, last_event_id, Some(token), custom_headers)
-            .await
+            .await;
+        self.finish_send(generation, result).await
     }
 
     async fn get_stream_with_max_sse_event_size(
@@ -1195,8 +1222,9 @@ where
         custom_headers: HashMap<HeaderName, HeaderValue>,
         max_sse_event_size: usize,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, StreamableHttpError<Self::Error>> {
-        let token = self.send_token().await?;
-        self.inner
+        let (token, generation) = self.send_token().await?;
+        let result = self
+            .inner
             .get_stream_with_max_sse_event_size(
                 uri,
                 session_id,
@@ -1205,7 +1233,8 @@ where
                 custom_headers,
                 max_sse_event_size,
             )
-            .await
+            .await;
+        self.finish_send(generation, result).await
     }
 }
 

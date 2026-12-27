@@ -90,12 +90,75 @@ pub(crate) async fn fetch_client_metadata_document(
     .map_err(|_| ClientMetadataError::Unavailable)?
 }
 
-#[derive(Clone)]
-pub(crate) struct PinnedOAuthHttpClient;
+#[derive(Clone, Copy)]
+pub(crate) struct RefreshFailure {
+    pub code: &'static str,
+    pub retry_after: Option<i64>,
+}
+
+impl RefreshFailure {
+    fn response(status: u16, headers: &reqwest::header::HeaderMap, bytes: &[u8]) -> Self {
+        if (200..300).contains(&status) {
+            return Self {
+                code: "outcome_unknown",
+                retry_after: None,
+            };
+        }
+        let body = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+        let error = body.as_ref().and_then(|v| v.get("error")?.as_str());
+        if matches!(
+            error,
+            Some("invalid_grant" | "invalid_client" | "unauthorized_client")
+        ) {
+            return Self {
+                code: "invalid_grant",
+                retry_after: None,
+            };
+        }
+        if status == 429
+            || status >= 500
+            || matches!(error, Some("temporarily_unavailable" | "server_error"))
+        {
+            let delay = headers
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| {
+                    s.parse::<i64>().ok().or_else(|| {
+                        chrono::DateTime::parse_from_rfc2822(s)
+                            .ok()
+                            .map(|t| t.timestamp() - chrono::Utc::now().timestamp())
+                    })
+                })
+                .unwrap_or_default()
+                .clamp(0, 31536000);
+            return Self {
+                code: "temporary_error",
+                retry_after: Some(delay),
+            };
+        }
+        Self {
+            code: "outcome_unknown",
+            retry_after: None,
+        }
+    }
+}
+
+pub(crate) struct PinnedOAuthHttpClient(std::sync::Mutex<RefreshFailure>);
 
 impl PinnedOAuthHttpClient {
     pub(crate) fn new() -> Self {
-        Self
+        Self(std::sync::Mutex::new(RefreshFailure {
+            code: "network_error",
+            retry_after: Some(0),
+        }))
+    }
+
+    pub(crate) fn failure(&self) -> RefreshFailure {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn observe(&self, failure: RefreshFailure) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = failure;
     }
 
     fn effective_timeout(&self, requested: Duration) -> Duration {
@@ -185,16 +248,26 @@ impl OAuthHttpClient for PinnedOAuthHttpClient {
                 if !body.is_empty() {
                     builder = builder.body(body);
                 }
-                let response = builder
-                    .send()
-                    .await
-                    .map_err(|_| boxed("OAuth request failed".to_string()))?;
+                self.observe(RefreshFailure {
+                    code: "outcome_unknown",
+                    retry_after: None,
+                });
+                let response = builder.send().await.map_err(|error| {
+                    if error.is_connect() {
+                        self.observe(RefreshFailure {
+                            code: "network_error",
+                            retry_after: Some(0),
+                        });
+                    }
+                    boxed("OAuth request failed".to_string())
+                })?;
                 let status = response.status().as_u16();
                 let headers = response.headers().clone();
                 let bytes = read_bounded(response)
                     .await
                     .map_err(|error| boxed(error.to_string()))?;
 
+                self.observe(RefreshFailure::response(status, &headers, &bytes));
                 let mut out = http::Response::builder().status(status);
                 for (name, value) in headers.iter() {
                     out = out.header(name, value);

@@ -4,6 +4,8 @@
 //! [`crate::relay_secrets::RelaySecretManager`] before it reaches this module;
 //! the public status types never carry an envelope.
 
+mod renewal;
+
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -546,6 +548,7 @@ async fn install_grant_locked(
         scopes,
         grant.credentials.expires_at,
         grant.credentials.issuer,
+        grant.credentials.next_refresh(Utc::now()),
     )
     .fetch_one(&mut *conn)
     .await?;
@@ -583,6 +586,8 @@ pub async fn save_refresh(
         credentials.expires_at,
         credentials.issuer,
         fence.lease_owner,
+        credentials.next_refresh(Utc::now()),
+        credentials.engine["token_response"].is_null(),
     )
     .fetch_optional(pool)
     .await?

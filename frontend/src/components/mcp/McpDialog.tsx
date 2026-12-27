@@ -55,7 +55,8 @@ type McpDialogProps = {
   isAdmin: boolean
   onOAuthConnect: (server: McpServer) => void
   onOAuthDisconnect: (server: McpServer) => void
-  oauthPending: boolean
+  onRenewal: (server: McpServer, enabled: boolean) => void
+  pendingOrigin: string | null
   oauthServer: McpServer | null
   onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   onOpenChange: (open: boolean) => void
@@ -76,7 +77,8 @@ export function McpDialog({
   isAdmin,
   onOAuthConnect,
   onOAuthDisconnect,
-  oauthPending,
+  onRenewal,
+  pendingOrigin,
   oauthServer,
   onOpenChange,
   onRefreshCatalog,
@@ -276,7 +278,13 @@ export function McpDialog({
         <Dialog onOpenChange={onOpenChange} open={open}>
           <DialogContent
             onCloseAutoFocus={onCloseAutoFocus}
-            showCloseButton={!oauthPending}
+            onEscapeKeyDown={(event) => {
+              if (savePending) event.preventDefault()
+            }}
+            onInteractOutside={(event) => {
+              if (savePending) event.preventDefault()
+            }}
+            showCloseButton={!savePending}
             className="max-h-[92dvh] overflow-y-auto"
           >
             <DialogHeader>
@@ -285,7 +293,8 @@ export function McpDialog({
             <McpOAuthPanel
               onConnect={onOAuthConnect}
               onDisconnect={onOAuthDisconnect}
-              pending={oauthPending}
+              onRenewal={onRenewal}
+              pendingOrigin={pendingOrigin}
               server={oauthServer}
             />
           </DialogContent>
@@ -682,7 +691,8 @@ export function McpDialog({
                       <McpOAuthPanel
                         onConnect={onOAuthConnect}
                         onDisconnect={onOAuthDisconnect}
-                        pending={oauthPending}
+                        onRenewal={onRenewal}
+                        pendingOrigin={pendingOrigin}
                         scopes={selectedProvider?.oauth_scopes}
                         server={oauthServer}
                       />
@@ -1035,7 +1045,7 @@ export function McpDialog({
                 disabled={savePending || proxyInvalid}
                 type="submit"
               >
-                {savePending ? (
+                {pendingOrigin === 'save' ? (
                   <LoaderCircle aria-hidden="true" className="animate-spin" />
                 ) : null}
                 {t('save')}

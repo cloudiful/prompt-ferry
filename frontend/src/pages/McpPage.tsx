@@ -20,7 +20,7 @@ import {
   disconnectMcpOauthMutation,
   getMcpCatalogOptions,
   getMcpCatalogQueryKey,
-  getMcpOauthStatusOptions,
+  setMcpOauthRenewalMutation,
   getMcpProviderUsageQueryKey,
   listMcpProvidersOptions,
   listMcpServersOptions,
@@ -42,9 +42,9 @@ import {
 } from '@/components/shared/TestResultPopover'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
+import { canManageMcpOAuth, useMcpOAuthStatus } from '@/lib/mcp-oauth'
 import {
   EMPTY_MCP_CATALOG,
-  isMcpSharedServer,
   mcpActionKey,
   mcpCatalogFromTest,
   mcpLastPageFirst,
@@ -162,28 +162,10 @@ export function McpPage() {
   })
 
   const catalogServerId = dialogServer?.server_id ?? ''
-  const dialogOAuthCanManage =
-    dialogServer != null &&
-    (isMcpSharedServer(dialogServer)
-      ? me?.is_admin === true
-      : dialogServer.scope === 'user' &&
-        me != null &&
-        dialogServer.owner_user_id === me.user_id)
-  const dialogOAuthStatusEnabled =
-    isAdmin &&
-    dialogOpen &&
-    dialogServer != null &&
-    dialogServer.auth_mode === 'oauth' &&
-    catalogServerId !== '' &&
-    dialogOAuthCanManage
-  const dialogOAuthStatusQuery = useQuery({
-    ...getMcpOauthStatusOptions({ path: { server_id: catalogServerId } }),
-    enabled: dialogOAuthStatusEnabled,
-    retry: false,
-    refetchOnWindowFocus: true,
-    refetchInterval: (query) =>
-      query.state.data?.status === 'authorizing' ? 3000 : false,
-  })
+  const dialogOAuthStatusQuery = useMcpOAuthStatus(
+    dialogOpen ? dialogServer : null,
+  )
+  const dialogOAuthStatusEnabled = isAdmin && dialogOAuthStatusQuery.isEnabled
   const dialogOAuthConnected =
     dialogOAuthStatusQuery.isSuccess &&
     dialogOAuthStatusQuery.data != null &&
@@ -240,6 +222,7 @@ export function McpPage() {
   const refreshCatalog = useMutation(refreshMcpCatalogMutation())
   const startOauth = useMutation(startMcpOauthMutation())
   const disconnectOauth = useMutation(disconnectMcpOauthMutation())
+  const setRenewal = useMutation(setMcpOauthRenewalMutation())
 
   const reportApiError = useCallback(
     (cause: unknown) => {
@@ -531,6 +514,31 @@ export function McpPage() {
     }
   }
 
+  async function toggleRenewal(server: McpServer, enabled: boolean) {
+    if (!canManageMcpOAuth(server, me)) return
+    const serverId = server.server_id
+    const generation = dialogGenerationRef.current
+    try {
+      await asyncAction.run(
+        mcpActionKey(serverId),
+        async () => {
+          try {
+            await setRenewal.mutateAsync({
+              path: { server_id: serverId },
+              body: { enabled },
+            })
+          } finally {
+            await invalidateOAuthStatus(serverId)
+          }
+        },
+        'oauth-renewal',
+      )
+    } catch {
+      if (oauthActionContextIsCurrent(serverId, generation))
+        notifyError(t('oauthToggleFailed'))
+    }
+  }
+
   async function disconnectOAuth(server: McpServer): Promise<void> {
     const serverId = server.server_id
     const generation = dialogGenerationRef.current
@@ -577,7 +585,8 @@ export function McpPage() {
             : await createServer.mutateAsync({ body })
           if (capturedServerId) {
             invalidateCatalog(capturedServerId)
-            void invalidateOAuthStatus(capturedServerId)
+            if (canManageMcpOAuth(saved, me))
+              await invalidateOAuthStatus(capturedServerId)
             invalidateProviderUsage(capturedServerId)
           }
           const refreshed = await refreshMcpServerPage(
@@ -621,6 +630,8 @@ export function McpPage() {
             body,
           })
           invalidateCatalog(capturedServer.server_id)
+          if (canManageMcpOAuth(capturedServer, me))
+            await invalidateOAuthStatus(capturedServer.server_id)
           invalidateProviderUsage(capturedServer.server_id)
           const refreshed = await refreshMcpServerPage(
             queryClient,
@@ -862,7 +873,8 @@ export function McpPage() {
           }}
           onOAuthConnect={connectOAuth}
           onOAuthDisconnect={disconnectOAuth}
-          oauthPending={asyncAction.isPending(
+          onRenewal={toggleRenewal}
+          pendingOrigin={asyncAction.pendingOrigin(
             mcpActionKey(dialogServer?.server_id ?? null),
           )}
           oauthServer={dialogServer}

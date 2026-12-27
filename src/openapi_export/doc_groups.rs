@@ -163,6 +163,7 @@ pub(super) struct IdentityApiDoc;
         start_mcp_oauth,
         mcp_oauth_callback,
         refresh_mcp_oauth,
+        set_mcp_oauth_renewal,
         disconnect_mcp_oauth,
         list_nodes,
         get_node_routing_policy,

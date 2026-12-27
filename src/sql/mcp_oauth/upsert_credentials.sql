@@ -12,9 +12,10 @@ INSERT INTO mcp_oauth_credentials (
     credentials_key_version,
     scopes,
     expires_at,
-    issuer
+    issuer,
+    next_refresh_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 ON CONFLICT (server_id, owner_user_id) DO UPDATE
 SET connection_id = EXCLUDED.connection_id,
     generation = EXCLUDED.generation,
@@ -28,6 +29,11 @@ SET connection_id = EXCLUDED.connection_id,
     scopes = EXCLUDED.scopes,
     expires_at = EXCLUDED.expires_at,
     issuer = EXCLUDED.issuer,
+    last_refreshed_at = NULL,
+    refresh_failures = 0,
+    refresh_error = NULL,
+    refresh_started_at = NULL,
+    next_refresh_at = EXCLUDED.next_refresh_at,
     updated_at = NOW()
 RETURNING server_id,
     owner_user_id,

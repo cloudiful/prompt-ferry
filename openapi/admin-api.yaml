@@ -1267,6 +1267,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/McpOAuthRefreshResponse'
+  /api/v1/admin/mcp-servers/{server_id}/oauth/renewal:
+    put:
+      tags:
+      - mcp
+      operationId: set_mcp_oauth_renewal
+      parameters:
+      - name: server_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/McpOAuthRenewalRequest'
+        required: true
+      responses:
+        '204':
+          description: Background renewal preference updated
   /api/v1/admin/mcp-servers/{server_id}/test:
     post:
       tags:
@@ -5550,6 +5571,45 @@ components:
         status:
           type: string
           description: '`connected` | `reauth_required`'
+    McpOAuthRenewal:
+      type: object
+      required:
+      - enabled
+      - consecutive_failures
+      - reauth_required
+      properties:
+        consecutive_failures:
+          type: integer
+          format: int32
+        enabled:
+          type: boolean
+        error_code:
+          type:
+          - string
+          - 'null'
+        last_refreshed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        next_refresh_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        paused_reason:
+          type:
+          - string
+          - 'null'
+        reauth_required:
+          type: boolean
+    McpOAuthRenewalRequest:
+      type: object
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
     McpOAuthStartResponse:
       type: object
       required:
@@ -5582,6 +5642,10 @@ components:
           description: |-
             Why personal OAuth is unavailable when the deployment or the server
             configuration cannot enable it.
+        renewal:
+          oneOf:
+          - $ref: '#/components/schemas/McpOAuthRenewal'
+          - type: 'null'
         scopes:
           type: array
           items:

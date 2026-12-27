@@ -71,7 +71,13 @@ pub(crate) fn encode_credentials(stored: &StoredCredentials) -> Result<McpOAuthS
     let expires_at = match (expires_in, received_at) {
         (Some(expires_in), Some(received_at)) => {
             let received = DateTime::<Utc>::from_timestamp(received_at as i64, 0);
-            received.map(|received| received + ChronoDuration::seconds(expires_in as i64))
+            let duration = ChronoDuration::try_seconds(i64::try_from(expires_in)?)
+                .ok_or_else(|| anyhow::anyhow!("invalid expiry"))?;
+            Some(
+                received
+                    .and_then(|t| t.checked_add_signed(duration))
+                    .ok_or_else(|| anyhow::anyhow!("invalid expiry"))?,
+            )
         }
         _ => None,
     };
@@ -142,7 +148,11 @@ pub(crate) enum CredentialStoreMode {
     /// them and installs them as a fresh connection epoch itself.
     Capture,
     /// Persist a refresh result through the live database lease fence.
-    Refresh,
+    Refresh {
+        connection_id: Uuid,
+        generation: i64,
+        background: bool,
+    },
 }
 
 pub(crate) struct OAuthCredentialStoreInner {
@@ -154,6 +164,7 @@ pub(crate) struct OAuthCredentialStoreInner {
     allowed_scopes: Vec<String>,
     captured: Mutex<Option<StoredCredentials>>,
     fence: Mutex<Option<McpOAuthRefreshFence>>,
+    started: std::sync::atomic::AtomicBool,
 }
 
 /// Cloneable handle to one credential store; the manager owns one clone while
@@ -161,6 +172,10 @@ pub(crate) struct OAuthCredentialStoreInner {
 #[derive(Clone)]
 pub(crate) struct OAuthCredentialStore {
     inner: std::sync::Arc<OAuthCredentialStoreInner>,
+}
+
+fn matches_target(fence: McpOAuthRefreshFence, connection_id: Uuid, generation: i64) -> bool {
+    fence.connection_id == connection_id && fence.generation == generation
 }
 
 impl OAuthCredentialStore {
@@ -182,6 +197,7 @@ impl OAuthCredentialStore {
                 allowed_scopes,
                 captured: Mutex::new(None),
                 fence: Mutex::new(None),
+                started: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -210,6 +226,12 @@ impl OAuthCredentialStore {
             .and_then(|mut slot| slot.take())
     }
 
+    pub(crate) fn started(&self) -> bool {
+        self.inner
+            .started
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) fn take_fence(&self) -> Option<McpOAuthRefreshFence> {
         self.inner
             .fence
@@ -235,7 +257,15 @@ impl CredentialStore for OAuthCredentialStore {
     ) -> std::result::Result<Option<StoredCredentials>, rmcp::transport::auth::AuthError> {
         match self.mode() {
             CredentialStoreMode::Capture => Ok(None),
-            CredentialStoreMode::Refresh => {
+            CredentialStoreMode::Refresh {
+                connection_id,
+                generation,
+                background,
+            } => {
+                let fence = self.current_fence().map_err(store_error)?;
+                if !matches_target(fence, *connection_id, *generation) {
+                    bail_store("another refresh is already in progress")?;
+                }
                 let loaded = self
                     .repository()
                     .load_mcp_oauth_credential(
@@ -245,11 +275,27 @@ impl CredentialStore for OAuthCredentialStore {
                     )
                     .await
                     .map_err(store_error)?;
-                loaded
-                    .as_ref()
-                    .map(|secrets| decode_credentials(&secrets.credentials))
-                    .transpose()
-                    .map_err(store_error)
+                let loaded =
+                    loaded.ok_or(rmcp::transport::auth::AuthError::AuthorizationRequired)?;
+                let c = &loaded.credential;
+                if (c.connection_id, c.generation) != (*connection_id, *generation)
+                    || !loaded.credentials.can_refresh()
+                {
+                    return Err(rmcp::transport::auth::AuthError::AuthorizationRequired);
+                }
+                let decoded = decode_credentials(&loaded.credentials).map_err(store_error)?;
+                if !self
+                    .repository()
+                    .begin_refresh(c, fence.lease_owner, *background)
+                    .await
+                    .map_err(store_error)?
+                {
+                    bail_store("another refresh is already in progress")?;
+                }
+                self.inner
+                    .started
+                    .store(true, std::sync::atomic::Ordering::Release);
+                Ok(Some(decoded))
             }
         }
     }
@@ -265,11 +311,26 @@ impl CredentialStore for OAuthCredentialStore {
                 }
                 Ok(())
             }
-            CredentialStoreMode::Refresh => {
+            CredentialStoreMode::Refresh { .. } => {
                 let fence = self.current_fence().map_err(store_error)?;
                 validate_stored_scopes_against(&credentials, self.inner.allowed_scopes.as_slice())
                     .map_err(rmcp::transport::auth::AuthError::CredentialStoreError)?;
                 let encoded = encode_credentials(&credentials).map_err(store_error)?;
+                if access_token(&encoded).is_none() {
+                    bail_store("missing access token")?;
+                }
+                if let Some(scope) = encoded
+                    .engine
+                    .pointer("/token_response/scope")
+                    .and_then(|v| v.as_str())
+                {
+                    let scopes = scope
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    validate_scope_values(&scopes, &self.inner.allowed_scopes)
+                        .map_err(rmcp::transport::auth::AuthError::CredentialStoreError)?;
+                }
                 let saved = self
                     .repository()
                     .save_mcp_oauth_refresh(
@@ -290,7 +351,7 @@ impl CredentialStore for OAuthCredentialStore {
     }
 
     async fn clear(&self) -> std::result::Result<(), rmcp::transport::auth::AuthError> {
-        if !matches!(self.mode(), CredentialStoreMode::Refresh) {
+        if !matches!(self.mode(), CredentialStoreMode::Refresh { .. }) {
             return Ok(());
         }
         let Ok(fence) = self.current_fence() else {
@@ -312,7 +373,7 @@ impl CredentialStore for OAuthCredentialStore {
         &self,
         credentials: &StoredCredentials,
     ) -> std::result::Result<(), rmcp::transport::auth::AuthError> {
-        if !matches!(self.mode(), CredentialStoreMode::Refresh) {
+        if !matches!(self.mode(), CredentialStoreMode::Refresh { .. }) {
             return Ok(());
         }
         let Ok(fence) = self.current_fence() else {
@@ -348,7 +409,7 @@ impl CredentialStore for OAuthCredentialStore {
     async fn acquire_refresh_guard(
         &self,
     ) -> std::result::Result<Option<CredentialRefreshGuard>, rmcp::transport::auth::AuthError> {
-        if !matches!(self.mode(), CredentialStoreMode::Refresh) {
+        if !matches!(self.mode(), CredentialStoreMode::Refresh { .. }) {
             return Ok(None);
         }
         // Bounded wait: a concurrent refresh holds the lease for up to its
@@ -378,7 +439,14 @@ impl CredentialStore for OAuthCredentialStore {
                 }
                 return Ok(Some(CredentialRefreshGuard::new(fence)));
             }
-            if std::time::Instant::now() >= deadline {
+            if matches!(
+                self.mode(),
+                CredentialStoreMode::Refresh {
+                    background: true,
+                    ..
+                }
+            ) || std::time::Instant::now() >= deadline
+            {
                 bail_store("another refresh is already in progress")?;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -386,8 +454,8 @@ impl CredentialStore for OAuthCredentialStore {
     }
 }
 
-fn store_error(error: anyhow::Error) -> rmcp::transport::auth::AuthError {
-    rmcp::transport::auth::AuthError::CredentialStoreError(error.to_string())
+fn store_error(_: anyhow::Error) -> rmcp::transport::auth::AuthError {
+    rmcp::transport::auth::AuthError::CredentialStoreError("OAuth storage unavailable".into())
 }
 
 fn bail_store(message: &str) -> std::result::Result<(), rmcp::transport::auth::AuthError> {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO mcp_oauth_credentials (\n    server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)\nON CONFLICT (server_id, owner_user_id) DO UPDATE\nSET connection_id = EXCLUDED.connection_id,\n    generation = EXCLUDED.generation,\n    config_fingerprint = EXCLUDED.config_fingerprint,\n    registration_ciphertext = EXCLUDED.registration_ciphertext,\n    registration_nonce = EXCLUDED.registration_nonce,\n    registration_key_version = EXCLUDED.registration_key_version,\n    credentials_ciphertext = EXCLUDED.credentials_ciphertext,\n    credentials_nonce = EXCLUDED.credentials_nonce,\n    credentials_key_version = EXCLUDED.credentials_key_version,\n    scopes = EXCLUDED.scopes,\n    expires_at = EXCLUDED.expires_at,\n    issuer = EXCLUDED.issuer,\n    updated_at = NOW()\nRETURNING server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer,\n    created_at,\n    updated_at\n",
+  "query": "INSERT INTO mcp_oauth_credentials (\n    server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer,\n    next_refresh_at\n)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)\nON CONFLICT (server_id, owner_user_id) DO UPDATE\nSET connection_id = EXCLUDED.connection_id,\n    generation = EXCLUDED.generation,\n    config_fingerprint = EXCLUDED.config_fingerprint,\n    registration_ciphertext = EXCLUDED.registration_ciphertext,\n    registration_nonce = EXCLUDED.registration_nonce,\n    registration_key_version = EXCLUDED.registration_key_version,\n    credentials_ciphertext = EXCLUDED.credentials_ciphertext,\n    credentials_nonce = EXCLUDED.credentials_nonce,\n    credentials_key_version = EXCLUDED.credentials_key_version,\n    scopes = EXCLUDED.scopes,\n    expires_at = EXCLUDED.expires_at,\n    issuer = EXCLUDED.issuer,\n    last_refreshed_at = NULL,\n    refresh_failures = 0,\n    refresh_error = NULL,\n    refresh_started_at = NULL,\n    next_refresh_at = EXCLUDED.next_refresh_at,\n    updated_at = NOW()\nRETURNING server_id,\n    owner_user_id,\n    connection_id,\n    generation,\n    config_fingerprint,\n    registration_ciphertext,\n    registration_nonce,\n    registration_key_version,\n    credentials_ciphertext,\n    credentials_nonce,\n    credentials_key_version,\n    scopes,\n    expires_at,\n    issuer,\n    created_at,\n    updated_at\n",
   "describe": {
     "columns": [
       {
@@ -195,7 +195,8 @@
         "Int2",
         "Text",
         "Timestamptz",
-        "Text"
+        "Text",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -217,5 +218,5 @@
       false
     ]
   },
-  "hash": "1c5a10a1949277f536b1646fbcecfb486d70352e753e6b511630b4aac98f865f"
+  "hash": "67d4c104f9983957b15c46371f386bb6413e32c3040ca452e0b59a18c0a5f591"
 }

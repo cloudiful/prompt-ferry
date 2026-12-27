@@ -54,6 +54,25 @@ pub struct McpOAuthStoredCredentials {
     pub issuer: Option<String>,
 }
 
+impl McpOAuthStoredCredentials {
+    pub(crate) fn can_refresh(&self) -> bool {
+        self.engine
+            .pointer("/token_response/refresh_token")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub(crate) fn next_refresh(&self, saved: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        if !self.can_refresh() {
+            return None;
+        }
+        let expiry = self.expires_at?;
+        let ttl = (expiry - saved).num_seconds().max(0);
+        let lead = (ttl / 5 + rand::random_range(0..=ttl / 50)).min(1800);
+        Some((expiry - chrono::Duration::seconds(lead)).max(saved + chrono::Duration::seconds(30)))
+    }
+}
+
 /// The portable shape of one personal MCP OAuth grant.
 ///
 /// The configuration archive carries the decrypted registration and credential

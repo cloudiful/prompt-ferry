@@ -841,6 +841,20 @@ export type McpOAuthRefreshResponse = {
     status: string;
 };
 
+export type McpOAuthRenewal = {
+    consecutive_failures: number;
+    enabled: boolean;
+    error_code?: string | null;
+    last_refreshed_at?: string | null;
+    next_refresh_at?: string | null;
+    paused_reason?: string | null;
+    reauth_required: boolean;
+};
+
+export type McpOAuthRenewalRequest = {
+    enabled: boolean;
+};
+
 export type McpOAuthStartResponse = {
     /**
      * The authorization-server URL the owner must visit to grant access.
@@ -862,6 +876,7 @@ export type McpOAuthStatusResponse = {
      * configuration cannot enable it.
      */
     reason?: string | null;
+    renewal?: McpOAuthRenewal | null;
     scopes: Array<string>;
     /**
      * `connected` | `authorizing` | `reauth_required` | `disconnected`
@@ -4045,6 +4060,24 @@ export type RefreshMcpOauthResponses = {
 };
 
 export type RefreshMcpOauthResponse = RefreshMcpOauthResponses[keyof RefreshMcpOauthResponses];
+
+export type SetMcpOauthRenewalData = {
+    body: McpOAuthRenewalRequest;
+    path: {
+        server_id: string;
+    };
+    query?: never;
+    url: '/api/v1/admin/mcp-servers/{server_id}/oauth/renewal';
+};
+
+export type SetMcpOauthRenewalResponses = {
+    /**
+     * Background renewal preference updated
+     */
+    204: void;
+};
+
+export type SetMcpOauthRenewalResponse = SetMcpOauthRenewalResponses[keyof SetMcpOauthRenewalResponses];
 
 export type TestMcpServerData = {
     body?: never;

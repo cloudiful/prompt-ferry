@@ -16,6 +16,23 @@ pub struct McpOAuthStatusResponse {
     /// Why personal OAuth is unavailable when the deployment or the server
     /// configuration cannot enable it.
     pub reason: Option<String>,
+    pub renewal: Option<McpOAuthRenewal>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct McpOAuthRenewal {
+    pub enabled: bool,
+    pub last_refreshed_at: Option<DateTime<Utc>>,
+    pub next_refresh_at: Option<DateTime<Utc>>,
+    pub consecutive_failures: i32,
+    pub error_code: Option<String>,
+    pub paused_reason: Option<String>,
+    pub reauth_required: bool,
+}
+
+#[derive(serde::Deserialize, ToSchema)]
+pub struct McpOAuthRenewalRequest {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

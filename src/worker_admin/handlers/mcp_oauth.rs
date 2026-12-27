@@ -3,7 +3,8 @@ use crate::db::{MCP_AUTH_MODE_OAUTH, McpServer, oauth_owner_matches, oauth_share
 use crate::keys::hash_client_key;
 use crate::mcp::oauth::{McpOAuthError, McpOAuthService, McpOAuthState};
 use crate::worker_admin_types::{
-    McpOAuthCallbackQuery, McpOAuthRefreshResponse, McpOAuthStartResponse, McpOAuthStatusResponse,
+    McpOAuthCallbackQuery, McpOAuthRefreshResponse, McpOAuthRenewal, McpOAuthRenewalRequest,
+    McpOAuthStartResponse, McpOAuthStatusResponse,
 };
 
 /// A fixed, static result page. The authorization server's query parameters,
@@ -143,6 +144,7 @@ pub(super) async fn get_mcp_oauth_status(
             scopes: Vec::new(),
             expires_at: None,
             reason: Some("this MCP server does not use OAuth".to_string()),
+            renewal: None,
         })
         .into_response();
     }
@@ -156,6 +158,15 @@ pub(super) async fn get_mcp_oauth_status(
             scopes: status.scopes,
             expires_at: status.expires_at,
             reason: status.reason,
+            renewal: status.renewal.map(|r| McpOAuthRenewal {
+                enabled: r.enabled,
+                last_refreshed_at: r.last_refreshed_at,
+                next_refresh_at: r.next_refresh_at,
+                consecutive_failures: r.consecutive_failures,
+                error_code: r.error_code,
+                paused_reason: r.paused_reason.map(str::to_string),
+                reauth_required: r.reauth_required,
+            }),
         })
         .into_response(),
         Err(err) => oauth_error_response(err),
@@ -263,6 +274,44 @@ pub(super) async fn mcp_oauth_callback(
     // The same page is returned for success and failure: no error text, no
     // authorization server query values and no redirect.
     oauth_callback_response()
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/mcp-servers/{server_id}/oauth/renewal",
+    params(("server_id" = uuid::Uuid, Path)),
+    request_body = McpOAuthRenewalRequest,
+    responses((status = 204, description = "Background renewal preference updated")),
+    tag = "mcp"
+)]
+pub(super) async fn set_mcp_oauth_renewal(
+    State(state): State<AdminState>,
+    headers: HeaderMap,
+    Path(server_id): Path<Uuid>,
+    Json(request): Json<McpOAuthRenewalRequest>,
+) -> Response {
+    let user = match ensure_user(&state, &headers, UserAction::McpOauthManage).await {
+        Ok(user) => user,
+        Err(response) => return response.into_response(),
+    };
+    let server = match load_owned_server(&state, &user, server_id).await {
+        Ok(server) => server,
+        Err(response) => return response.into_response(),
+    };
+    if let Err(response) = require_oauth_server(&server) {
+        return response.into_response();
+    }
+    let service = match oauth_service(&state) {
+        Ok(service) => service,
+        Err(response) => return response.into_response(),
+    };
+    match service
+        .set_renewal(&server, user.user_id, request.enabled)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => oauth_error_response(err),
+    }
 }
 
 #[utoipa::path(
