@@ -5,26 +5,20 @@
 //! is abstracted so the handshake and the session are transport independent
 //! and can be driven by in-memory streams.
 
+#[cfg(test)]
 use anyhow::anyhow;
-use axum::extract::ws::{Message as AxumMessage, WebSocket};
-use futures::{SinkExt, StreamExt};
+use peerweave::WebSocketLimits;
+pub(crate) use peerweave::transport::{
+    AxumPeerReader, AxumPeerWriter, TungstenitePeerReader, TungstenitePeerWriter,
+};
 pub use peerweave::transport::{PeerFrame, PeerReader, PeerWriter};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message as WsMessage};
-
-/// The reading half of an accepted peer link.
-pub(crate) struct AxumPeerReader {
-    reader: futures::stream::SplitStream<WebSocket>,
-}
-
-/// The writing half of an accepted peer link.
-pub(crate) struct AxumPeerWriter {
-    writer: futures::stream::SplitSink<WebSocket, AxumMessage>,
-}
+use tokio_tungstenite::WebSocketStream;
 
 /// Split an accepted websocket into its two halves.
-pub(crate) fn axum_peer_transport(socket: WebSocket) -> (AxumPeerReader, AxumPeerWriter) {
-    let (writer, reader) = socket.split();
-    (AxumPeerReader { reader }, AxumPeerWriter { writer })
+pub(crate) fn axum_peer_transport(
+    socket: axum::extract::ws::WebSocket,
+) -> (AxumPeerReader, AxumPeerWriter) {
+    peerweave::transport::axum_peer_transport(socket, peer_websocket_limits())
 }
 
 /// The websocket limits of an authenticated peer link.
@@ -33,10 +27,14 @@ pub(crate) fn axum_peer_transport(socket: WebSocket) -> (AxumPeerReader, AxumPee
 /// may be as large as the bridge contract allows. The limits are the ones of
 /// the bridge, so a legitimate frame is never refused by a smaller default.
 pub(crate) fn peer_socket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
-    let mut config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-    config.max_frame_size = Some(peer_max_frame_bytes());
-    config.max_message_size = Some(peer_max_message_bytes());
-    config
+    peerweave::transport::websocket_config(peer_websocket_limits())
+}
+
+fn peer_websocket_limits() -> WebSocketLimits {
+    WebSocketLimits {
+        max_frame_bytes: peer_max_frame_bytes(),
+        max_message_bytes: peer_max_message_bytes(),
+    }
 }
 
 /// The biggest frame of a peer link.
@@ -52,51 +50,6 @@ pub(crate) fn peer_max_message_bytes() -> usize {
     crate::bridge::wire::BRIDGE_WS_MAX_MESSAGE_BYTES + super::wire::PEER_ENVELOPE_MAX_HEADER_BYTES
 }
 
-impl PeerReader for AxumPeerReader {
-    async fn recv(&mut self) -> anyhow::Result<Option<PeerFrame>> {
-        loop {
-            let Some(next) = self.reader.next().await else {
-                return Ok(None);
-            };
-            let message = next?;
-            match message {
-                AxumMessage::Text(text) => {
-                    return Ok(Some(PeerFrame::Text(text.as_str().to_string())));
-                }
-                AxumMessage::Binary(bytes) => return Ok(Some(PeerFrame::Binary(bytes.to_vec()))),
-                AxumMessage::Ping(_) | AxumMessage::Pong(_) => continue,
-                AxumMessage::Close(_) => return Ok(None),
-            }
-        }
-    }
-}
-
-impl PeerWriter for AxumPeerWriter {
-    async fn send_binary(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
-        self.writer
-            .send(AxumMessage::Binary(bytes.into()))
-            .await
-            .map_err(|err| anyhow!("failed to write the peer bridge frame: {err}"))
-    }
-
-    async fn flush(&mut self) -> anyhow::Result<()> {
-        self.writer
-            .flush()
-            .await
-            .map_err(|err| anyhow!("failed to flush the peer link: {err}"))
-    }
-}
-
-/// The reading half of a dialed peer link.
-pub(crate) struct TungstenitePeerReader<S> {
-    reader: futures::stream::SplitStream<WebSocketStream<S>>,
-}
-
-/// The writing half of a dialed peer link.
-pub(crate) struct TungstenitePeerWriter<S> {
-    writer: futures::stream::SplitSink<WebSocketStream<S>, WsMessage>,
-}
-
 /// Split a dialed websocket into its two halves.
 pub(crate) fn tungstenite_peer_transport<S>(
     socket: WebSocketStream<S>,
@@ -104,52 +57,7 @@ pub(crate) fn tungstenite_peer_transport<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
 {
-    let (writer, reader) = socket.split();
-    (
-        TungstenitePeerReader { reader },
-        TungstenitePeerWriter { writer },
-    )
-}
-
-impl<S> PeerReader for TungstenitePeerReader<S>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
-{
-    async fn recv(&mut self) -> anyhow::Result<Option<PeerFrame>> {
-        loop {
-            let Some(next) = self.reader.next().await else {
-                return Ok(None);
-            };
-            let message = next?;
-            match message {
-                WsMessage::Text(text) => {
-                    return Ok(Some(PeerFrame::Text(text.as_str().to_string())));
-                }
-                WsMessage::Binary(bytes) => return Ok(Some(PeerFrame::Binary(bytes.to_vec()))),
-                WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Frame(_) => continue,
-                WsMessage::Close(_) => return Ok(None),
-            }
-        }
-    }
-}
-
-impl<S> PeerWriter for TungstenitePeerWriter<S>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
-{
-    async fn send_binary(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
-        self.writer
-            .send(WsMessage::Binary(bytes.into()))
-            .await
-            .map_err(|err| anyhow!("failed to write the peer bridge frame: {err}"))
-    }
-
-    async fn flush(&mut self) -> anyhow::Result<()> {
-        self.writer
-            .flush()
-            .await
-            .map_err(|err| anyhow!("failed to flush the peer link: {err}"))
-    }
+    peerweave::transport::tungstenite_peer_transport(socket, peer_websocket_limits())
 }
 
 /// An in-memory peer link.
