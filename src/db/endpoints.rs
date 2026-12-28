@@ -307,15 +307,30 @@ pub(super) async fn attach_route_config_credentials(
     // Issue #1004 P1: one existence query hydrates the non-secret
     // subscription eligibility flag for every route. The token values stay
     // in the token table and are resolved only in the authentication path.
-    let mut credentials = sqlx::query_file!("src/sql/routes/route_credentials.sql", &ids)
+    let rows = sqlx::query_file!("src/sql/routes/route_credentials.sql", &ids)
         .fetch_all(&mut *tx)
-        .await?
-        .into_iter()
-        .map(|row| (row.endpoint_id, (row.keys.0, row.has_oauth_token)))
-        .collect::<std::collections::HashMap<_, _>>();
+        .await?;
+    let mut keys_by_endpoint = std::collections::HashMap::new();
+    let mut subscriptions = std::collections::HashMap::new();
+    for row in rows {
+        keys_by_endpoint.insert(row.endpoint_id, row.keys.0);
+        subscriptions.insert(row.endpoint_id, row.has_oauth_token);
+    }
+    {
+        let native = crate::db::seaorm::PostgresNativeConnection::new(&mut tx);
+        crate::db::public_accounts::legacy::hydrate_credentials(
+            &native,
+            &ids,
+            &mut keys_by_endpoint,
+        )
+        .await?;
+    }
     tx.commit().await?;
     for route in &mut routes {
-        (route.api_keys, route.has_oauth_token) = credentials
+        route.api_keys = keys_by_endpoint
+            .remove(&route.route_id)
+            .ok_or_else(|| anyhow::anyhow!("missing route credentials"))?;
+        route.has_oauth_token = subscriptions
             .remove(&route.route_id)
             .ok_or_else(|| anyhow::anyhow!("missing route credentials"))?;
         refresh_key_mirror(&mut route.api_key, &route.api_keys);

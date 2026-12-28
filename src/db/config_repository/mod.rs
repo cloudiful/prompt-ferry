@@ -37,9 +37,9 @@ pub use openrouter_catalog::OpenRouterCatalogSnapshot;
 pub use settings::UnifiedSetting;
 pub use snapshot::{
     ClientKeySnapshot, ConfigBackendKind, ConfigSnapshot, EndpointApiKeySnapshot,
-    EndpointOAuthSnapshot, EndpointSnapshot, McpCredentialSnapshot, McpServerSnapshot,
-    ModelRouteSnapshot, ModelRouteTargetSnapshot, SNAPSHOT_FORMAT_VERSION, SecretRecovery,
-    SettingSnapshot, SnapshotDomainSummary, SnapshotDomains, SnapshotManifest,
+    EndpointOAuthSnapshot, EndpointSnapshot, LegacyAccountSnapshot, McpCredentialSnapshot,
+    McpServerSnapshot, ModelRouteSnapshot, ModelRouteTargetSnapshot, SNAPSHOT_FORMAT_VERSION,
+    SecretRecovery, SettingSnapshot, SnapshotDomainSummary, SnapshotDomains, SnapshotManifest,
     UserRedactionConfigSnapshot, UserSnapshot,
 };
 pub use snapshot_source::build_config_snapshot;

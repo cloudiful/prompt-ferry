@@ -111,13 +111,22 @@ impl TokenPlanQuotaCache {
         else {
             return false;
         };
-        let credential = crate::worker_admin::chatgpt_backend::Credential::Contribution {
-            user,
-            endpoint_id: key.endpoint_id,
-            account_id: key.key_id,
-            owner_user_id,
-            revision,
-        };
+        let credential =
+            if crate::db::public_accounts::legacy::is_legacy_credential(key, key.endpoint_id) {
+                crate::worker_admin::chatgpt_backend::Credential::LegacyContribution {
+                    endpoint_id: key.endpoint_id,
+                    account_id: key.key_id,
+                    owner_user_id,
+                }
+            } else {
+                crate::worker_admin::chatgpt_backend::Credential::Contribution {
+                    user,
+                    endpoint_id: key.endpoint_id,
+                    account_id: key.key_id,
+                    owner_user_id,
+                    revision,
+                }
+            };
         let Ok(permit) = SLOTS.try_acquire() else {
             return false;
         };

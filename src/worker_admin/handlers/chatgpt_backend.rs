@@ -633,6 +633,11 @@ pub(crate) enum Credential {
         owner_user_id: i64,
         revision: Uuid,
     },
+    LegacyContribution {
+        endpoint_id: Uuid,
+        account_id: Uuid,
+        owner_user_id: i64,
+    },
 }
 
 impl Credential {
@@ -643,6 +648,7 @@ impl Credential {
                 endpoint_id: id, ..
             } => id,
             Self::Contribution { account_id, .. } => account_id,
+            Self::LegacyContribution { endpoint_id, .. } => endpoint_id,
         }
     }
 
@@ -657,6 +663,15 @@ impl Credential {
                 revision,
             } => repository
                 .contribution_available(user, endpoint_id, account_id, owner_user_id, revision)
+                .await
+                .unwrap_or(false),
+            Self::LegacyContribution {
+                endpoint_id,
+                account_id,
+                owner_user_id,
+                ..
+            } => repository
+                .legacy_contribution_available(endpoint_id, account_id, owner_user_id)
                 .await
                 .unwrap_or(false),
         }
@@ -690,6 +705,16 @@ impl Credential {
                 revision,
                 ..
             } => repository.public_oauth_token_at(account_id, revision).await,
+            Self::LegacyContribution {
+                endpoint_id,
+                account_id,
+                owner_user_id,
+                ..
+            } => {
+                repository
+                    .legacy_oauth_token_at(endpoint_id, account_id, owner_user_id)
+                    .await
+            }
         }
         .map_err(|_| unavailable())?
         .filter(|token| {
@@ -771,7 +796,9 @@ async fn refresh_endpoint_token(
 ) -> Result<OAuthTokenResponse, ChatgptBackendError> {
     let endpoint_id = credential.id();
     let revision = match credential {
-        Credential::Endpoint(_) | Credential::Probe { .. } => None,
+        Credential::Endpoint(_)
+        | Credential::Probe { .. }
+        | Credential::LegacyContribution { .. } => None,
         Credential::Contribution { revision, .. } => Some(revision),
     };
     let refresh_lock = endpoint_refresh_lock(endpoint_id);

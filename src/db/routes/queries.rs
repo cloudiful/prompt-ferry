@@ -182,6 +182,7 @@ pub async fn list_visible_model_route_endpoints_strict(
         .map(|route| route.route_id)
         .collect::<Vec<_>>();
     let mut keys = crate::db::endpoints::list_endpoint_api_keys_native(&db, &ids).await?;
+    crate::db::public_accounts::legacy::hydrate_credentials(&db, &ids, &mut keys).await?;
     let subscriptions = crate::db::endpoints::oauth_token_endpoint_ids_on(&db, Some(&ids)).await?;
     db.commit().await?;
     for route in &mut routes {

@@ -8,6 +8,7 @@ import { Badge, Button, Select } from '@cloudiful/ui/controls'
 import { EmptyState, LoadingState } from '@cloudiful/ui/feedback'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import type {
+  ProviderEndpoint,
   PublicAccount,
   PublicAccountEndpoint,
   PublicAccountPoolResponse,
@@ -15,6 +16,7 @@ import type {
 import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
 import { useLocale } from '@/lib/i18n'
 import { AccountTable, poolQualifier } from './AccountTable'
+import { canPauseLegacyAccount } from './node-credentials'
 
 type Props = {
   table: Omit<ComponentProps<typeof EndpointsTable>, 'renderName'>
@@ -27,12 +29,15 @@ type Props = {
   personal?: PublicAccountPoolResponse
   moderation?: PublicAccountPoolResponse
   destination?: PublicAccountEndpoint
+  nodeEndpoint?: ProviderEndpoint
+  extraAccounts?: PublicAccount[]
   busy: boolean
   incomplete: boolean
-  manage: ReactNode
+  nodeSettings?: ReactNode
   income: ReactNode
   toggle: (endpoint: PublicAccountEndpoint) => ReactNode
-  add: (endpoint: PublicAccountEndpoint) => ReactNode
+  add: ReactNode
+  pendingFor: (account: PublicAccount) => boolean
   onAction: ComponentProps<typeof AccountTable>['onAction']
 }
 
@@ -47,21 +52,24 @@ export function AccountPools({
   personal,
   moderation,
   destination,
+  nodeEndpoint,
+  extraAccounts,
   busy,
   incomplete,
-  manage,
+  nodeSettings,
   income,
   toggle,
   add,
+  pendingFor,
   onAction,
 }: Props) {
   const { t } = useLocale()
   const mine = new Map<string, PublicAccount[]>()
-  const owned = new Set<string>()
+  const seenMine = new Set<string>()
   for (const account of personal?.accounts ?? []) {
-    if (account.owner_user_id !== userId || owned.has(account.account_id))
+    if (account.owner_user_id !== userId || seenMine.has(account.account_id))
       continue
-    owned.add(account.account_id)
+    seenMine.add(account.account_id)
     const group = mine.get(account.endpoint_id) ?? []
     group.push(account)
     mine.set(account.endpoint_id, group)
@@ -137,26 +145,54 @@ export function AccountPools({
   const settings = moderation?.endpoints.find(
     (row) => row.endpoint_id === active,
   )
-  const personalRows = mine.get(active) ?? []
-  const accounts = [
-    ...personalRows,
-    ...(moderation?.accounts ?? []).filter(
-      (a) =>
-        a.endpoint_id === active &&
-        a.owner_user_id !== userId &&
-        !owned.has(a.account_id),
-    ),
-  ]
+  const seen = new Set<string>()
+  const accounts: PublicAccount[] = []
+  for (const account of [
+    ...(personal?.accounts ?? []),
+    ...(moderation?.accounts ?? []),
+    ...(extraAccounts ?? []),
+  ]) {
+    if (account.endpoint_id !== active || seen.has(account.account_id)) continue
+    seen.add(account.account_id)
+    accounts.push(account)
+  }
+  accounts.sort(
+    (a, b) =>
+      Number(b.owner_user_id === userId) - Number(a.owner_user_id === userId),
+  )
+  const owned = new Set(
+    accounts
+      .filter((account) => account.owner_user_id === userId)
+      .map((account) => account.account_id),
+  )
+  const legacyPauseBlocked = new Set<string>()
+  if (nodeEndpoint) {
+    for (const account of accounts) {
+      if (
+        account.source === 'legacy' &&
+        account.plan === 'platform_api_key' &&
+        !canPauseLegacyAccount(nodeEndpoint, account)
+      )
+        legacyPauseBlocked.add(account.account_id)
+    }
+  }
   const name =
     item?.name ??
     settings?.name ??
     destination?.name ??
+    nodeEndpoint?.name ??
     accounts[0]?.endpoint_name
   const disabled =
     (item?.enabled ??
       settings?.enabled ??
-      personalRows[0]?.endpoint_enabled) === false
-  const qualifier = poolQualifier(settings ?? destination ?? accounts[0], t)
+      destination?.enabled ??
+      nodeEndpoint?.enabled ??
+      personal?.accounts.find((a) => a.endpoint_id === active)
+        ?.endpoint_enabled) === false
+  const qualifier = poolQualifier(
+    settings ?? destination ?? nodeEndpoint ?? accounts[0],
+    t,
+  )
   return (
     <>
       <div>
@@ -191,10 +227,10 @@ export function AccountPools({
                 </Badge>
               )}
             </div>
-            {(manage || settings) && (
+            {(nodeSettings || (settings?.pool_eligible && settings)) && (
               <div className="flex flex-wrap gap-2">
-                {manage}
-                {settings && toggle(settings)}
+                {nodeSettings}
+                {settings?.pool_eligible && toggle(settings)}
               </div>
             )}
           </div>
@@ -203,7 +239,7 @@ export function AccountPools({
               <h3 className="font-semibold">
                 {t('nodeAccounts')} · {accounts.length}
               </h3>
-              {destination && add(destination)}
+              {add}
             </div>
             {accounts.length ? (
               <AccountTable
@@ -212,6 +248,9 @@ export function AccountPools({
                 owned={owned}
                 accounts={accounts}
                 busy={busy}
+                legacyReady={!!nodeEndpoint}
+                legacyPauseBlocked={legacyPauseBlocked}
+                pendingFor={pendingFor}
                 onAction={onAction}
               />
             ) : (

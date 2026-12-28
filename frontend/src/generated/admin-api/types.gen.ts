@@ -1737,13 +1737,14 @@ export type PublicAccount = {
     label: string;
     member_usernames: Array<string>;
     oauth_state?: EndpointOAuthState | null;
-    owner_user_id: number;
-    owner_username: string;
+    owner_user_id?: number | null;
+    owner_username?: string | null;
     plan: EndpointPlan;
     provider: EndpointProvider;
     provider_region?: EndpointRegion | null;
     sharing_revision: string;
     sharing_scope: 'private' | 'public' | 'members';
+    source: PublicAccountSource;
     updated_at: string;
 };
 
@@ -1761,6 +1762,7 @@ export type PublicAccountEndpoint = {
     name: string;
     open: boolean;
     plan: EndpointPlan;
+    pool_eligible: boolean;
     provider: EndpointProvider;
     provider_region?: EndpointRegion | null;
 };
@@ -1780,6 +1782,8 @@ export type PublicAccountPoolResponse = {
     earnings?: ContributionEarnings | null;
     endpoints: Array<PublicAccountEndpoint>;
 };
+
+export type PublicAccountSource = 'account' | 'legacy';
 
 export type PublicAccountUpdate = {
     api_key?: string | null;

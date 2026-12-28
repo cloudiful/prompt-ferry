@@ -18,9 +18,9 @@ mod manifest;
 
 pub use domains::{
     ClientKeySnapshot, EndpointApiKeySnapshot, EndpointOAuthSnapshot, EndpointSnapshot,
-    McpCredentialSnapshot, McpServerSnapshot, ModelRouteSnapshot, ModelRouteTargetSnapshot,
-    SecretRecovery, SettingSnapshot, SnapshotDomains, UserEndpointSettingSnapshot,
-    UserRedactionConfigSnapshot, UserSnapshot,
+    LegacyAccountSnapshot, McpCredentialSnapshot, McpServerSnapshot, ModelRouteSnapshot,
+    ModelRouteTargetSnapshot, SecretRecovery, SettingSnapshot, SnapshotDomains,
+    UserEndpointSettingSnapshot, UserRedactionConfigSnapshot, UserSnapshot,
 };
 pub use manifest::{
     ConfigBackendKind, ConfigSnapshot, SNAPSHOT_FORMAT_VERSION, SnapshotDiscarded,

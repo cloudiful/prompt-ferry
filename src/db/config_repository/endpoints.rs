@@ -364,7 +364,11 @@ impl super::ConfigRepository {
         if token.is_some() && !provider.supports_chatgpt_subscription_plan() {
             anyhow::bail!("chatgpt oauth token requires an openai endpoint (found {provider:?})");
         }
+        let has_token = token.is_some();
         Self::postgres_set_endpoint_oauth_token(&tx, endpoint_id, token).await?;
+        if has_token {
+            crate::db::public_accounts::legacy::sync_endpoint_owners(&tx, endpoint_id).await?;
+        }
         provider_endpoints::Entity::update_many()
             .col_expr(
                 provider_endpoints::Column::UpdatedAt,

@@ -106,6 +106,13 @@ function EndpointRecords() {
   const location = useLocation()
   const navigate = useNavigate()
   const active = params.get('node') || (isAdmin ? params.get('endpoint') : null)
+  useEffect(() => {
+    if (!isAdmin || !params.get('endpoint') || !active) return
+    const next = new URLSearchParams(params)
+    next.delete('endpoint')
+    next.set('node', active)
+    setParams(next, { replace: true })
+  }, [active, isAdmin, params, setParams])
   const origin = location.state?.upstreamList as
     | { id: string; first: number; scroll: number; other: boolean; key: string }
     | undefined

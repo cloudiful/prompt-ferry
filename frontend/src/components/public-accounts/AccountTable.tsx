@@ -12,17 +12,13 @@ import {
   RowContextMenuTrigger,
   type RowContextMenuTriggerProps,
 } from '@cloudiful/ui/menu'
+import { Badge } from '@cloudiful/ui/controls'
 import {
   DataTable,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
-import type {
-  ProviderEndpoint,
-  PublicAccount,
-  PublicAccountEndpoint,
-} from '@/generated/admin-api'
+import type { PublicAccount } from '@/generated/admin-api'
 import { useLocale, type Translate } from '@/lib/i18n'
-import { useAsyncAction } from '@/lib/use-async-action'
 import type { AccountAction } from '@/pages/PublicAccountsPage'
 import { providerLabelKey } from '@/components/providers/provider-visuals'
 import { walletMoney } from '@/components/wallet/money'
@@ -47,11 +43,20 @@ export function Earnings({ data }: { data: PublicAccount['earnings'] }) {
   )
 }
 
-export function destination(
-  e: PublicAccountEndpoint | PublicAccount,
-  t: Translate,
-) {
-  const name = ('name' in e ? e.name : e.endpoint_name).trim()
+export type EndpointLabelSource = {
+  name?: string | null
+  endpoint_name?: string | null
+  provider: string
+  provider_region?: string | null
+  plan?: string | null
+}
+
+function normalized(value: string) {
+  return value.toLowerCase().replace(/[\s_-]+/g, '')
+}
+
+export function destination(e: EndpointLabelSource, t: Translate) {
+  const name = (e.name ?? e.endpoint_name ?? '').trim()
   return [
     !(e.plan === 'chatgpt_subscription' && /^chatgpt$/i.test(name)) && name,
     poolQualifier(e, t, true),
@@ -61,12 +66,12 @@ export function destination(
 }
 
 export function poolQualifier(
-  e: PublicAccountEndpoint | PublicAccount | ProviderEndpoint | undefined,
+  e: EndpointLabelSource | undefined,
   t: Translate,
   includeApi = false,
 ) {
   if (!e) return ''
-  const name = ('name' in e ? e.name : e.endpoint_name).trim()
+  const name = (e.name ?? e.endpoint_name ?? '').trim()
   const subscription = e.plan === 'chatgpt_subscription'
   const plan = t(subscription ? 'poolChatPlan' : 'poolApiPlan')
   const providerKey = providerLabelKey(e.provider)
@@ -74,15 +79,14 @@ export function poolQualifier(
   const region =
     e.provider_region &&
     t(e.provider_region === 'cn' ? 'providerRegionCn' : 'providerRegionGlobal')
+  const compactName = normalized(name)
   return [
     !subscription &&
       provider &&
-      !name.toLowerCase().includes(provider.toLowerCase()) &&
+      !compactName.includes(normalized(provider)) &&
       provider,
     region,
-    (subscription || includeApi) &&
-      name.toLowerCase() !== plan.toLowerCase() &&
-      plan,
+    (subscription || includeApi) && compactName !== normalized(plan) && plan,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -116,21 +120,28 @@ export function accountMenuButton(a: PublicAccount) {
 }
 
 function status(a: PublicAccount, t: Translate) {
-  const states = []
-  if (a.admin_disabled) states.push(t('poolBlocked'))
-  if (!a.enabled) states.push(t('poolPaused'))
-  if (!a.endpoint_open) states.push(t('poolClosed'))
-  if (!a.endpoint_enabled) states.push(t('poolDisabled'))
-  if (a.plan === 'chatgpt_subscription' && a.oauth_state !== 'valid')
-    states.push(
-      t(
-        a.oauth_state === 'expired'
-          ? 'poolExpired'
-          : a.oauth_state === 'invalidated'
-            ? 'poolInvalid'
-            : 'poolNeedsLogin',
-      ),
-    )
+  const states: string[] = []
+  const oauthFailure =
+    a.plan === 'chatgpt_subscription' && a.oauth_state !== 'valid'
+      ? t(
+          a.oauth_state === 'expired'
+            ? 'poolExpired'
+            : a.oauth_state === 'invalidated'
+              ? 'poolInvalid'
+              : 'poolNeedsLogin',
+        )
+      : null
+  if (a.source === 'legacy') {
+    if (!a.enabled) states.push(t('poolPaused'))
+    if (!a.endpoint_enabled) states.push(t('poolDisabled'))
+    if (oauthFailure) states.push(oauthFailure)
+  } else {
+    if (a.admin_disabled) states.push(t('poolBlocked'))
+    if (!a.enabled) states.push(t('poolPaused'))
+    if (!a.endpoint_open) states.push(t('poolClosed'))
+    if (!a.endpoint_enabled) states.push(t('poolDisabled'))
+    if (oauthFailure) states.push(oauthFailure)
+  }
   return states.length ? states.join(' · ') : t('poolActive')
 }
 
@@ -140,6 +151,9 @@ type Props = {
   accounts: PublicAccount[]
   userId: number
   busy: boolean
+  legacyReady: boolean
+  legacyPauseBlocked: ReadonlySet<string>
+  pendingFor: (account: PublicAccount) => boolean
   onAction: (
     action: AccountAction,
     a: PublicAccount,
@@ -152,18 +166,29 @@ export function AccountTable({
   accounts,
   userId,
   busy,
+  legacyReady,
+  legacyPauseBlocked,
+  pendingFor,
   onAction,
 }: Props) {
   const { t } = useLocale()
-  const guard = useAsyncAction()
+  function hasActions(a: PublicAccount) {
+    if (a.source === 'legacy') return admin
+    return admin || owned.has(a.account_id)
+  }
   function items(
     a: PublicAccount,
     Item: typeof DropdownMenuItem | typeof ContextMenuItem,
   ) {
+    const pending = pendingFor(a)
+    const legacy = a.source === 'legacy'
+    const legacyManage = admin && legacy
+    const accountOwned = !legacy && owned.has(a.account_id)
     const blocked = a.admin_disabled || !a.endpoint_enabled || !a.endpoint_open
     const command = (action: AccountAction, disabled = false) => (
       <Item
-        disabled={disabled || guard.isPending(`public-account:${a.account_id}`)}
+        key={action}
+        disabled={disabled || pending}
         onSelect={() => {
           onAction(action, a, accountMenuButton(a))
         }}
@@ -177,7 +202,27 @@ export function AccountTable({
     )
     return (
       <>
-        {owned.has(a.account_id) && (
+        {legacyManage && a.plan === 'platform_api_key' && (
+          <>
+            {command('edit', !legacyReady)}
+            {owned.has(a.account_id) && command('poolDetails')}
+            {a.enabled
+              ? command(
+                  'poolPause',
+                  !legacyReady || legacyPauseBlocked.has(a.account_id),
+                )
+              : command('poolResume', !legacyReady)}
+            {command('poolRemove', !legacyReady)}
+          </>
+        )}
+        {legacyManage && a.plan === 'chatgpt_subscription' && (
+          <>
+            {owned.has(a.account_id) && command('poolDetails')}
+            {command('poolLogin', !legacyReady)}
+            {command('poolRemove', !legacyReady)}
+          </>
+        )}
+        {accountOwned && (
           <>
             {command('edit', blocked)}
             {command('poolDetails')}
@@ -186,11 +231,14 @@ export function AccountTable({
             {command('poolRemove')}
           </>
         )}
-        {admin && command(a.admin_disabled ? 'poolAllow' : 'poolBlock')}
+        {admin &&
+          !legacy &&
+          command(a.admin_disabled ? 'poolAllow' : 'poolBlock')}
       </>
     )
   }
   function trigger(a: PublicAccount) {
+    const pending = pendingFor(a)
     return (
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
@@ -198,7 +246,7 @@ export function AccountTable({
             data-account-menu={a.account_id}
             data-theme="dark"
             aria-label={`${t('actions')} ${a.label}`}
-            disabled={guard.isPending(`public-account:${a.account_id}`)}
+            disabled={pending}
           />
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
@@ -228,9 +276,17 @@ export function AccountTable({
     )
   }
   function label(a: PublicAccount) {
-    return <strong className="break-all">{a.label}</strong>
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        <strong className="break-all">{a.label}</strong>
+        {a.source === 'legacy' && (
+          <Badge tone="neutral">{t('poolLegacy')}</Badge>
+        )}
+      </span>
+    )
   }
   function owner(a: PublicAccount) {
+    if (a.owner_user_id == null || !a.owner_username) return t('poolUnowned')
     return a.owner_user_id === userId
       ? `${a.owner_username} (${t('poolMine')})`
       : a.owner_username
@@ -249,6 +305,7 @@ export function AccountTable({
       </button>
     )
   }
+  const showActions = accounts.some(hasActions)
   const columns: DataTableColumnDef<PublicAccount>[] = [
     {
       id: 'label',
@@ -280,11 +337,13 @@ export function AccountTable({
       header: t('poolTotalIncome'),
       cell: ({ row }) => income(row.original),
     })
-  columns.push({
-    id: 'actions',
-    header: '',
-    cell: ({ row }) => trigger(row.original),
-  })
+  if (showActions)
+    columns.push({
+      id: 'actions',
+      header: '',
+      cell: ({ row }) =>
+        hasActions(row.original) ? trigger(row.original) : null,
+    })
   return (
     <DataTable
       label={t(admin ? 'poolContributions' : 'myAccounts')}
@@ -292,14 +351,18 @@ export function AccountTable({
       data={accounts}
       busy={busy}
       getRowId={(a) => a.account_id}
-      wrapRow={wrap}
-      renderCard={(a) =>
-        wrap(
-          a,
+      wrapRow={
+        showActions
+          ? (a, rowElement) =>
+              hasActions(a) ? wrap(a, rowElement) : rowElement
+          : undefined
+      }
+      renderCard={(a) => {
+        const card = (
           <div className="grid gap-1 rounded-md border p-3 wrap-anywhere">
             <div className="flex items-center justify-between gap-2">
               {label(a)}
-              {trigger(a)}
+              {hasActions(a) && trigger(a)}
             </div>
             {admin && (
               <div>
@@ -314,9 +377,10 @@ export function AccountTable({
                 {t('poolTotalIncome')}: {income(a)}
               </div>
             )}
-          </div>,
+          </div>
         )
-      }
+        return hasActions(a) ? wrap(a, card) : card
+      }}
     />
   )
 }

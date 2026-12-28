@@ -1,5 +1,8 @@
 use super::*;
-use db::public_accounts::{Account, Change, Destination, Sharing, SharingError, SharingScope};
+use db::public_accounts::{
+    Account, Change, Destination, Sharing, SharingError, SharingScope,
+    legacy::{LegacyAccount, ListedAccount},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -15,6 +18,7 @@ pub struct PublicAccountEndpoint {
     plan: db::EndpointPlan,
     enabled: bool,
     open: bool,
+    pool_eligible: bool,
 }
 impl From<Destination> for PublicAccountEndpoint {
     fn from(d: Destination) -> Self {
@@ -26,6 +30,7 @@ impl From<Destination> for PublicAccountEndpoint {
             plan: d.binding.plan,
             enabled: d.enabled,
             open: d.open,
+            pool_eligible: d.eligible,
         }
     }
 }
@@ -50,17 +55,25 @@ impl Default for ContributionEarnings {
 }
 
 #[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PublicAccountSource {
+    Account,
+    Legacy,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct PublicAccount {
     #[serde(skip_serializing_if = "Option::is_none")]
     earnings: Option<ContributionEarnings>,
+    source: PublicAccountSource,
     account_id: Uuid,
     endpoint_id: Uuid,
     endpoint_name: String,
     provider: db::EndpointProvider,
     provider_region: Option<db::EndpointRegion>,
     plan: db::EndpointPlan,
-    owner_user_id: i64,
-    owner_username: String,
+    owner_user_id: Option<i64>,
+    owner_username: Option<String>,
     #[schema(inline)]
     sharing_scope: SharingScope,
     sharing_revision: Uuid,
@@ -92,14 +105,15 @@ impl From<Account> for PublicAccount {
             });
         Self {
             earnings: None,
+            source: PublicAccountSource::Account,
             account_id: row.account_id,
             endpoint_id: row.endpoint_id,
             endpoint_name: account.endpoint_name,
             provider: account.binding.provider,
             provider_region: account.binding.region,
             plan: account.binding.plan,
-            owner_user_id: row.owner_user_id,
-            owner_username: account.username,
+            owner_user_id: Some(row.owner_user_id),
+            owner_username: (!account.username.is_empty()).then_some(account.username),
             sharing_scope: account.sharing_scope,
             sharing_revision: row.credential_revision,
             member_usernames: account.member_usernames,
@@ -112,6 +126,46 @@ impl From<Account> for PublicAccount {
             expires_at: row.expires_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
+        }
+    }
+}
+
+impl From<LegacyAccount> for PublicAccount {
+    fn from(account: LegacyAccount) -> Self {
+        let oauth_state = (account.plan == db::EndpointPlan::ChatgptSubscription).then(|| {
+            if !account.has_credential {
+                EndpointOAuthState::NotLoggedIn
+            } else if account.invalidated_at.is_some() {
+                EndpointOAuthState::Invalidated
+            } else if oauth_session::token_expired(account.expires_at) {
+                EndpointOAuthState::Expired
+            } else {
+                EndpointOAuthState::Valid
+            }
+        });
+        Self {
+            earnings: None,
+            source: PublicAccountSource::Legacy,
+            account_id: account.account_id,
+            endpoint_id: account.endpoint_id,
+            endpoint_name: account.endpoint_name,
+            provider: account.provider,
+            provider_region: account.provider_region,
+            plan: account.plan,
+            owner_user_id: account.owner_user_id,
+            owner_username: account.owner_username,
+            sharing_scope: account.sharing_scope,
+            sharing_revision: account.credential_revision,
+            member_usernames: Vec::new(),
+            label: account.label,
+            enabled: account.enabled,
+            admin_disabled: false,
+            endpoint_open: account.endpoint_open,
+            endpoint_enabled: account.endpoint_enabled,
+            oauth_state,
+            expires_at: account.expires_at,
+            created_at: account.created_at,
+            updated_at: account.updated_at,
         }
     }
 }
@@ -242,15 +296,18 @@ async fn list(
 ) -> Result<Json<PublicAccountPoolResponse>, ApiError> {
     let repo = &state.config_repository;
     let destinations = repo
-        .public_destinations(None)
+        .all_public_destinations()
         .await
         .map_err(|e| ApiError::internal(state, e))?;
     let mut accounts: Vec<PublicAccount> = repo
-        .public_accounts(owner, None, &destinations)
+        .listed_accounts(owner)
         .await
         .map_err(|e| ApiError::internal(state, e))?
         .into_iter()
-        .map(Into::into)
+        .map(|entry| match entry {
+            ListedAccount::Account(account) => account.into(),
+            ListedAccount::Legacy(account) => account.into(),
+        })
         .collect();
     let mut earnings = None;
     if let Some(owner) = owner {
@@ -277,7 +334,7 @@ async fn list(
     }
     let mut endpoints: Vec<PublicAccountEndpoint> = destinations
         .into_values()
-        .filter(|d| owner.is_none() || (d.enabled && d.open))
+        .filter(|d| owner.is_none() || (d.eligible && d.enabled && d.open))
         .map(Into::into)
         .collect();
     endpoints.sort_by(|a, b| a.name.cmp(&b.name).then(a.endpoint_id.cmp(&b.endpoint_id)));

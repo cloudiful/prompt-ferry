@@ -63,6 +63,7 @@ pub(super) fn convert_endpoint(
             position: key.position,
             enabled: key.enabled,
             api_key: non_empty(Some(key.api_key)),
+            legacy_account: None,
         })
         .collect();
     EndpointSnapshot {
@@ -89,6 +90,7 @@ pub(super) fn convert_endpoint(
         proxy_url: non_empty(endpoint.proxy_url),
         admin_api_key,
         oauth,
+        legacy_api_key_account: None,
     }
 }
 
