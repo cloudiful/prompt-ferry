@@ -166,6 +166,14 @@ pub(super) fn peer_error_category(error: &anyhow::Error) -> &'static str {
         if cause.is::<tokio::time::error::Elapsed>() {
             return "handshake_timeout";
         }
+        if let Some(err) = cause.downcast_ref::<peerweave::PeerError>() {
+            match err {
+                peerweave::PeerError::IdleTimeout(_) | peerweave::PeerError::WriteTimeout(_) => {
+                    return "handshake_timeout";
+                }
+                _ => {}
+            }
+        }
         if let Some(err) = cause.downcast_ref::<reqwest::Error>() {
             if err.is_timeout() {
                 return "handshake_timeout";
