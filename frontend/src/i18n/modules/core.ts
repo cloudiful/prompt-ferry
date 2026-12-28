@@ -74,6 +74,7 @@ export const coreMessages = {
     review: '审核',
     observability: '观测',
     tooling: '工具链',
+    pagePath: '页面路径',
     workspaceTitle: 'Prompt Ferry 管理台',
   },
   'en-US': {
@@ -152,6 +153,7 @@ export const coreMessages = {
     review: 'Review',
     observability: 'Observability',
     tooling: 'Tooling',
+    pagePath: 'Page path',
     workspaceTitle: 'Prompt Ferry Admin',
   },
 } as const

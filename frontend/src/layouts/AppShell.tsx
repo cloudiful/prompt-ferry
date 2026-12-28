@@ -1,10 +1,24 @@
 import { useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
-import { AppShell as SharedAppShell, type NavItem } from '@cloudiful/ui'
+import {
+  AppShell as SharedAppShell,
+  HeaderPath,
+  type HeaderPathItem,
+  type NavItem,
+} from '@cloudiful/ui'
 import { LogOut } from 'lucide-react'
 import { Button } from '@cloudiful/ui/controls'
 import { HeaderActionsContext } from '@/components/layout/HeaderActions'
-import { defaultNavPath, routeForPath, visibleNavSections } from '@/lib/nav'
+import {
+  HeaderPathOverrideContext,
+  type HeaderPathOverride,
+} from '@/components/layout/HeaderPathContext'
+import {
+  defaultNavPath,
+  routeForPath,
+  routeHeaderPath,
+  visibleNavSections,
+} from '@/lib/nav'
 import { useAsyncAction } from '@/lib/use-async-action'
 import { useLocale } from '@/lib/i18n'
 import { usePageTitle } from '@/lib/router'
@@ -52,9 +66,19 @@ export function AppShell() {
   const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(
     null,
   )
+  const [headerPath, setHeaderPath] = useState<HeaderPathOverride | null>(null)
   const isAdmin = me?.is_admin ?? false
   const currentRoute = routeForPath(location.pathname)
   const titleKey = currentRoute?.titleKey ?? 'workspaceTitle'
+  const locationKey = `${location.pathname}${location.search}`
+  const defaultPath: HeaderPathItem[] = routeHeaderPath(location.pathname).map(
+    (key, index) => ({
+      key: `route-${index}`,
+      label: t(key),
+    }),
+  )
+  const pathItems =
+    headerPath?.key === locationKey ? headerPath.items : defaultPath
   const workerBusy = isPending(SESSION_AUTH_KEY)
   const items: NavItem[] = visibleNavSections(isAdmin).flatMap((section) => {
     const Icon = section.icon
@@ -109,11 +133,17 @@ export function AppShell() {
       }
       header={
         <>
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold sm:text-base">
-            {t(titleKey)}
-          </h1>
+          <HeaderPath
+            items={pathItems}
+            label={t('pagePath')}
+            renderLink={(_item, children, { href, ...anchorProps }) => (
+              <Link {...anchorProps} to={href}>
+                {children}
+              </Link>
+            )}
+          />
           <div
-            className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 empty:hidden"
+            className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 empty:hidden"
             ref={setHeaderActions}
           />
         </>
@@ -128,9 +158,11 @@ export function AppShell() {
         </Link>
       )}
     >
-      <HeaderActionsContext.Provider value={headerActions}>
-        <Outlet />
-      </HeaderActionsContext.Provider>
+      <HeaderPathOverrideContext.Provider value={setHeaderPath}>
+        <HeaderActionsContext.Provider value={headerActions}>
+          <Outlet />
+        </HeaderActionsContext.Provider>
+      </HeaderPathOverrideContext.Provider>
     </SharedAppShell>
   )
 }

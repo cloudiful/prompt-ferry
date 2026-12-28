@@ -144,7 +144,7 @@ function EndpointRecords() {
     }
     setParams(next, { state: { upstreamList } })
   }
-  function backToNodes() {
+  const backToNodes = useCallback(() => {
     if (origin) {
       void navigate(-1)
       return
@@ -153,7 +153,7 @@ function EndpointRecords() {
     next.delete('node')
     next.delete('endpoint')
     setParams(next, { replace: true })
-  }
+  }, [navigate, origin, params, setParams])
   const [testResults, setTestResults] = useState<
     Record<string, EndpointTestResponse>
   >({})

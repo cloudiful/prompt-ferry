@@ -81,8 +81,8 @@
     display: contents;
   }
 
-  .pf-shell .cfui-header-slot h1 {
-    flex-basis: max-content;
+  .pf-shell .cfui-header-path {
+    flex-basis: 0;
   }
 }
 

@@ -1,13 +1,13 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
-import { Link } from 'react-router'
+import { useNavigate } from 'react-router'
+import type { HeaderPathItem } from '@cloudiful/ui'
 import {
   DataTable,
   type DataTableColumnDef,
 } from '@/components/shared/DataTable'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
 import {
   myWallet,
   userWallet,
@@ -167,7 +167,23 @@ function StatementTable({ lines }: { lines: WalletLine[] }) {
 export function Statement({ id }: { id?: number }) {
   const { t } = useLocale()
   const me = useSessionStore((s) => s.me)
+  const navigate = useNavigate()
   const [pages, setPages] = useState<number[]>([])
+  const pathItems = useMemo<readonly HeaderPathItem[] | null>(
+    () =>
+      id === undefined
+        ? null
+        : [
+            {
+              key: 'balances',
+              label: t('bwUsers'),
+              onSelect: () => navigate('?tab=users'),
+            },
+            { key: 'user', label: `${t('user')} #${id}` },
+          ],
+    [id, navigate, t],
+  )
+  usePageHeaderPath(pathItems)
   const query = { before: pages.at(-1) }
   const key =
     id === undefined
@@ -189,19 +205,9 @@ export function Statement({ id }: { id?: number }) {
   const data = q.data
   return (
     <section className="grid min-w-0 gap-4">
-      {id !== undefined && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon-sm" asChild>
-              <Link to="?tab=users" aria-label={t('bwBack')}>
-                <ArrowLeft />
-              </Link>
-            </Button>
-            <h2 className="font-medium">
-              {t('user')} #{id}
-            </h2>
-          </div>
-          {data && <Adjustment id={id} reset={() => setPages([])} />}
+      {id !== undefined && data && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Adjustment id={id} reset={() => setPages([])} />
         </div>
       )}
       {q.isPending && <Loading />}

@@ -1,12 +1,14 @@
 import {
   useLayoutEffect,
+  useMemo,
   type ComponentProps,
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Badge, Button, Select } from '@cloudiful/ui/controls'
+import { Badge, Select } from '@cloudiful/ui/controls'
 import { EmptyState, LoadingState } from '@cloudiful/ui/feedback'
-import { ArrowLeft, ChevronRight } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import type { HeaderPathItem } from '@cloudiful/ui'
 import type {
   ProviderEndpoint,
   PublicAccount,
@@ -14,6 +16,7 @@ import type {
   PublicAccountPoolResponse,
 } from '@/generated/admin-api'
 import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
+import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
 import { useLocale } from '@/lib/i18n'
 import { AccountTable, poolQualifier } from './AccountTable'
 import { canPauseLegacyAccount } from './node-credentials'
@@ -24,7 +27,7 @@ type Props = {
   openNode: (id: string, other?: boolean) => void
   backToNodes: () => void
   restoreList: () => void
-  fallback: RefObject<HTMLButtonElement | null>
+  fallback: RefObject<HTMLDivElement | null>
   userId: number
   personal?: PublicAccountPoolResponse
   moderation?: PublicAccountPoolResponse
@@ -80,6 +83,82 @@ export function AccountPools({
   useLayoutEffect(() => {
     if (!active && !table.loading && !incomplete) restoreList()
   }, [active, table.loading, incomplete, restoreList])
+  const item = active
+    ? table.items.find((row) => row.endpoint_id === active)
+    : undefined
+  const settings = active
+    ? moderation?.endpoints.find((row) => row.endpoint_id === active)
+    : undefined
+  const seen = new Set<string>()
+  const accounts: PublicAccount[] = []
+  for (const account of [
+    ...(personal?.accounts ?? []),
+    ...(moderation?.accounts ?? []),
+    ...(extraAccounts ?? []),
+  ]) {
+    if (
+      !active ||
+      account.endpoint_id !== active ||
+      seen.has(account.account_id)
+    )
+      continue
+    seen.add(account.account_id)
+    accounts.push(account)
+  }
+  accounts.sort(
+    (a, b) =>
+      Number(b.owner_user_id === userId) - Number(a.owner_user_id === userId),
+  )
+  const owned = new Set(
+    accounts
+      .filter((account) => account.owner_user_id === userId)
+      .map((account) => account.account_id),
+  )
+  const legacyPauseBlocked = new Set<string>()
+  if (nodeEndpoint) {
+    for (const account of accounts) {
+      if (
+        account.source === 'legacy' &&
+        account.plan === 'platform_api_key' &&
+        !canPauseLegacyAccount(nodeEndpoint, account)
+      )
+        legacyPauseBlocked.add(account.account_id)
+    }
+  }
+  const name =
+    item?.name ??
+    settings?.name ??
+    destination?.name ??
+    nodeEndpoint?.name ??
+    accounts[0]?.endpoint_name
+  const currentLabel =
+    name ?? (table.loading ? t('loading') : t('upstreamNodeNotFound'))
+  const pathItems = useMemo<readonly HeaderPathItem[] | null>(
+    () =>
+      active
+        ? [
+            {
+              key: 'nodes',
+              label: t('endpoint'),
+              onSelect: backToNodes,
+            },
+            { key: 'node', label: currentLabel },
+          ]
+        : null,
+    [active, backToNodes, currentLabel, t],
+  )
+  usePageHeaderPath(pathItems)
+  const disabled =
+    (item?.enabled ??
+      settings?.enabled ??
+      destination?.enabled ??
+      nodeEndpoint?.enabled ??
+      personal?.accounts.find((a) => a.endpoint_id === active)
+        ?.endpoint_enabled) === false
+  const qualifier = poolQualifier(
+    settings ?? destination ?? nodeEndpoint ?? accounts[0],
+    t,
+  )
   if (!active) {
     const items = [...table.items].sort(
       (a, b) =>
@@ -141,66 +220,12 @@ export function AccountPools({
       </>
     )
   }
-  const item = table.items.find((row) => row.endpoint_id === active)
-  const settings = moderation?.endpoints.find(
-    (row) => row.endpoint_id === active,
-  )
-  const seen = new Set<string>()
-  const accounts: PublicAccount[] = []
-  for (const account of [
-    ...(personal?.accounts ?? []),
-    ...(moderation?.accounts ?? []),
-    ...(extraAccounts ?? []),
-  ]) {
-    if (account.endpoint_id !== active || seen.has(account.account_id)) continue
-    seen.add(account.account_id)
-    accounts.push(account)
-  }
-  accounts.sort(
-    (a, b) =>
-      Number(b.owner_user_id === userId) - Number(a.owner_user_id === userId),
-  )
-  const owned = new Set(
-    accounts
-      .filter((account) => account.owner_user_id === userId)
-      .map((account) => account.account_id),
-  )
-  const legacyPauseBlocked = new Set<string>()
-  if (nodeEndpoint) {
-    for (const account of accounts) {
-      if (
-        account.source === 'legacy' &&
-        account.plan === 'platform_api_key' &&
-        !canPauseLegacyAccount(nodeEndpoint, account)
-      )
-        legacyPauseBlocked.add(account.account_id)
-    }
-  }
-  const name =
-    item?.name ??
-    settings?.name ??
-    destination?.name ??
-    nodeEndpoint?.name ??
-    accounts[0]?.endpoint_name
-  const disabled =
-    (item?.enabled ??
-      settings?.enabled ??
-      destination?.enabled ??
-      nodeEndpoint?.enabled ??
-      personal?.accounts.find((a) => a.endpoint_id === active)
-        ?.endpoint_enabled) === false
-  const qualifier = poolQualifier(
-    settings ?? destination ?? nodeEndpoint ?? accounts[0],
-    t,
-  )
   return (
-    <>
-      <div>
-        <Button ref={fallback} variant="outline" onClick={backToNodes}>
-          <ArrowLeft aria-hidden className="size-4" />
-          {t('backToNodes')}
-        </Button>
-      </div>
+    <div
+      ref={fallback}
+      tabIndex={-1}
+      className="grid min-w-0 gap-3 rounded-sm focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+    >
       {!name ? (
         table.loading ? (
           <LoadingState>{t('loading')}</LoadingState>
@@ -209,31 +234,37 @@ export function AccountPools({
         )
       ) : (
         <>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
-              <h2 className="text-lg font-semibold">{name}</h2>
-              {qualifier && (
-                <span className="text-muted-foreground">{qualifier}</span>
-              )}
-              {!incomplete && (
-                <Badge tone={destination ? 'info' : 'neutral'}>
-                  {t(
-                    destination
-                      ? 'poolAccepting'
-                      : disabled
-                        ? 'poolDisabled'
-                        : 'poolNotAvailable',
+          {(qualifier ||
+            !incomplete ||
+            nodeSettings ||
+            settings?.pool_eligible) && (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              {(qualifier || !incomplete) && (
+                <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
+                  {qualifier && (
+                    <span className="text-muted-foreground">{qualifier}</span>
                   )}
-                </Badge>
+                  {!incomplete && (
+                    <Badge tone={destination ? 'info' : 'neutral'}>
+                      {t(
+                        destination
+                          ? 'poolAccepting'
+                          : disabled
+                            ? 'poolDisabled'
+                            : 'poolNotAvailable',
+                      )}
+                    </Badge>
+                  )}
+                </div>
+              )}
+              {(nodeSettings || (settings?.pool_eligible && settings)) && (
+                <div className="flex flex-wrap gap-2">
+                  {nodeSettings}
+                  {settings?.pool_eligible && toggle(settings)}
+                </div>
               )}
             </div>
-            {(nodeSettings || (settings?.pool_eligible && settings)) && (
-              <div className="flex flex-wrap gap-2">
-                {nodeSettings}
-                {settings?.pool_eligible && toggle(settings)}
-              </div>
-            )}
-          </div>
+          )}
           <section className="grid min-w-0 gap-3 border-t pt-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold">
@@ -259,6 +290,6 @@ export function AccountPools({
           </section>
         </>
       )}
-    </>
+    </div>
   )
 }

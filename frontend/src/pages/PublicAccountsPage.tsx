@@ -151,7 +151,7 @@ export function PoolAccounts({
   })
   const guard = useAsyncAction()
   const opener = useRef<HTMLElement | null>(null)
-  const fallback = useRef<HTMLButtonElement>(null)
+  const fallback = useRef<HTMLDivElement>(null)
   const accounts = pool.data?.accounts ?? []
   const includesDeleted =
     pool.data?.earnings &&
