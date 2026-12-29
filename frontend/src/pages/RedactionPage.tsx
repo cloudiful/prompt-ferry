@@ -543,7 +543,7 @@ export function RedactionPage() {
     >
       <HeaderActions>
         <div className="flex min-w-0 flex-wrap items-end gap-2">
-          <div className="flex min-h-9 items-center gap-2">
+          <div className="flex min-h-9 items-center gap-2 max-sm:basis-full">
             <span className="text-sm text-muted-foreground">
               {t('redactionRuleScope')}
             </span>
