@@ -23,26 +23,6 @@ import type { AccountAction } from '@/pages/PublicAccountsPage'
 import { providerLabelKey } from '@/components/providers/provider-visuals'
 import { walletMoney } from '@/components/wallet/money'
 
-export function Earnings({ data }: { data: PublicAccount['earnings'] }) {
-  const { t } = useLocale()
-  if (!data) return '—'
-  return (
-    <dl className="grid grid-cols-2 gap-2 tabular-nums sm:grid-cols-4">
-      {[
-        [t('poolToday'), walletMoney(data.today)],
-        [t('thisMonth'), walletMoney(data.month)],
-        [t('poolLifetime'), walletMoney(data.total)],
-        [t('poolCredits'), data.count],
-      ].map(([label, value]) => (
-        <div key={label}>
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="break-all text-lg font-semibold">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
 export type EndpointLabelSource = {
   name?: string | null
   endpoint_name?: string | null

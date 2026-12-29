@@ -7,8 +7,8 @@ import { Alert, LoadingState } from '@cloudiful/ui/feedback'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { AccountPools } from '@/components/public-accounts/AccountPools'
 import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
+import { Earnings } from '@/components/wallet/Earnings'
 import {
-  Earnings,
   OwnerAccess,
   accountMenuButton,
 } from '@/components/public-accounts/AccountTable'
@@ -120,7 +120,6 @@ export function PoolAccounts({
 }: Props) {
   const userId = useSessionStore((state) => state.me?.user_id)
   const admin = !!adminPage
-  const [incomeOpen, setIncomeOpen] = useState(false)
   const { t } = useLocale()
   const { notifyError, notifySuccess } = useNotifier()
   const client = useQueryClient()
@@ -152,12 +151,6 @@ export function PoolAccounts({
   const guard = useAsyncAction()
   const opener = useRef<HTMLElement | null>(null)
   const fallback = useRef<HTMLDivElement>(null)
-  const accounts = pool.data?.accounts ?? []
-  const includesDeleted =
-    pool.data?.earnings &&
-    accounts.every((account) => account.earnings) &&
-    pool.data.earnings.count >
-      accounts.reduce((sum, account) => sum + (account.earnings?.count ?? 0), 0)
   const item = table.items.find((row) => row.endpoint_id === active)
   const rawNode = admin
     ? adminPage?.data?.endpoints.find(
@@ -759,31 +752,12 @@ export function PoolAccounts({
           </Button>
         </Alert>
       )}
-      {incomeOpen && pool.data?.earnings && (
-        <Dialog
-          open
-          onOpenChange={setIncomeOpen}
-          title={t('allNodeIncome')}
-          closeLabel={t('close')}
-          description={`${t('bwZone')}${includesDeleted ? ` · ${t('poolIncludesDeleted')}` : ''}`}
-        >
-          <Earnings data={pool.data.earnings} />
-        </Dialog>
-      )}
       {loading && !table.loading && <LoadingState>{t('loading')}</LoadingState>}
       <AccountPools
         active={active}
         openNode={openNode}
         backToNodes={backToNodes}
         restoreList={restoreList}
-        income={
-          pool.data?.earnings &&
-          (accounts.length > 0 || pool.data.earnings.count > 0) && (
-            <Button variant="outline" onClick={() => setIncomeOpen(true)}>
-              {t('contributionIncome')}
-            </Button>
-          )
-        }
         fallback={fallback}
         table={table}
         userId={userId}
