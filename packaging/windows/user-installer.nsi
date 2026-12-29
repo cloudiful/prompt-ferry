@@ -19,6 +19,10 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!define PATH_ROOT HKCU
+!define PATH_KEY "Environment"
+!define PATH_OWNER "Software\Microsoft\Windows\CurrentVersion\Uninstall\PromptFerryUser"
+!include "path.nsh"
 
 !define SEC_MAIN 0
 !define SEC_AUTOSTART 1
@@ -90,6 +94,7 @@ Section "Prompt Ferry (current user)"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PromptFerryUser" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PromptFerryUser" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PromptFerryUser" "NoRepair" 1
+  Call UpdatePath
   SetOutPath "$INSTDIR"
   CreateShortCut "$SMPROGRAMS\Prompt Ferry.lnk" "$INSTDIR\prompt-ferry.exe" "" "$INSTDIR\prompt-ferry.exe" 0 SW_SHOWNORMAL
   ${IfNot} ${SectionIsSelected} ${SEC_AUTOSTART}
@@ -125,6 +130,7 @@ Section "Uninstall"
   SetShellVarContext current
   SetRegView 64
   Call un.StopPromptFerry
+  Call un.UpdatePath
   Delete "$SMSTARTUP\Prompt Ferry.lnk"
   Delete "$SMPROGRAMS\Prompt Ferry.lnk"
   Delete "$INSTDIR\prompt-ferry.exe"

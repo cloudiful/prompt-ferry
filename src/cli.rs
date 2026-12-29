@@ -41,6 +41,9 @@ pub enum Command {
 /// environment.
 #[derive(Debug, Args, Clone, Default)]
 pub struct NodeArgs {
+    #[arg(long, help = "Directory for daily node log files")]
+    pub log_dir: Option<std::path::PathBuf>,
+
     /// Acknowledge that pre-node processes are stopped so the gate may cut
     /// over a legacy schema. The gate only asks for it when it detects one.
     #[arg(long)]
