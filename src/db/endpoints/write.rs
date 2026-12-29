@@ -81,8 +81,7 @@ pub async fn update_endpoint(
     let destination_changed = stored.scope != input.scope
         || stored.owner_user_id != input.owner_user_id
         || stored.provider != input.provider.as_str()
-        || stored.provider_region.as_deref() != input.provider_region.map(|region| region.as_str())
-        || stored.base_url != input.base_url;
+        || stored.provider_region.as_deref() != input.provider_region.map(|region| region.as_str());
     let has_public_accounts = crate::db::entities::postgres::public_accounts::Entity::find()
         .select_only()
         .column(crate::db::entities::postgres::public_accounts::Column::AccountId)
