@@ -15,6 +15,7 @@ pub mod provider_endpoints;
 pub mod public_account_pools;
 pub mod public_accounts;
 pub mod upgrade_gate;
+pub mod upstream_account_owners;
 pub mod user_endpoint_settings;
 pub mod user_redaction_configs;
 pub mod users;

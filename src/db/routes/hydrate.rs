@@ -353,8 +353,14 @@ pub(super) async fn model_route_candidates_by_rule(
         .map(decode_candidate)
         .collect::<Result<Vec<_>>>()?;
     let ids = rows.iter().map(|row| row.endpoint_id).collect::<Vec<_>>();
-    let endpoint_api_keys =
+    let mut endpoint_api_keys =
         crate::db::endpoints::list_endpoint_api_keys_native(&connection, &ids).await?;
+    crate::db::public_accounts::legacy::hydrate_credentials(
+        &connection,
+        &ids,
+        &mut endpoint_api_keys,
+    )
+    .await?;
     // Issue #1004 P1: one existence query hydrates the non-secret
     // subscription eligibility flag for every candidate target.
     let subscription_endpoints =

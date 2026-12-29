@@ -20,21 +20,29 @@ fn route_units(
     context: QuotaContext<'_>,
 ) -> QuotaPool<RouteKeyUnit> {
     let mut pool = QuotaPool::default();
+    let keys = eligible_route_keys(route);
     // Issue #1004 P1: a subscription route carries no platform key row. It
     // contributes exactly one key-id-less unit so the request can be routed,
     // and the unit bypasses the platform-key quota eligibility.
     if route.has_oauth_token {
-        let key = crate::routing::subscription_selection();
+        let legacy = keys
+            .iter()
+            .copied()
+            .find(|key| db::public_accounts::legacy::is_legacy_oauth_key(key, route.route_id));
+        let (key, unit_id) = match legacy {
+            Some(key) => (key_pool::selection_from_key(key), key.key_id),
+            None => (crate::routing::subscription_selection(), route.route_id),
+        };
+        let key_id = key.key_id;
         pool.consider(
-            key_pool::subscription_eligibility(cache, route.route_id, None),
+            key_pool::subscription_eligibility(cache, route.route_id, key_id),
             |weight| RouteKeyUnit {
                 key,
-                unit_id: route.route_id,
+                unit_id,
                 weight,
             },
         );
     }
-    let keys = eligible_route_keys(route);
     if !route.has_oauth_token && keys.is_empty() {
         if !route.api_key.trim().is_empty() {
             let key = db::EndpointApiKeySelection {
@@ -54,6 +62,11 @@ fn route_units(
         return pool;
     }
     for key in key_pool::load_balanced(keys, route.key_lb_enabled) {
+        if route.has_oauth_token
+            && db::public_accounts::legacy::is_legacy_oauth_key(key, route.route_id)
+        {
+            continue;
+        }
         let selection = key_pool::selection_from_key(key);
         pool.consider(
             key_pool::assess_credential(

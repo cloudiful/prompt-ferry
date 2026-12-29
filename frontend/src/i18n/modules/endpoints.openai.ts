@@ -5,16 +5,6 @@
 // and the runtime lookup by key are unchanged.
 export const endpointOpenAiMessages = {
   'zh-CN': {
-    endpointOAuth: 'ChatGPT 登录',
-    endpointOAuthLoading: '正在读取登录状态',
-    endpointOAuthNotLoggedIn: '未登录',
-    endpointOAuthLoggedIn: '已登录',
-    endpointOAuthExpired: '凭据已过期',
-    endpointOAuthInvalidated: '授权已失效，需重新登录',
-    endpointOAuthExpiresAt: '凭据到期',
-    endpointOAuthRelogin: '重新登录',
-    endpointOAuthCollapseLogin: '收起登录',
-    endpointOAuthRefresh: '刷新凭据',
     endpointOAuthMethod: '登录方式',
     endpointOAuthRecommended: '推荐',
     endpointOAuthDeviceLogin: '设备码登录',
@@ -31,7 +21,6 @@ export const endpointOpenAiMessages = {
     endpointOAuthRedirectPlaceholder: '粘贴授权后的完整地址',
     endpointOAuthRedirectHint: '即使 localhost 无法打开，也可复制该地址。',
     endpointOAuthComplete: '完成登录',
-    endpointOAuthClearConfirmTitle: '清除 ChatGPT 凭据？',
     endpointOAuthErrorRequired: '请粘贴授权后的完整地址。',
     endpointOAuthErrorInvalidLink: '地址无效，请粘贴浏览器地址栏中的完整地址。',
     endpointOAuthErrorAuthorizeLink:
@@ -49,16 +38,6 @@ export const endpointOpenAiMessages = {
     endpointOAuthErrorGeneric: '操作失败，请重试。',
   },
   'en-US': {
-    endpointOAuth: 'ChatGPT login',
-    endpointOAuthLoading: 'Loading login status',
-    endpointOAuthNotLoggedIn: 'Not logged in',
-    endpointOAuthLoggedIn: 'Logged in',
-    endpointOAuthExpired: 'Credential expired',
-    endpointOAuthInvalidated: 'Authorization invalidated — sign in again',
-    endpointOAuthExpiresAt: 'Credential expires',
-    endpointOAuthRelogin: 'Sign in again',
-    endpointOAuthCollapseLogin: 'Collapse login',
-    endpointOAuthRefresh: 'Refresh credential',
     endpointOAuthMethod: 'Login method',
     endpointOAuthRecommended: 'Recommended',
     endpointOAuthDeviceLogin: 'Device-code login',
@@ -78,7 +57,6 @@ export const endpointOpenAiMessages = {
     endpointOAuthRedirectHint:
       'Even if localhost cannot open, you can still copy the address.',
     endpointOAuthComplete: 'Complete login',
-    endpointOAuthClearConfirmTitle: 'Clear ChatGPT credential?',
     endpointOAuthErrorRequired: 'Paste the full address after authorization.',
     endpointOAuthErrorInvalidLink:
       'Invalid address. Paste the full address from the browser address bar.',

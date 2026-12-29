@@ -43,13 +43,32 @@ impl crate::db::RouteConfig {
     ) -> crate::worker_admin::chatgpt_backend::Credential {
         use crate::worker_admin::chatgpt_backend::Credential;
         match self.contributor() {
-            Some(contributor) => Credential::Contribution {
-                user: (self.user_id > 0).then_some(self.user_id),
-                endpoint_id: self.route_id,
-                account_id: contributor.account_id,
-                owner_user_id: contributor.owner_user_id,
-                revision: self.quota_identity(),
-            },
+            Some(contributor) => {
+                let legacy = self.api_keys.iter().any(|key| {
+                    key.endpoint_id == self.route_id
+                        && Some(key.key_id) == self.endpoint_key_id
+                        && crate::db::public_accounts::legacy::is_legacy_credential(
+                            key,
+                            self.route_id,
+                        )
+                });
+                let user = (self.user_id > 0).then_some(self.user_id);
+                if legacy {
+                    Credential::LegacyContribution {
+                        endpoint_id: self.route_id,
+                        account_id: contributor.account_id,
+                        owner_user_id: contributor.owner_user_id,
+                    }
+                } else {
+                    Credential::Contribution {
+                        user,
+                        endpoint_id: self.route_id,
+                        account_id: contributor.account_id,
+                        owner_user_id: contributor.owner_user_id,
+                        revision: self.quota_identity(),
+                    }
+                }
+            }
             None => Credential::Endpoint(self.route_id),
         }
     }

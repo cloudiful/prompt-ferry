@@ -183,6 +183,7 @@ pub(super) async fn build_admin_state_from_pools(
     valkey_seed: Option<&str>,
 ) -> anyhow::Result<AdminState> {
     db::initial_admin::close_for_existing_users(&pool).await?;
+    db::public_accounts::legacy::initialize_pool(&pool).await?;
     let shared_valkey = resolve_shared_valkey(&pool, &relay_secret_manager, valkey_seed).await?;
     build_postgres_admin_state(
         config,

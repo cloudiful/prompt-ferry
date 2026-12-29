@@ -37,6 +37,7 @@ pub(crate) struct Destination {
     pub name: String,
     pub enabled: bool,
     pub open: bool,
+    pub eligible: bool,
     pub binding: Binding,
 }
 
@@ -231,7 +232,7 @@ impl ConfigRepository {
         Self::destinations_on(&postgres_connection(self.pool()), ids, true).await
     }
 
-    async fn destinations_on(
+    pub(super) async fn destinations_on(
         db: &impl ConnectionTrait,
         ids: Option<&[Uuid]>,
         require_eligible: bool,
@@ -287,10 +288,9 @@ impl ConfigRepository {
                 region.map(Into::into),
                 protocol.into(),
             );
-            if require_eligible
-                && (official != Some(base_url.as_str())
-                    || (provider == EndpointProvider::Minimax) != region.is_some())
-            {
+            let eligible = official == Some(base_url.as_str())
+                && (provider == EndpointProvider::Minimax) == region.is_some();
+            if require_eligible && !eligible {
                 continue;
             }
             let plan = EndpointPlan::resolve(provider, subscriptions.contains(&id));
@@ -309,6 +309,7 @@ impl ConfigRepository {
                     name,
                     enabled,
                     open,
+                    eligible,
                     binding,
                 },
             );
@@ -358,7 +359,18 @@ impl ConfigRepository {
         id: Option<Uuid>,
         destinations: &HashMap<Uuid, Destination>,
     ) -> Result<Vec<Account>> {
+        self.accounts_query(owner, id, destinations, false).await
+    }
+
+    async fn accounts_query(
+        &self,
+        owner: Option<i64>,
+        id: Option<Uuid>,
+        destinations: &HashMap<Uuid, Destination>,
+        include_shared: bool,
+    ) -> Result<Vec<Account>> {
         use accounts::Column as C;
+        use sea_orm::Condition;
         let db = postgres_connection(self.pool())
             .begin_with_config(
                 Some(sea_orm::IsolationLevel::RepeatableRead),
@@ -366,13 +378,51 @@ impl ConfigRepository {
             )
             .await?;
         let mut query = accounts::Entity::find();
-        if let Some(owner) = owner {
-            query = query.filter(C::OwnerUserId.eq(owner));
+        if let Some(viewer) = owner {
+            if include_shared {
+                let own = C::OwnerUserId.eq(viewer);
+                let shared = Condition::all()
+                    .add(C::OwnerUserId.ne(viewer))
+                    .add(C::Enabled.eq(true))
+                    .add(C::AdminDisabled.eq(false))
+                    .add(C::Credential.is_not_null())
+                    .add(C::InvalidatedAt.is_null())
+                    .add(
+                        C::OwnerUserId.in_subquery(
+                            sea_orm::sea_query::Query::select()
+                                .column(users::Column::UserId)
+                                .from(users::Entity)
+                                .and_where(users::Column::IsActive.eq(true))
+                                .to_owned(),
+                        ),
+                    )
+                    .add(
+                        Condition::any().add(C::SharingScope.eq("public")).add(
+                            Condition::all()
+                                .add(C::SharingScope.eq("members"))
+                                .add(Expr::cust_with_values(
+                                    "$1 = ANY(member_user_ids)",
+                                    [viewer],
+                                ))
+                                .add(Expr::cust_with_values(
+                                    "EXISTS (SELECT 1 FROM users WHERE user_id = $1 AND is_active)",
+                                    [viewer],
+                                )),
+                        ),
+                    );
+                query = query.filter(Condition::any().add(own).add(shared));
+            } else {
+                query = query.filter(C::OwnerUserId.eq(viewer));
+            }
         }
         if let Some(id) = id {
             query = query.filter(C::AccountId.eq(id));
         }
-        let rows = query.order_by_asc(C::CreatedAt).all(&db).await?;
+        let rows = query
+            .order_by_asc(C::CreatedAt)
+            .order_by_asc(C::AccountId)
+            .all(&db)
+            .await?;
         if rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -400,7 +450,7 @@ impl ConfigRepository {
                     .get(&row.endpoint_id)
                     .filter(|d| d.binding == binding);
                 let mut member_usernames = Vec::new();
-                if owner.is_some() {
+                if owner.is_some_and(|viewer| viewer == row.owner_user_id) {
                     member_usernames.extend(
                         row.member_user_ids
                             .iter()
@@ -422,6 +472,23 @@ impl ConfigRepository {
                 })
             })
             .collect()
+    }
+
+    pub(crate) async fn listed_accounts(
+        &self,
+        owner: Option<i64>,
+    ) -> Result<Vec<legacy::ListedAccount>> {
+        let destinations = self.all_public_destinations().await?;
+        let accounts = self
+            .accounts_query(owner, None, &destinations, true)
+            .await?;
+        let legacy = legacy::list_accounts(self, owner, &destinations).await?;
+        let mut listed = accounts
+            .into_iter()
+            .map(legacy::ListedAccount::Account)
+            .collect::<Vec<_>>();
+        listed.extend(legacy.into_iter().map(legacy::ListedAccount::Legacy));
+        Ok(listed)
     }
 
     pub(crate) async fn public_account(
@@ -472,7 +539,12 @@ impl ConfigRepository {
             return Ok(None);
         }
         let manager = self.account_key()?;
-        let id = Uuid::new_v4();
+        let id = loop {
+            let candidate = Uuid::new_v4();
+            if legacy::account_id_available(&tx, candidate).await? {
+                break candidate;
+            }
+        };
         let now = Utc::now();
         let mut row = accounts::Model {
             account_id: id,
@@ -636,4 +708,5 @@ pub(crate) async fn revoke_changed_pools(
     Ok(())
 }
 
+pub(crate) mod legacy;
 mod runtime;

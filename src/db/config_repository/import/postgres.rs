@@ -12,11 +12,13 @@
 //! [`super::postgres_domains`].
 
 use anyhow::{Context, Result};
-use sea_orm::{EntityTrait, Set};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use super::super::snapshot::{EndpointSnapshot, ModelRouteSnapshot, SnapshotDomains};
+use super::super::snapshot::{
+    EndpointSnapshot, LegacyAccountSnapshot, ModelRouteSnapshot, SnapshotDomains,
+};
 use super::{ImportError, postgres_domains};
 use crate::db::entities::postgres::model_endpoint_rules;
 use crate::db::seaorm::PostgresNativeConnection;
@@ -26,7 +28,8 @@ const CLIENT_KEY_ID_SEQUENCE: &str = "public.client_keys_key_id_seq";
 
 /// Child-before-parent order; deleting an MCP server or endpoint first keeps
 /// the cascade graph simple and never touches non-configuration tables.
-const DELETE_ORDER: [&str; 10] = [
+const DELETE_ORDER: [&str; 11] = [
+    "upstream_account_owners",
     "mcp_credentials",
     "mcp_servers",
     "model_route_targets",
@@ -38,6 +41,56 @@ const DELETE_ORDER: [&str; 10] = [
     "user_redaction_configs",
     "users",
 ];
+
+struct LegacyOwnershipDescriptor {
+    kind: &'static str,
+    endpoint_id: Uuid,
+    credential_id: Uuid,
+    explicit: Option<LegacyAccountSnapshot>,
+    legacy_secret: Option<String>,
+}
+
+fn legacy_ownership_descriptors(domains: &SnapshotDomains) -> Vec<LegacyOwnershipDescriptor> {
+    let mut descriptors = Vec::new();
+    for endpoint in &domains.endpoints {
+        if endpoint.scope != "admin" || endpoint.owner_user_id.is_some() {
+            continue;
+        }
+        for key in &endpoint.api_keys {
+            descriptors.push(LegacyOwnershipDescriptor {
+                kind: crate::db::public_accounts::legacy::KIND_API_KEY,
+                endpoint_id: endpoint.endpoint_id,
+                credential_id: key.key_id,
+                explicit: key.legacy_account.clone(),
+                legacy_secret: None,
+            });
+        }
+        if let Some(oauth) = &endpoint.oauth {
+            descriptors.push(LegacyOwnershipDescriptor {
+                kind: crate::db::public_accounts::legacy::KIND_OAUTH,
+                endpoint_id: endpoint.endpoint_id,
+                credential_id: endpoint.endpoint_id,
+                explicit: oauth.legacy_account.clone(),
+                legacy_secret: None,
+            });
+        }
+        if endpoint.api_keys.is_empty()
+            && endpoint
+                .api_key
+                .as_deref()
+                .is_some_and(|key| !key.trim().is_empty())
+        {
+            descriptors.push(LegacyOwnershipDescriptor {
+                kind: crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY,
+                endpoint_id: endpoint.endpoint_id,
+                credential_id: endpoint.endpoint_id,
+                explicit: endpoint.legacy_api_key_account.clone(),
+                legacy_secret: endpoint.api_key.clone(),
+            });
+        }
+    }
+    descriptors
+}
 
 pub(super) async fn apply(
     pool: &sqlx::PgPool,
@@ -100,6 +153,177 @@ pub(super) async fn apply(
             ));
         }
     }
+    let descriptors = legacy_ownership_descriptors(domains);
+    let (captured_ownership, captured_by_account) = {
+        use crate::db::entities::postgres::{public_accounts, upstream_account_owners, users};
+        let rows = upstream_account_owners::Entity::find()
+            .all(&PostgresNativeConnection::new(conn))
+            .await
+            .context("read legacy account ownership")?;
+        let owner_ids = rows
+            .iter()
+            .filter_map(|row| row.owner_user_id)
+            .collect::<Vec<_>>();
+        if !owner_ids.is_empty() {
+            let identities = users::Entity::find()
+                .select_only()
+                .columns([users::Column::UserId, users::Column::LoginName])
+                .filter(users::Column::UserId.is_in(owner_ids))
+                .into_tuple::<(i64, String)>()
+                .all(&PostgresNativeConnection::new(conn))
+                .await
+                .context("read legacy account owners")?;
+            let restored = domains
+                .users
+                .iter()
+                .map(|user| (user.user_id, user.login_name.as_str()))
+                .collect::<std::collections::HashMap<_, _>>();
+            if identities
+                .iter()
+                .any(|(id, login)| restored.get(id).copied() != Some(login.as_str()))
+            {
+                return Err(ImportError::InvalidArchive(
+                    "cannot remove or replace legacy account owners",
+                ));
+            }
+        }
+        let mut captured = rows
+            .into_iter()
+            .map(|row| ((row.credential_kind.clone(), row.credential_id), row))
+            .collect::<std::collections::HashMap<_, _>>();
+        let by_account = captured
+            .iter()
+            .map(|((kind, credential_id), row)| (row.account_id, (kind.clone(), *credential_id)))
+            .collect::<std::collections::HashMap<_, _>>();
+        let explicit_ids = descriptors
+            .iter()
+            .filter_map(|descriptor| descriptor.explicit.as_ref())
+            .map(|explicit| explicit.account_id)
+            .collect::<Vec<_>>();
+        if !explicit_ids.is_empty() {
+            let conflicting = public_accounts::Entity::find()
+                .select_only()
+                .column(public_accounts::Column::AccountId)
+                .filter(public_accounts::Column::AccountId.is_in(explicit_ids))
+                .into_tuple::<Uuid>()
+                .all(&PostgresNativeConnection::new(conn))
+                .await
+                .context("check public account identifiers")?;
+            if !conflicting.is_empty() {
+                return Err(ImportError::InvalidArchive(
+                    "legacy account identifier conflicts with an existing account",
+                ));
+            }
+        }
+        let promoted_secrets = {
+            use crate::db::entities::postgres::endpoint_api_keys;
+            if descriptors.iter().any(|descriptor| {
+                descriptor.kind == crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY
+                    && descriptor.explicit.is_none()
+                    && descriptor.legacy_secret.is_some()
+                    && !captured
+                        .contains_key(&(descriptor.kind.to_string(), descriptor.credential_id))
+            }) {
+                endpoint_api_keys::Entity::find()
+                    .all(&PostgresNativeConnection::new(conn))
+                    .await
+                    .context("read current endpoint API keys")?
+                    .into_iter()
+                    .map(|key| ((key.endpoint_id, key.key_id), key.api_key))
+                    .collect::<std::collections::HashMap<_, _>>()
+            } else {
+                std::collections::HashMap::new()
+            }
+        };
+        for descriptor in &descriptors {
+            if descriptor.kind != crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY
+                || descriptor.explicit.is_some()
+            {
+                continue;
+            }
+            let key = (descriptor.kind.to_string(), descriptor.credential_id);
+            if captured.contains_key(&key) {
+                continue;
+            }
+            let Some(secret) = descriptor.legacy_secret.as_deref() else {
+                continue;
+            };
+            let matches = captured
+                .values()
+                .filter(|row| {
+                    row.endpoint_id == descriptor.endpoint_id
+                        && row.credential_kind == crate::db::public_accounts::legacy::KIND_API_KEY
+                        && promoted_secrets
+                            .get(&(row.endpoint_id, row.credential_id))
+                            .is_some_and(|current| current == secret)
+                })
+                .collect::<Vec<_>>();
+            if let [row] = matches.as_slice() {
+                captured.insert(key, (*row).clone());
+            }
+        }
+        let legacy_aliases = descriptors
+            .iter()
+            .filter_map(|descriptor| {
+                let explicit = descriptor.explicit.as_ref()?;
+                let key = (descriptor.kind.to_string(), descriptor.credential_id);
+                if captured.contains_key(&key) {
+                    return None;
+                }
+                let source_key = by_account.get(&explicit.account_id)?;
+                let row = captured.get(source_key)?;
+                let compatible = row.endpoint_id == descriptor.endpoint_id
+                    && row.account_id == explicit.account_id
+                    && row.owner_user_id == explicit.owner_user_id
+                    && ((descriptor.kind == crate::db::public_accounts::legacy::KIND_API_KEY
+                        && row.credential_kind
+                            == crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY
+                        && row.credential_id == row.endpoint_id
+                        && descriptor.credential_id == row.account_id)
+                        || (descriptor.kind
+                            == crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY
+                            && row.credential_kind
+                                == crate::db::public_accounts::legacy::KIND_API_KEY
+                            && descriptor.credential_id == descriptor.endpoint_id
+                            && row.credential_id == row.account_id));
+                compatible.then(|| (key, row.clone()))
+            })
+            .collect::<Vec<_>>();
+        for (key, row) in legacy_aliases {
+            captured.insert(key, row);
+        }
+        (captured, by_account)
+    };
+    for descriptor in &descriptors {
+        let key = (descriptor.kind.to_string(), descriptor.credential_id);
+        let existing = captured_ownership.get(&key);
+        if let Some(existing) = existing
+            && existing.endpoint_id != descriptor.endpoint_id
+        {
+            return Err(ImportError::InvalidArchive(
+                "legacy credential identity changed in the archive",
+            ));
+        }
+        if let Some(explicit) = &descriptor.explicit {
+            if let Some(existing) = existing
+                && (existing.account_id != explicit.account_id
+                    || existing.owner_user_id != explicit.owner_user_id)
+            {
+                return Err(ImportError::InvalidArchive(
+                    "cannot transfer or replace legacy account ownership",
+                ));
+            }
+            if existing.is_none()
+                && captured_by_account
+                    .get(&explicit.account_id)
+                    .is_some_and(|source| source != &key)
+            {
+                return Err(ImportError::InvalidArchive(
+                    "legacy account identifier conflicts with an existing account",
+                ));
+            }
+        }
+    }
     let mut existing = std::collections::HashMap::new();
     for row in sqlx::query_file!("src/sql/config_import/user_factors.sql")
         .fetch_all(&mut *conn)
@@ -156,6 +380,10 @@ pub(super) async fn apply(
     postgres_domains::insert_user_endpoint_settings(conn, domains).await?;
     insert_endpoint_api_keys(conn, domains).await?;
     insert_endpoint_oauth(conn, domains).await?;
+    insert_legacy_ownership(conn, &descriptors, &captured_ownership).await?;
+    crate::db::public_accounts::legacy::initialize_missing(&PostgresNativeConnection::new(conn))
+        .await
+        .context("initialize legacy account ownership")?;
     crate::db::public_accounts::revoke_changed_pools(&PostgresNativeConnection::new(conn), None)
         .await?;
     insert_route_rules(conn, domains).await?;
@@ -174,6 +402,47 @@ pub(super) async fn apply(
     tx.commit()
         .await
         .context("commit configuration import transaction")?;
+    Ok(())
+}
+
+async fn insert_legacy_ownership(
+    conn: &mut PgConnection,
+    descriptors: &[LegacyOwnershipDescriptor],
+    captured: &std::collections::HashMap<
+        (String, Uuid),
+        crate::db::entities::postgres::upstream_account_owners::Model,
+    >,
+) -> Result<()> {
+    use crate::db::entities::postgres::upstream_account_owners as owners;
+    let now = chrono::Utc::now();
+    for descriptor in descriptors {
+        let key = (descriptor.kind.to_string(), descriptor.credential_id);
+        let (account_id, owner_user_id, created_at, updated_at) =
+            if let Some(existing) = captured.get(&key) {
+                (
+                    existing.account_id,
+                    existing.owner_user_id,
+                    existing.created_at,
+                    existing.updated_at,
+                )
+            } else if let Some(explicit) = &descriptor.explicit {
+                (explicit.account_id, explicit.owner_user_id, now, now)
+            } else {
+                continue;
+            };
+        owners::Entity::insert(owners::ActiveModel {
+            account_id: Set(account_id),
+            endpoint_id: Set(descriptor.endpoint_id),
+            credential_kind: Set(descriptor.kind.to_string()),
+            credential_id: Set(descriptor.credential_id),
+            owner_user_id: Set(owner_user_id),
+            created_at: Set(created_at),
+            updated_at: Set(updated_at),
+        })
+        .exec(&PostgresNativeConnection::new(conn))
+        .await
+        .context("restore legacy account ownership")?;
+    }
     Ok(())
 }
 

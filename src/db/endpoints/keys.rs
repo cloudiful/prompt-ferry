@@ -108,11 +108,21 @@ pub(crate) async fn replace_endpoint_api_keys(
         .await?
         .remove(&endpoint_id)
         .unwrap_or_default();
-    let plan = plan_key_persistence(&current, api_keys)?;
-    if plan.is_empty() {
-        return Ok(());
+    let mut plan = plan_key_persistence(&current, api_keys)?;
+    if current.is_empty()
+        && let Some(index) = api_keys
+            .iter()
+            .position(|key| key.key_id == Some(Uuid::nil()))
+        && let Some(account_id) =
+            crate::db::public_accounts::legacy::legacy_api_key_account_id(tx, endpoint_id).await?
+        && let Some(insert) = plan.inserts.get_mut(index)
+    {
+        insert.key_id = Some(account_id);
     }
-    apply_key_plan(tx, endpoint_id, &plan).await
+    if !plan.is_empty() {
+        apply_key_plan(tx, endpoint_id, &plan).await?;
+    }
+    crate::db::public_accounts::legacy::sync_endpoint_owners(tx, endpoint_id).await
 }
 
 /// Issue exactly the statements `plan` calls for.
@@ -156,6 +166,10 @@ async fn apply_key_plan(
     for insert in &plan.inserts {
         Entity::insert(
             crate::db::entities::postgres::endpoint_api_keys::ActiveModel {
+                key_id: match insert.key_id {
+                    Some(id) => Set(id),
+                    None => sea_orm::ActiveValue::NotSet,
+                },
                 endpoint_id: Set(endpoint_id),
                 key_label: Set(insert.key_label.clone()),
                 api_key: Set(insert.api_key.clone()),

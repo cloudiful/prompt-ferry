@@ -240,6 +240,20 @@ export function routeForPath(path: string): AppRoute | undefined {
   return appRoutes.find((route) => route.path === path)
 }
 
+export function routeHeaderPath(path: string): MessageKey[] {
+  const route = routeForPath(path)
+  if (!route) return ['workspaceTitle']
+  const section = navSections.find((item) => item.routes.includes(route))
+  if (
+    section &&
+    section.routes.length > 1 &&
+    section.labelKey !== route.titleKey
+  ) {
+    return [section.labelKey, route.titleKey]
+  }
+  return [route.titleKey]
+}
+
 export function defaultNavPath(isAdmin: boolean): string {
   return visibleNavSections(isAdmin)[0]?.routes[0]?.path ?? '/settings/general'
 }

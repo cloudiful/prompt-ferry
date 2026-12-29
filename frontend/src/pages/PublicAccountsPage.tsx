@@ -3,25 +3,35 @@ import { useSessionStore } from '@/lib/session'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@cloudiful/ui/controls'
 import { ConfirmDialog, Dialog } from '@cloudiful/ui/overlay'
-import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
 import { Alert, LoadingState } from '@cloudiful/ui/feedback'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { AccountPools } from '@/components/public-accounts/AccountPools'
+import { EndpointsTable } from '@/components/endpoints/EndpointsTable'
 import {
   Earnings,
   OwnerAccess,
   accountMenuButton,
 } from '@/components/public-accounts/AccountTable'
-import { endpointActionKey } from '@/models/endpoints'
-import type { UseQueryResult } from '@tanstack/react-query'
-import { usePlatformAccounts } from '@/components/endpoints/PlatformAccounts'
 import {
   AccountEditor,
   sameMembers,
+  sharingChanges,
+  type NodeAccountTarget,
 } from '@/components/public-accounts/AccountEditor'
 import { AccountLogin } from '@/components/public-accounts/AccountLogin'
+import {
+  assignedNodeAccounts,
+  endpointKeyRequests,
+  isLegacyOAuthAccount,
+  legacyKeyForAccount,
+} from '@/components/public-accounts/node-credentials'
+import { NodeSettingsDialog } from '@/components/endpoints/NodeSettingsDialog'
+import { NodeOAuthDialog } from '@/components/endpoints/NodeOAuthDialog'
 import type {
+  EndpointKeysRequest,
   EndpointPageResponse,
   ErrorEnvelope,
+  ProviderEndpoint,
   PublicAccount,
   PublicAccountEndpoint,
 } from '@/generated/admin-api'
@@ -33,11 +43,21 @@ import {
   deletePublicAccountMutation,
   moderatePublicAccountMutation,
   setEndpointContributionsMutation,
+  updateEndpointKeysMutation,
+  tokenPlanUsageQueryKey,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
+import {
+  endpointRecordsQueryKey,
+  endpointsPagesQueryKey,
+  modelRoutePagesQueryKey,
+} from '@/lib/endpoints'
+import { endpointActionKey } from '@/models/endpoints'
+import { clearEndpointOAuthToken } from '@/api/endpoint-oauth'
+import { formatApiError } from '@/api'
 import { useLocale } from '@/lib/i18n'
 import { useNotifier } from '@/lib/notifier'
 import { useAsyncAction } from '@/lib/use-async-action'
-import { formatApiError } from '@/api'
+import type { RunOAuthAction } from '@/models/endpoints/oauth'
 
 export type AccountAction =
   | 'poolDetails'
@@ -48,15 +68,33 @@ export type AccountAction =
   | 'poolRemove'
   | 'poolBlock'
   | 'poolAllow'
+
 type Selection =
-  | { action: 'poolAdd'; initialPool: PublicAccountEndpoint }
-  | { action: 'poolOpen' | 'poolClose'; endpoint: PublicAccountEndpoint }
-  | { action: AccountAction; account: PublicAccount }
+  | { kind: 'poolAdd'; endpoint?: PublicAccountEndpoint }
+  | { kind: 'poolOpen' | 'poolClose'; endpoint: PublicAccountEndpoint }
+  | { kind: 'edit'; account: PublicAccount }
+  | {
+      kind: 'accountAction'
+      action: Exclude<AccountAction, 'edit' | 'poolLogin'>
+      account: PublicAccount
+    }
+  | { kind: 'login'; account: PublicAccount }
+  | { kind: 'nodeLogin'; account?: PublicAccount }
+  | { kind: 'nodeSettings' }
 
 function staleRevision(cause: unknown) {
   return (
     (cause as ErrorEnvelope | undefined)?.error?.code ===
     'stale_sharing_revision'
+  )
+}
+
+function oauthComplete(value: unknown) {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'status' in value &&
+    (value as { status?: unknown }).status === 'complete'
   )
 }
 
@@ -92,7 +130,8 @@ export function PoolAccounts({
     enabled: admin && !!active,
   })
   const [selection, setSelection] = useState<Selection | null>(null)
-  const platform = usePlatformAccounts(adminPage, !!selection, active)
+  const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
   const queries = admin && active ? [pool, moderation] : [pool]
   const busy = queries.some((query) => query.isFetching)
   const loading = queries.some((query) => query.isPending)
@@ -106,10 +145,13 @@ export function PoolAccounts({
   const remove = useMutation(deletePublicAccountMutation())
   const moderate = useMutation(moderatePublicAccountMutation())
   const accept = useMutation(setEndpointContributionsMutation())
+  const keysMutation = useMutation({
+    ...updateEndpointKeysMutation(),
+    gcTime: 0,
+  })
   const guard = useAsyncAction()
-  const [error, setError] = useState('')
   const opener = useRef<HTMLElement | null>(null)
-  const fallback = useRef<HTMLButtonElement>(null)
+  const fallback = useRef<HTMLDivElement>(null)
   const accounts = pool.data?.accounts ?? []
   const includesDeleted =
     pool.data?.earnings &&
@@ -117,9 +159,15 @@ export function PoolAccounts({
     pool.data.earnings.count >
       accounts.reduce((sum, account) => sum + (account.earnings?.count ?? 0), 0)
   const item = table.items.find((row) => row.endpoint_id === active)
+  const rawNode = admin
+    ? adminPage?.data?.endpoints.find(
+        (endpoint) => endpoint.endpoint_id === active,
+      )
+    : undefined
   const destination = pool.data?.endpoints.find(
     (e) =>
       e.endpoint_id === active &&
+      e.pool_eligible &&
       e.open &&
       e.enabled &&
       (!item ||
@@ -129,30 +177,76 @@ export function PoolAccounts({
           !item.owner_label)) &&
       (!admin ||
         moderation.data?.endpoints.some(
-          (row) => row.endpoint_id === active && row.open && row.enabled,
+          (row) =>
+            row.endpoint_id === active &&
+            row.pool_eligible &&
+            row.open &&
+            row.enabled,
         )),
   )
-  const action = selection?.action
-  const account =
+  const nodeAddTarget: NodeAccountTarget | undefined =
+    admin && rawNode && !destination
+      ? {
+          name: rawNode.name,
+          provider: rawNode.provider,
+          provider_region: rawNode.provider_region,
+          plan: rawNode.plan ?? 'platform_api_key',
+          canAddSubscription:
+            rawNode.provider === 'openai' && !rawNode.has_oauth_token,
+        }
+      : undefined
+  const extraAccounts = admin && rawNode ? assignedNodeAccounts(rawNode) : []
+  const selectedAccount =
     selection && 'account' in selection ? selection.account : undefined
-  const endpoint =
-    selection && 'endpoint' in selection ? selection.endpoint : undefined
-  const key = account
-    ? `public-account:${account.account_id}`
-    : endpoint
-      ? endpointActionKey(endpoint.endpoint_id)
-      : 'public-account:create'
-  const pending = guard.isPending(key)
+
+  function selectionKey(sel: Selection | null): string {
+    if (!sel) return ''
+    switch (sel.kind) {
+      case 'poolAdd':
+        return sel.endpoint
+          ? 'public-account:create'
+          : endpointActionKey(active)
+      case 'poolOpen':
+      case 'poolClose':
+        return endpointActionKey(sel.endpoint.endpoint_id)
+      case 'edit':
+      case 'login':
+      case 'accountAction':
+        if (sel.account.source === 'legacy')
+          return endpointActionKey(sel.account.endpoint_id)
+        return `public-account:${sel.account.account_id}`
+      case 'nodeLogin':
+        return endpointActionKey(sel.account?.endpoint_id ?? active)
+      case 'nodeSettings':
+        return endpointActionKey(active)
+    }
+  }
+  const key = selectionKey(selection)
+  const pending = !!selection && guard.isPending(key)
+  function pendingFor(account: PublicAccount) {
+    if (account.source === 'legacy')
+      return guard.isPending(endpointActionKey(account.endpoint_id))
+    return guard.isPending(`public-account:${account.account_id}`)
+  }
   async function refreshConflict(cause: unknown) {
     if (staleRevision(cause)) await refresh()
   }
+  function requiresAccess(
+    sel: Selection | null,
+    account: PublicAccount | undefined,
+  ) {
+    if (!account || account.source !== 'account') return false
+    return (
+      sel?.kind === 'edit' ||
+      sel?.kind === 'login' ||
+      (sel?.kind === 'accountAction' && sel.action === 'poolResume')
+    )
+  }
   function checkAccess(cause?: unknown) {
+    const account = selectedAccount
+    if (!account || account.source !== 'account') return true
     if (!staleRevision(cause)) {
-      if (
-        !account ||
-        (action !== 'edit' && action !== 'poolResume' && action !== 'poolLogin')
-      )
-        return true
+      if (!requiresAccess(selection, account)) return true
       const latest = client
         .getQueryData(myPublicAccountsOptions().queryKey)
         ?.accounts.find((item) => item.account_id === account.account_id)
@@ -166,6 +260,8 @@ export function PoolAccounts({
         return true
     }
     setSelection(null)
+    setError('')
+    setStale(false)
     notifyError(t('poolAccessChanged'))
     return false
   }
@@ -176,24 +272,30 @@ export function PoolAccounts({
   })
   useEffect(() => {
     checkRefresh()
-  }, [pool.data, selection])
+  }, [pool.data, selection, pending])
+  function resetSelection() {
+    setSelection(null)
+    setError('')
+    setStale(false)
+  }
   function show(next: Selection, trigger: HTMLElement | null) {
     opener.current = trigger
     setError('')
+    setStale(false)
     setSelection(next)
   }
   const dialog = {
     open: true,
     pending,
     onOpenChange: (value: boolean) => {
-      if (!value && !pending) setSelection(null)
+      if (!value && !pending) resetSelection()
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault()
       const target = opener.current
       if (target?.isConnected) target.focus()
-      else if (account)
-        (accountMenuButton(account) ?? fallback.current)?.focus()
+      else if (selectedAccount)
+        (accountMenuButton(selectedAccount) ?? fallback.current)?.focus()
       else fallback.current?.focus()
     },
   }
@@ -201,76 +303,323 @@ export function PoolAccounts({
     resolving.current = selection
     await refreshAccounts()
   }
-  async function save(
-    write: () => Promise<PublicAccount | PublicAccountEndpoint | void>,
-    login = false,
+  async function refreshNode(endpointId: string) {
+    resolving.current = selection
+    await Promise.all([
+      refreshAccounts(),
+      client.invalidateQueries({ queryKey: endpointsPagesQueryKey() }),
+      client.invalidateQueries({ queryKey: endpointRecordsQueryKey() }),
+      client.invalidateQueries({ queryKey: modelRoutePagesQueryKey() }),
+      client.invalidateQueries({
+        queryKey: tokenPlanUsageQueryKey({ path: { endpoint_id: endpointId } }),
+      }),
+    ])
+  }
+  function refreshFor(sel: Selection) {
+    if (sel.kind === 'nodeSettings') return refreshNode(active ?? '')
+    if (sel.kind === 'nodeLogin')
+      return refreshNode(sel.account?.endpoint_id ?? active ?? '')
+    if (
+      sel.kind === 'edit' ||
+      sel.kind === 'accountAction' ||
+      sel.kind === 'login'
+    ) {
+      if (sel.account.source === 'legacy')
+        return refreshNode(sel.account.endpoint_id)
+      return refresh()
+    }
+    if (sel.kind === 'poolAdd') {
+      if (!sel.endpoint) return refreshNode(active ?? '')
+      return refresh()
+    }
+    return refresh()
+  }
+  async function handleFailure(cause: unknown, sel: Selection) {
+    const failure = (cause as ErrorEnvelope | undefined)?.error
+    if (failure?.code === 'endpoint_changed') {
+      const keepDraft =
+        sel.kind === 'edit' ||
+        sel.kind === 'nodeSettings' ||
+        (sel.kind === 'poolAdd' && !sel.endpoint)
+      if (keepDraft) {
+        setStale(true)
+        setError(t('platformKeysChanged'))
+        await refreshFor(sel)
+      } else {
+        await refreshFor(sel)
+        resetSelection()
+        notifyError(t('platformKeysChanged'))
+      }
+      return
+    }
+    if (
+      failure?.code === 'bad_request' &&
+      failure.message === 'invalid account members'
+    ) {
+      setError(t('poolInvalidMembers'))
+      return
+    }
+    setError(formatApiError(cause))
+  }
+  async function runSave(
+    sel: Selection,
+    origin: string,
+    write: () => Promise<unknown>,
+    options?: { login?: boolean },
   ) {
-    if (!action || !checkAccess()) return
+    const acct = 'account' in sel ? sel.account : undefined
+    if (acct && acct.source === 'account' && !checkAccess()) return
     try {
       const outcome = await guard.run(
-        key,
+        selectionKey(sel),
         async () => {
           setError('')
           const value = await write()
-          await refresh()
+          await refreshFor(sel)
           return value
         },
-        action,
+        origin,
       )
       if (!outcome.executed) return
       if (
-        login &&
+        options?.login &&
         outcome.value &&
         typeof outcome.value === 'object' &&
         'account_id' in outcome.value
       ) {
+        resetSelection()
         setSelection({
-          action: 'poolLogin',
-          account: outcome.value,
+          kind: 'login',
+          account: outcome.value as PublicAccount,
         })
         notifySuccess(t('poolPending'))
-      } else {
-        setSelection(null)
-        notifySuccess(t('saved'))
+        return
       }
+      resetSelection()
+      notifySuccess(t('saved'))
     } catch (cause) {
-      if (checkAccess(cause)) {
-        const failure = (cause as ErrorEnvelope | undefined)?.error
-        setError(
-          failure?.code === 'bad_request' &&
-            failure.message === 'invalid account members'
-            ? t('poolInvalidMembers')
-            : formatApiError(cause),
-        )
-      }
+      if (acct && acct.source === 'account' && !checkAccess(cause)) return
+      await handleFailure(cause, sel)
     } finally {
       create.reset()
       update.reset()
+      keysMutation.reset()
     }
   }
-  function confirm() {
-    if (endpoint)
-      return save(() =>
+  function nodeKeysBody(
+    endpoint: ProviderEndpoint,
+    rows: EndpointKeysRequest['api_keys'],
+  ): EndpointKeysRequest {
+    return {
+      expected_updated_at: endpoint.updated_at,
+      key_lb_enabled: endpoint.key_lb_enabled,
+      api_keys: rows,
+    }
+  }
+  async function saveNodeKeys(
+    sel: Selection,
+    origin: string,
+    build: (endpoint: ProviderEndpoint) => EndpointKeysRequest | null,
+  ) {
+    const endpoint = rawNode
+    if (!endpoint) {
+      setStale(true)
+      setError(t('platformAccountMissing'))
+      return
+    }
+    const body = build(endpoint)
+    if (!body) {
+      setStale(true)
+      setError(t('platformKeysChanged'))
+      return
+    }
+    const endpointId = endpoint.endpoint_id
+    await runSave(sel, origin, async () => {
+      await keysMutation.mutateAsync({
+        path: { endpoint_id: endpointId },
+        body,
+      })
+    })
+  }
+  async function submitAccountEditor(
+    label: string,
+    apiKey: string | undefined,
+    sharing: ReturnType<typeof sharingChanges>,
+    endpoint?: PublicAccountEndpoint,
+    mode?: 'api_key' | 'subscription',
+  ): Promise<void> {
+    const sel = selection
+    if (!sel) return
+    if (sel.kind === 'poolAdd' && mode === 'subscription') {
+      setError('')
+      setStale(false)
+      setSelection({ kind: 'nodeLogin' })
+      return
+    }
+    if (sel.kind === 'edit') {
+      const account = sel.account
+      if (account.source === 'legacy') {
+        await saveNodeKeys(sel, 'save', (current) => {
+          const target = legacyKeyForAccount(current, account)
+          if (!target) return null
+          const rows = endpointKeyRequests(current)
+          const index = rows.findIndex((row) => row.key_id === target.key_id)
+          if (index < 0) return null
+          rows[index] = {
+            ...rows[index],
+            key_label: label,
+            api_key: apiKey ?? '',
+          }
+          return nodeKeysBody(current, rows)
+        })
+        return
+      }
+      await runSave(sel, 'edit', () =>
+        update.mutateAsync({
+          path: { account_id: account.account_id },
+          body: {
+            label,
+            api_key: apiKey,
+            expected_sharing_revision: account.sharing_revision,
+            ...sharing,
+          },
+        }),
+      )
+      return
+    }
+    if (sel.kind !== 'poolAdd') return
+    if (!endpoint) {
+      if (!apiKey) {
+        setError(t('platformKeyRequired'))
+        return
+      }
+      const capturedKey = apiKey
+      await saveNodeKeys(sel, 'save', (current) => {
+        const rows = endpointKeyRequests(current)
+        rows.push({
+          key_label: label,
+          api_key: capturedKey,
+          enabled: true,
+        })
+        return nodeKeysBody(current, rows)
+      })
+      return
+    }
+    if (!sharing) return
+    await runSave(
+      sel,
+      'poolAdd',
+      () =>
+        create.mutateAsync({
+          body: {
+            endpoint_id: endpoint.endpoint_id,
+            label,
+            api_key: apiKey,
+            ...sharing,
+          },
+        }),
+      { login: endpoint.plan === 'chatgpt_subscription' },
+    )
+  }
+  async function submitNodeSettings(values: {
+    keyLbEnabled: boolean
+    adminKey: string
+    clearAdminKey: boolean
+  }) {
+    const sel = selection
+    if (!sel || sel.kind !== 'nodeSettings') return
+    const endpoint = rawNode
+    if (!endpoint) {
+      setStale(true)
+      setError(t('platformAccountMissing'))
+      return
+    }
+    const body = nodeKeysBody(endpoint, endpointKeyRequests(endpoint))
+    body.key_lb_enabled = values.keyLbEnabled
+    if (endpoint.provider === 'openai') {
+      body.admin_api_key = values.clearAdminKey
+        ? ''
+        : values.adminKey || undefined
+    }
+    const endpointId = endpoint.endpoint_id
+    await runSave(sel, 'nodeSettings', async () => {
+      await keysMutation.mutateAsync({
+        path: { endpoint_id: endpointId },
+        body,
+      })
+    })
+  }
+  async function confirm() {
+    const sel = selection
+    if (!sel) return
+    if (sel.kind === 'poolOpen' || sel.kind === 'poolClose') {
+      const endpoint = sel.endpoint
+      const open = sel.kind === 'poolOpen'
+      await runSave(sel, sel.kind, () =>
         accept.mutateAsync({
           path: { endpoint_id: endpoint.endpoint_id },
-          body: { open: action === 'poolOpen' },
+          body: { open },
         }),
       )
-    if (!account) return
+      return
+    }
+    if (sel.kind !== 'accountAction') return
+    const account = sel.account
+    const currentAction = sel.action
+    if (account.source === 'legacy') {
+      if (currentAction === 'poolRemove' && isLegacyOAuthAccount(account)) {
+        const endpointId = account.endpoint_id
+        await runSave(sel, currentAction, () =>
+          clearEndpointOAuthToken(endpointId),
+        )
+        return
+      }
+      if (
+        currentAction === 'poolRemove' ||
+        currentAction === 'poolPause' ||
+        currentAction === 'poolResume'
+      ) {
+        await saveNodeKeys(sel, currentAction, (current) => {
+          const target = legacyKeyForAccount(current, account)
+          if (!target) return null
+          const rows = endpointKeyRequests(current)
+          if (currentAction === 'poolRemove') {
+            return nodeKeysBody(
+              current,
+              rows.filter((row) => row.key_id !== target.key_id),
+            )
+          }
+          const index = rows.findIndex((row) => row.key_id === target.key_id)
+          if (index < 0) return null
+          rows[index] = {
+            ...rows[index],
+            enabled: currentAction === 'poolResume',
+          }
+          return nodeKeysBody(current, rows)
+        })
+        return
+      }
+      return
+    }
     const path = { account_id: account.account_id }
-    if (action === 'poolRemove') return save(() => remove.mutateAsync({ path }))
-    if (action === 'poolBlock' || action === 'poolAllow')
-      return save(() =>
+    if (currentAction === 'poolRemove') {
+      await runSave(sel, currentAction, () => remove.mutateAsync({ path }))
+      return
+    }
+    if (currentAction === 'poolBlock' || currentAction === 'poolAllow') {
+      await runSave(sel, currentAction, () =>
         moderate.mutateAsync({
           path,
-          body: { admin_disabled: action === 'poolBlock' },
+          body: { admin_disabled: currentAction === 'poolBlock' },
         }),
       )
-    return save(() =>
+      return
+    }
+    await runSave(sel, currentAction, () =>
       update.mutateAsync({
         path,
         body: {
-          enabled: action === 'poolResume',
+          enabled: currentAction === 'poolResume',
           expected_sharing_revision: account.sharing_revision,
         },
       }),
@@ -285,12 +634,16 @@ export function PoolAccounts({
           directoryError ||
           moderation.isError ||
           busy ||
+          !e.pool_eligible ||
           guard.isPending(endpointActionKey(e.endpoint_id)) ||
           (!e.open && (!e.enabled || item?.enabled === false))
         }
         onClick={(event) =>
           show(
-            { action: e.open ? 'poolClose' : 'poolOpen', endpoint: e },
+            {
+              kind: e.open ? 'poolClose' : 'poolOpen',
+              endpoint: e,
+            },
             event.currentTarget,
           )
         }
@@ -299,26 +652,93 @@ export function PoolAccounts({
       </Button>
     )
   }
-  function add(initialPool: PublicAccountEndpoint) {
-    return (
+  const addAvailable = !!(destination || (admin && rawNode))
+  const addPending = destination
+    ? guard.isPending(endpointActionKey(destination.endpoint_id)) ||
+      guard.isPending('public-account:create')
+    : guard.isPending(endpointActionKey(active))
+  const addControl =
+    userId !== undefined && addAvailable ? (
       <Button
         disabled={
           directoryError ||
           failed ||
           busy ||
           table.loading ||
-          guard.isPending(endpointActionKey(initialPool.endpoint_id)) ||
-          guard.isPending('public-account:create')
+          loading ||
+          addPending
         }
         onClick={(event) =>
-          show({ action: 'poolAdd', initialPool }, event.currentTarget)
+          show(
+            destination
+              ? { kind: 'poolAdd', endpoint: destination }
+              : { kind: 'poolAdd' },
+            event.currentTarget,
+          )
         }
       >
         {t('poolAdd')}
       </Button>
+    ) : null
+  const nodeSettingsControl =
+    admin && rawNode ? (
+      <Button
+        variant="outline"
+        aria-label={`${t('nodeSettings')} · ${rawNode.name}`}
+        disabled={
+          directoryError ||
+          table.loading ||
+          busy ||
+          guard.isPending(endpointActionKey(active))
+        }
+        onClick={(event) => show({ kind: 'nodeSettings' }, event.currentTarget)}
+      >
+        {t('nodeSettings')}
+      </Button>
+    ) : null
+  const runNodeOAuth: RunOAuthAction = async (endpointId, run, label) => {
+    if (!admin || endpointId !== active) return { executed: false }
+    let completed = false
+    const outcome = await guard.run(
+      endpointActionKey(endpointId),
+      async () => {
+        setError('')
+        const result = await run()
+        if (
+          label === 'oauth-clear' ||
+          label === 'oauth-refresh' ||
+          oauthComplete(result)
+        ) {
+          await refreshNode(endpointId)
+        }
+        if (oauthComplete(result)) completed = true
+        return result
+      },
+      label,
     )
+    if (outcome.executed && completed) {
+      resetSelection()
+      notifySuccess(t('saved'))
+    }
+    return outcome
   }
   if (userId === undefined) return null
+  const confirmSelection =
+    selection?.kind === 'poolOpen' || selection?.kind === 'poolClose'
+      ? selection
+      : selection?.kind === 'accountAction' &&
+          selection.action !== 'poolDetails'
+        ? selection
+        : undefined
+  const confirmAction = confirmSelection
+    ? confirmSelection.kind === 'accountAction'
+      ? confirmSelection.action
+      : confirmSelection.kind
+    : undefined
+  const confirmTargetName =
+    confirmSelection?.kind === 'accountAction'
+      ? confirmSelection.account.label
+      : confirmSelection?.endpoint.name
   return (
     <section className="grid min-w-0 max-w-full gap-4 text-sm">
       {failed && (
@@ -339,7 +759,6 @@ export function PoolAccounts({
           </Button>
         </Alert>
       )}
-      {platform.dialog}
       {incomeOpen && pool.data?.earnings && (
         <Dialog
           open
@@ -371,110 +790,143 @@ export function PoolAccounts({
         personal={pool.data}
         moderation={admin ? moderation.data : undefined}
         destination={destination}
+        nodeEndpoint={admin ? rawNode : undefined}
+        extraAccounts={extraAccounts}
         busy={busy}
         incomplete={loading || failed || directoryError}
-        manage={platform.manage}
+        nodeSettings={nodeSettingsControl}
         toggle={toggle}
-        add={add}
-        onAction={(action, account, trigger) =>
-          show({ action, account }, trigger)
-        }
+        add={addControl}
+        pendingFor={pendingFor}
+        onAction={(action, account, trigger) => {
+          if (action === 'edit') {
+            show({ kind: 'edit', account }, trigger)
+            return
+          }
+          if (action === 'poolLogin') {
+            show(
+              account.source === 'legacy'
+                ? { kind: 'nodeLogin', account }
+                : { kind: 'login', account },
+              trigger,
+            )
+            return
+          }
+          show({ kind: 'accountAction', action, account }, trigger)
+        }}
       />
-      {action === 'poolDetails' && account ? (
-        <Dialog
+      {selection?.kind === 'nodeSettings' && rawNode ? (
+        <NodeSettingsDialog
+          key={rawNode.endpoint_id}
           {...dialog}
-          className="wrap-anywhere"
-          title={`${t('poolDetails')} · ${account.label}`}
-          closeLabel={t('close')}
-          description={`${t('poolAccountId')}: ${account.account_id}`}
-        >
-          {account.earnings && (
-            <div className="grid gap-2">
-              <h2 className="font-semibold">{t('contributionIncome')}</h2>
-              <Earnings data={account.earnings} />
-            </div>
-          )}
-        </Dialog>
-      ) : action === 'poolLogin' && account ? (
+          endpoint={rawNode}
+          error={error}
+          stale={stale}
+          submit={submitNodeSettings}
+        />
+      ) : selection?.kind === 'nodeLogin' ? (
+        <NodeOAuthDialog
+          key={`${selection.account?.account_id ?? 'add'}-${active}`}
+          {...dialog}
+          endpointId={selection.account?.endpoint_id ?? active ?? ''}
+          title={`${t(selection.account ? (selection.account.oauth_state === 'valid' ? 'poolRelogin' : 'poolLogin') : 'poolAdd')} · ${selection.account?.label ?? rawNode?.name ?? ''}`}
+          description={rawNode?.name ?? selection.account?.endpoint_name}
+          runAction={runNodeOAuth}
+        />
+      ) : selection &&
+        (selection.kind === 'poolAdd' || selection.kind === 'edit') ? (
+        <AccountEditor
+          key={
+            selection.kind === 'edit'
+              ? `edit-${selection.account.account_id}`
+              : `add-${selection.endpoint?.endpoint_id ?? active ?? ''}`
+          }
+          {...dialog}
+          account={selection.kind === 'edit' ? selection.account : undefined}
+          initialPool={
+            selection.kind === 'poolAdd' ? selection.endpoint : undefined
+          }
+          node={
+            selection.kind === 'poolAdd' && !selection.endpoint
+              ? nodeAddTarget
+              : undefined
+          }
+          available={
+            selection.kind === 'poolAdd' && selection.endpoint
+              ? !!destination &&
+                !failed &&
+                !directoryError &&
+                destination.endpoint_id === selection.endpoint.endpoint_id &&
+                destination.plan === selection.endpoint.plan &&
+                destination.provider === selection.endpoint.provider &&
+                destination.provider_region ===
+                  selection.endpoint.provider_region
+              : true
+          }
+          error={error}
+          stale={stale}
+          submit={submitAccountEditor}
+        />
+      ) : selection?.kind === 'login' && selection.account ? (
         <AccountLogin
+          key={selection.account.account_id}
           {...dialog}
-          account={account}
+          account={selection.account}
           refresh={refresh}
           checkAccess={checkAccess}
           onError={refreshConflict}
           onComplete={() => {
-            setSelection(null)
+            resetSelection()
             notifySuccess(t('saved'))
           }}
         />
-      ) : action === 'poolAdd' || action === 'edit' ? (
-        <AccountEditor
+      ) : selection?.kind === 'accountAction' &&
+        selection.action === 'poolDetails' ? (
+        <Dialog
           {...dialog}
-          account={account}
-          initialPool={
-            selection?.action === 'poolAdd' ? selection.initialPool : undefined
-          }
-          available={
-            selection?.action === 'poolAdd' &&
-            !!destination &&
-            !failed &&
-            !directoryError &&
-            destination.endpoint_id === selection.initialPool.endpoint_id &&
-            destination.plan === selection.initialPool.plan &&
-            destination.provider === selection.initialPool.provider &&
-            destination.provider_region ===
-              selection.initialPool.provider_region
-          }
-          error={error}
-          submit={async (label, api_key, sharing, selected) => {
-            if (account)
-              await save(() =>
-                update.mutateAsync({
-                  path: { account_id: account.account_id },
-                  body: {
-                    label,
-                    api_key,
-                    expected_sharing_revision: account.sharing_revision,
-                    ...sharing,
-                  },
-                }),
-              )
-            else if (selected && sharing)
-              await save(
-                () =>
-                  create.mutateAsync({
-                    body: {
-                      endpoint_id: selected.endpoint_id,
-                      label,
-                      api_key,
-                      ...sharing,
-                    },
-                  }),
-                selected.plan === 'chatgpt_subscription',
-              )
-          }}
-        />
+          className="wrap-anywhere"
+          title={`${t('poolDetails')} · ${selection.account.label}`}
+          closeLabel={t('close')}
+          description={`${t('poolAccountId')}: ${selection.account.account_id}`}
+        >
+          {selection.account.earnings && (
+            <div className="grid gap-2">
+              <h2 className="font-semibold">{t('contributionIncome')}</h2>
+              <Earnings data={selection.account.earnings} />
+            </div>
+          )}
+        </Dialog>
       ) : (
-        action && (
+        confirmSelection &&
+        confirmAction &&
+        confirmTargetName && (
           <ConfirmDialog
             {...dialog}
             className="wrap-anywhere"
-            title={`${t(action)} · ${endpoint?.name ?? account?.label}`}
+            title={`${t(confirmAction)} · ${confirmTargetName}`}
             cancelLabel={t('cancel')}
-            confirmLabel={t(action)}
-            destructive={action === 'poolRemove' || action === 'poolBlock'}
+            confirmLabel={t(confirmAction)}
+            destructive={
+              confirmAction === 'poolRemove' || confirmAction === 'poolBlock'
+            }
             onConfirm={confirm}
           >
-            {account && (
+            {confirmSelection.kind === 'accountAction' && (
               <p className="break-all">
-                {admin && `${account.owner_username} · `}
-                {account.endpoint_name}
+                {[
+                  admin ? confirmSelection.account.owner_username : null,
+                  confirmSelection.account.endpoint_name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             )}
-            {action === 'poolResume' && account && (
-              <OwnerAccess account={account} />
-            )}
-            {action === 'poolRemove' && <p>{t('poolDeleteWarning')}</p>}
+            {confirmSelection.kind === 'accountAction' &&
+              confirmAction === 'poolResume' &&
+              confirmSelection.account.source === 'account' && (
+                <OwnerAccess account={confirmSelection.account} />
+              )}
+            {confirmAction === 'poolRemove' && <p>{t('poolDeleteWarning')}</p>}
             {error && <p role="alert">{error}</p>}
           </ConfirmDialog>
         )

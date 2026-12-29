@@ -69,12 +69,20 @@ pub struct ClientKeySnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LegacyAccountSnapshot {
+    pub account_id: Uuid,
+    pub owner_user_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EndpointApiKeySnapshot {
     pub key_id: Uuid,
     pub key_label: String,
     pub position: i32,
     pub enabled: bool,
     pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_account: Option<LegacyAccountSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +92,8 @@ pub struct EndpointOAuthSnapshot {
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalidated_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_account: Option<LegacyAccountSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +120,8 @@ pub struct EndpointSnapshot {
     pub proxy_url: Option<String>,
     pub admin_api_key: Option<String>,
     pub oauth: Option<EndpointOAuthSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_api_key_account: Option<LegacyAccountSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

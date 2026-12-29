@@ -136,22 +136,31 @@ pub(super) fn target_units<'a>(
         return pool;
     }
     let context = context.effective(target.upstream_model.as_deref());
+    let keys = eligible_keys(target);
     // Issue #1004 P1: a subscription target carries no platform key row. It
     // contributes exactly one key-id-less unit so the selector can draw it,
     // and the unit bypasses the platform-key quota eligibility (the
     // subscription quota is tracked per endpoint).
     if target.has_oauth_token {
+        let legacy = keys
+            .iter()
+            .copied()
+            .find(|key| db::public_accounts::legacy::is_legacy_oauth_key(key, target.endpoint_id));
+        let (selection, unit_id) = match legacy {
+            Some(key) => (selection_from_key(key), key.key_id),
+            None => (crate::routing::subscription_selection(), target.target_id),
+        };
+        let key_id = selection.key_id;
         pool.consider(
-            assess_target_credential(cache, target, None, context),
+            assess_target_credential(cache, target, key_id, context),
             |weight| PoolUnit {
                 target,
-                key: crate::routing::subscription_selection(),
-                unit_id: target.target_id,
+                key: selection,
+                unit_id,
                 weight,
             },
         );
     }
-    let keys = eligible_keys(target);
     if !target.has_oauth_token && keys.is_empty() {
         let secret = target.api_key.trim();
         if !secret.is_empty() {
@@ -172,6 +181,11 @@ pub(super) fn target_units<'a>(
         return pool;
     }
     for key in load_balanced(keys, all_keys || target.key_lb_enabled) {
+        if target.has_oauth_token
+            && db::public_accounts::legacy::is_legacy_oauth_key(key, target.endpoint_id)
+        {
+            continue;
+        }
         pool.consider(
             assess_target_credential(
                 cache,

@@ -150,9 +150,26 @@ pub fn select_bound_credential(
                     secret: String::new(),
                 });
         }
-        return (binding.endpoint_key_id.is_none()
-            && binding.endpoint_key_fingerprint == api_key_fingerprint(""))
-        .then(subscription_selection);
+        if binding.endpoint_key_id.is_none()
+            && binding.endpoint_key_fingerprint == api_key_fingerprint("")
+        {
+            if let Some(key) = target.api_keys.iter().find(|key| {
+                key.enabled
+                    && key.endpoint_id == target.endpoint_id
+                    && crate::db::public_accounts::legacy::is_legacy_oauth_key(
+                        key,
+                        target.endpoint_id,
+                    )
+            }) {
+                return Some(EndpointApiKeySelection {
+                    key_id: Some(key.key_id),
+                    key_label: Some(key.key_label.clone()),
+                    secret: String::new(),
+                });
+            }
+            return Some(subscription_selection());
+        }
+        return None;
     }
     let by_key_id = binding.endpoint_key_id.and_then(|key_id| {
         target.api_keys.iter().find(|key| {

@@ -238,6 +238,7 @@ fn validate_snapshot(
     }
     validate_user_endpoint_preferences(snapshot)?;
     validate_endpoint_api_key_ids(snapshot)?;
+    validate_legacy_account_ownership(snapshot)?;
     Ok(())
 }
 
@@ -256,6 +257,105 @@ fn validate_endpoint_api_key_ids(snapshot: &ConfigSnapshot) -> Result<(), Import
                     "duplicate endpoint API key identifier",
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+fn validate_legacy_account_ownership(snapshot: &ConfigSnapshot) -> Result<(), ImportError> {
+    use std::collections::HashSet;
+    let user_ids = snapshot
+        .domains
+        .users
+        .iter()
+        .map(|user| user.user_id)
+        .collect::<HashSet<_>>();
+    let endpoint_ids = snapshot
+        .domains
+        .endpoints
+        .iter()
+        .map(|endpoint| endpoint.endpoint_id)
+        .collect::<HashSet<_>>();
+    let key_ids = snapshot
+        .domains
+        .endpoints
+        .iter()
+        .flat_map(|endpoint| endpoint.api_keys.iter().map(|key| key.key_id))
+        .collect::<HashSet<_>>();
+    let mut account_ids = HashSet::new();
+    let check_account = |account_id: uuid::Uuid,
+                         owner_user_id: Option<i64>,
+                         allow_key_collision: bool,
+                         account_ids: &mut HashSet<uuid::Uuid>|
+     -> Result<(), ImportError> {
+        if account_id.is_nil()
+            || endpoint_ids.contains(&account_id)
+            || (!allow_key_collision && key_ids.contains(&account_id))
+            || !account_ids.insert(account_id)
+        {
+            return Err(ImportError::InvalidArchive(
+                "legacy account identifier conflicts with another entity",
+            ));
+        }
+        if owner_user_id.is_some_and(|owner| !user_ids.contains(&owner)) {
+            return Err(ImportError::InvalidArchive(
+                "legacy account owner is absent from the archive",
+            ));
+        }
+        Ok(())
+    };
+    for endpoint in &snapshot.domains.endpoints {
+        let admin = endpoint.scope == "admin" && endpoint.owner_user_id.is_none();
+        if let Some(account) = &endpoint.legacy_api_key_account {
+            if !admin
+                || !endpoint.api_keys.is_empty()
+                || endpoint
+                    .api_key
+                    .as_deref()
+                    .is_none_or(|key| key.trim().is_empty())
+            {
+                return Err(ImportError::InvalidArchive(
+                    "a legacy primary API key account is not valid for this endpoint",
+                ));
+            }
+            check_account(
+                account.account_id,
+                account.owner_user_id,
+                false,
+                &mut account_ids,
+            )?;
+        }
+        for key in &endpoint.api_keys {
+            if let Some(account) = &key.legacy_account {
+                if !admin || key.key_id.is_nil() || account.account_id != key.key_id {
+                    return Err(ImportError::InvalidArchive(
+                        "a legacy endpoint API key account must reuse its key identifier",
+                    ));
+                }
+                check_account(
+                    account.account_id,
+                    account.owner_user_id,
+                    true,
+                    &mut account_ids,
+                )?;
+            }
+        }
+        if let Some(account) = endpoint
+            .oauth
+            .as_ref()
+            .and_then(|oauth| oauth.legacy_account.as_ref())
+        {
+            if !admin || account.account_id == endpoint.endpoint_id {
+                return Err(ImportError::InvalidArchive(
+                    "a legacy OAuth account must have its own stable identifier",
+                ));
+            }
+            check_account(
+                account.account_id,
+                account.owner_user_id,
+                false,
+                &mut account_ids,
+            )?;
         }
     }
     Ok(())
@@ -743,6 +843,7 @@ mod endpoint_key_tests {
                 position: 0,
                 enabled: true,
                 api_key: Some("stored-secret".to_string()),
+                legacy_account: None,
             });
         let mut copy = snapshot.domains.endpoints[0].clone();
         copy.endpoint_id = uuid::Uuid::new_v4();
@@ -771,6 +872,7 @@ mod endpoint_key_tests {
                 position: 3,
                 enabled: false,
                 api_key: Some("stored-secret".to_string()),
+                legacy_account: None,
             });
         validate_snapshot(&snapshot, ConfigBackendKind::Postgres)
             .expect("a single real stored nil key is importable");

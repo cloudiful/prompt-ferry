@@ -13,10 +13,11 @@
 //! [`super::snapshot_pg_map`].
 
 use anyhow::{Context, Result};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use super::snapshot::{
-    ClientKeySnapshot, EndpointOAuthSnapshot, EndpointSnapshot, McpCredentialSnapshot,
-    McpServerSnapshot, ModelRouteSnapshot, SettingSnapshot, SnapshotDomains,
+    ClientKeySnapshot, EndpointOAuthSnapshot, EndpointSnapshot, LegacyAccountSnapshot,
+    McpCredentialSnapshot, McpServerSnapshot, ModelRouteSnapshot, SettingSnapshot, SnapshotDomains,
     UserEndpointSettingSnapshot, UserRedactionConfigSnapshot, UserSnapshot,
 };
 use super::snapshot_pg_map;
@@ -84,6 +85,33 @@ async fn read_endpoints(
     // archive. Persisted nil UUIDs are real rows and stay untouched.
     let mut persisted_api_keys =
         crate::db::endpoints::list_endpoint_api_keys_by_endpoint_id(pool, &endpoint_ids).await?;
+    use crate::db::entities::postgres::upstream_account_owners as owners;
+    let ownership = owners::Entity::find()
+        .filter(owners::Column::EndpointId.is_in(endpoint_ids.clone()))
+        .all(&crate::db::seaorm::postgres_connection(pool))
+        .await
+        .map_err(crate::db::seaorm::native_error)?;
+    let mut api_owners = std::collections::HashMap::new();
+    let mut oauth_owners = std::collections::HashMap::new();
+    let mut legacy_single_owners = std::collections::HashMap::new();
+    for row in ownership {
+        let snapshot = LegacyAccountSnapshot {
+            account_id: row.account_id,
+            owner_user_id: row.owner_user_id,
+        };
+        match row.credential_kind.as_str() {
+            crate::db::public_accounts::legacy::KIND_API_KEY => {
+                api_owners.insert((row.endpoint_id, row.credential_id), snapshot);
+            }
+            crate::db::public_accounts::legacy::KIND_OAUTH => {
+                oauth_owners.insert(row.endpoint_id, snapshot);
+            }
+            crate::db::public_accounts::legacy::KIND_LEGACY_API_KEY => {
+                legacy_single_owners.insert(row.endpoint_id, snapshot);
+            }
+            _ => {}
+        }
+    }
     let mut snapshots = Vec::with_capacity(endpoints.len());
     for endpoint in endpoints {
         let oauth = repository
@@ -95,6 +123,7 @@ async fn read_endpoints(
                 refresh_token: token.refresh_token,
                 expires_at: token.expires_at,
                 invalidated_at: token.invalidated_at,
+                legacy_account: oauth_owners.get(&endpoint.endpoint_id).cloned(),
             });
         let admin_api_key = repository
             .endpoint_admin_api_key(endpoint.endpoint_id)
@@ -103,12 +132,16 @@ async fn read_endpoints(
         let api_keys = persisted_api_keys
             .remove(&endpoint.endpoint_id)
             .unwrap_or_default();
-        snapshots.push(snapshot_pg_map::convert_endpoint(
-            endpoint,
-            admin_api_key,
-            oauth,
-            api_keys,
-        ));
+        let endpoint_id = endpoint.endpoint_id;
+        let mut snapshot =
+            snapshot_pg_map::convert_endpoint(endpoint, admin_api_key, oauth, api_keys);
+        for key in &mut snapshot.api_keys {
+            key.legacy_account = api_owners.remove(&(endpoint_id, key.key_id));
+        }
+        if snapshot.api_keys.is_empty() && snapshot.api_key.is_some() {
+            snapshot.legacy_api_key_account = legacy_single_owners.remove(&endpoint_id);
+        }
+        snapshots.push(snapshot);
     }
     Ok(snapshots)
 }

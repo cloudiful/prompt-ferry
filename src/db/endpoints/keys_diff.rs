@@ -38,6 +38,7 @@ pub(crate) struct KeyRewrite {
 ///
 /// Carries a secret, so it deliberately does not derive `Debug`.
 pub(crate) struct KeyInsert {
+    pub key_id: Option<Uuid>,
     pub key_label: String,
     pub api_key: String,
     pub enabled: bool,
@@ -93,6 +94,7 @@ pub(crate) fn plan_key_persistence(
     for (requested, key_id) in incoming.iter().zip(resolved) {
         let Some(key_id) = key_id else {
             plan.inserts.push(KeyInsert {
+                key_id: None,
                 key_label: requested.key_label.clone(),
                 api_key: requested.api_key.clone(),
                 enabled: requested.enabled,

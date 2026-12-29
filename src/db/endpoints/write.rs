@@ -83,11 +83,21 @@ pub async fn update_endpoint(
         || stored.provider != input.provider.as_str()
         || stored.provider_region.as_deref() != input.provider_region.map(|region| region.as_str())
         || stored.base_url != input.base_url;
+    let has_public_accounts = crate::db::entities::postgres::public_accounts::Entity::find()
+        .select_only()
+        .column(crate::db::entities::postgres::public_accounts::Column::AccountId)
+        .filter(crate::db::entities::postgres::public_accounts::Column::EndpointId.eq(endpoint_id))
+        .into_tuple::<Uuid>()
+        .one(&tx)
+        .await
+        .map_err(native_error)?
+        .is_some();
     if destination_changed
         && (!stored.api_key.trim().is_empty()
             || stored
                 .admin_api_key
                 .is_some_and(|key| !key.trim().is_empty())
+            || has_public_accounts
             || !list_endpoint_api_keys_native(&tx, &[endpoint_id])
                 .await?
                 .is_empty()
