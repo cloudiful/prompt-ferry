@@ -234,7 +234,12 @@ export function TokenPlanUsageDialog({
                           >
                             {key.key_label}
                           </span>
-                          <TokenPlanKeyQuotaStatus status={status} />
+                          <TokenPlanKeyQuotaStatus
+                            status={status}
+                            hasModelError={key.model_remains.some(
+                              (model) => model.observation?.last_error_code,
+                            )}
+                          />
                           {key.openrouter_balance?.is_free_tier ? (
                             <Badge title={t('tokenPlanFreeTierHint')}>
                               {t('tokenPlanFreeTier')}

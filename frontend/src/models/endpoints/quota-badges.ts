@@ -351,20 +351,14 @@ export function tokenPlanBadgePills(
     pills.push({
       label: `${t('tokenPlanShortBadge')} ${source.short.toFixed(0)}%`,
       color: badgeColorForPercent(source.short),
-      title:
-        state === 'unknown'
-          ? t('tokenPlanQuotaUnknown')
-          : t('tokenPlanShortBadgeHint'),
+      title: t('tokenPlanShortBadgeHint'),
     })
   }
   if (source.long !== null) {
     pills.push({
       label: `${t('tokenPlanLongBadge')} ${source.long.toFixed(0)}%`,
       color: badgeColorForPercent(source.long),
-      title:
-        state === 'unknown'
-          ? t('tokenPlanQuotaUnknown')
-          : t('tokenPlanLongBadgeHint'),
+      title: t('tokenPlanLongBadgeHint'),
     })
   }
   if (state === 'partial') {
