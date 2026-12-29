@@ -11,7 +11,7 @@ function Amount({ value, exact }: { value: string; exact: boolean }) {
   if (!exact && value.startsWith('0.0000')) {
     return (
       <details className="group inline-block font-medium text-foreground">
-        <summary className="cursor-pointer underline decoration-dotted underline-offset-4">
+        <summary className="relative cursor-pointer underline decoration-dotted underline-offset-4">
           <span className="group-open:hidden">
             {'<¥0.01'}
             <span className="sr-only">{t('catalogExact')}</span>
@@ -31,9 +31,11 @@ function Amount({ value, exact }: { value: string; exact: boolean }) {
 export function CatalogPrice({
   model: { rate },
   exact = false,
+  unitInHeader = false,
 }: {
   model: AvailableModel
   exact?: boolean
+  unitInHeader?: boolean
 }) {
   const { t } = useLocale()
   const free = <span className="font-medium">{t('bwFree')}</span>
@@ -43,7 +45,7 @@ export function CatalogPrice({
     const value = decimal(hourly ? rate.per_hour : rate.per_call)
     if (value === '0.00') return free
     return (
-      <div className="whitespace-normal tabular-nums">
+      <div className="whitespace-normal tabular-nums wrap-anywhere">
         <Amount value={value} exact={exact} />
         <span className="text-xs text-muted-foreground">
           {' / '}
@@ -60,27 +62,27 @@ export function CatalogPrice({
   if ([input, output, read, write].every((v) => v === '0.00')) return free
 
   const item = (label: string, value: string) => (
-    <div className="flex items-baseline gap-1">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-1">
       {label} <Amount value={value} exact={exact} />
     </div>
   )
   return (
-    <div className="space-y-1 whitespace-normal text-muted-foreground tabular-nums">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          {item(t('catalogInput'), input)}
-          {item(t('bwOutput'), output)}
-        </div>
-        <span className="text-xs">{t('catalogMillion')}</span>
+    <div className="grid max-w-sm gap-1 whitespace-normal text-muted-foreground tabular-nums wrap-anywhere">
+      {!unitInHeader && <span className="text-xs">{t('catalogMillion')}</span>}
+      <div className="grid grid-cols-2 gap-3">
+        {item(t('catalogInput'), input)}
+        {item(t('bwOutput'), output)}
       </div>
       {(read !== input || write !== input) && (
-        <div className="flex flex-wrap gap-x-3 text-xs">
+        <div className="grid grid-cols-2 gap-3 text-xs">
           {read === write ? (
             item(t('catalogCache'), read)
           ) : (
             <>
               {read !== input && item(t('bwRead'), read)}
-              {write !== input && item(t('bwWrite'), write)}
+              {write !== input && (
+                <div className="col-start-2">{item(t('bwWrite'), write)}</div>
+              )}
             </>
           )}
         </div>

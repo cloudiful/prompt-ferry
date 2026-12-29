@@ -396,7 +396,7 @@ export function RedactionRulesPanel({
             </Button>
           </div>
           <div className="flex min-w-0 flex-wrap items-end gap-2">
-            <label className="grid min-w-40 gap-1 text-xs text-muted-foreground">
+            <label className="grid min-w-40 gap-1 text-xs text-muted-foreground max-sm:basis-full">
               <span>{t('searchRules')}</span>
               <Input
                 className="w-full md:text-sm"

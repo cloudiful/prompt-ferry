@@ -83,9 +83,8 @@ export function ModelNodes({
               label
             )}
             {accounts.counts && (
-              <span className="text-muted-foreground">
-                {' '}
-                · {t('myAccounts')}: {count}
+              <span className="mt-1 block text-xs text-muted-foreground tabular-nums">
+                {t('myAccounts')}: {count}
               </span>
             )}
           </li>

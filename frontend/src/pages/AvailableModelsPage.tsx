@@ -11,7 +11,7 @@ import {
 import { ModelDetails } from '@/components/models/ModelDetails'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { Badge, Button, Input, Select } from '@cloudiful/ui/controls'
+import { Button, Input, Select } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   DataTable,
@@ -41,8 +41,8 @@ function PublicModel({ model }: { model: AvailableModel }) {
   const next = new URLSearchParams(search)
   next.set('model', model.id)
   return (
-    <div className="break-all whitespace-normal font-medium">
-      <div className="flex items-center gap-1">
+    <div className="whitespace-normal font-medium wrap-anywhere">
+      <div className="pf-model-id flex items-center gap-1">
         {search.has('model') ? (
           <strong>{model.id}</strong>
         ) : (
@@ -74,7 +74,7 @@ function Upstream({ model, name }: { model: AvailableModel; name: string }) {
   return name === model.id ? (
     <span className="text-muted-foreground">{t('catalogSameModel')}</span>
   ) : (
-    <span className="break-all whitespace-normal">{name}</span>
+    <span className="whitespace-normal wrap-anywhere">{name}</span>
   )
 }
 
@@ -93,7 +93,7 @@ function Tuning({ model, name }: { model: AvailableModel; name: string }) {
     return <span className="text-muted-foreground">—</span>
   }
   return (
-    <div className="grid gap-1 whitespace-normal">
+    <div className="grid gap-1 text-xs whitespace-normal text-muted-foreground wrap-anywhere">
       {targets.map((target, index) => {
         const effort = target.thinking_effort_override
         const dimensions = target.embedding_dimensions_override
@@ -105,18 +105,18 @@ function Tuning({ model, name }: { model: AvailableModel; name: string }) {
               </span>
             )}
             {effort && (
-              <Badge tone="info">
-                {t('catalogEffort')}: {effort}
-              </Badge>
+              <span>
+                {t('catalogEffort')}:{' '}
+                <span className="text-foreground">{effort}</span>
+              </span>
             )}
             {dimensions != null && (
-              <Badge tone="info">
-                {t('catalogDimensions')}: {dimensions}
-              </Badge>
+              <span>
+                {t('catalogDimensions')}:{' '}
+                <span className="text-foreground">{dimensions}</span>
+              </span>
             )}
-            {!effort && dimensions == null && (
-              <Badge>{t('catalogInherit')}</Badge>
-            )}
+            {!effort && dimensions == null && t('catalogInherit')}
           </div>
         )
       })}
@@ -296,8 +296,18 @@ export function AvailableModelsPage() {
     },
     {
       id: 'price',
-      header: t('bwPrice'),
-      cell: ({ row }) => <Price model={row.original} />,
+      header: () => (
+        <span className="flex flex-wrap items-baseline gap-x-1">
+          {t('bwPrice')}
+          {models.some(
+            ({ rate }) =>
+              rate && rate.mode !== 'per_hour' && rate.mode !== 'per_call',
+          ) && (
+            <span className="text-xs font-normal">{t('catalogMillion')}</span>
+          )}
+        </span>
+      ),
+      cell: ({ row }) => <Price model={row.original} unitInHeader />,
     },
     {
       id: 'nodes',
@@ -365,7 +375,7 @@ export function AvailableModelsPage() {
           <RefreshCw aria-hidden="true" />
         </Button>
       </HeaderActions>
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,30%)] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(9rem,25%)]">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,35%)] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(9rem,22%)]">
         <span className="col-span-2 text-sm font-medium sm:col-auto">
           {t('availableModels')} {query.data?.total}
         </span>
@@ -394,14 +404,14 @@ export function AvailableModelsPage() {
       {error}
       <div className="min-w-0">
         <DataTable
-          className="min-w-[42rem] table-fixed"
+          className="min-w-[60rem] table-fixed"
           headerAttributes={({ id }) => ({
-            className:
-              id === 'price' || id === 'id'
-                ? 'w-1/4'
-                : id === 'nodes'
-                  ? 'w-1/5'
-                  : undefined,
+            className: {
+              id: 'w-[22%]',
+              routes: 'w-[21%]',
+              tuning: 'w-[15%]',
+              price: 'w-[24%]',
+            }[id],
           })}
           cellAttributes={({ column, row }) => ({
             rowSpan:
@@ -417,7 +427,7 @@ export function AvailableModelsPage() {
                 <tr>
                   <th
                     colSpan={columns.length}
-                    className="break-all whitespace-normal text-foreground"
+                    className="h-8 py-1 text-xs whitespace-normal text-foreground wrap-anywhere"
                   >
                     <h2>{headings.get(model)}</h2>
                   </th>
@@ -444,7 +454,7 @@ export function AvailableModelsPage() {
           renderCard={(model) => (
             <>
               {headings.has(model) && (
-                <h2 className="mb-2 break-all font-semibold">
+                <h2 className="mb-2 text-sm font-semibold wrap-anywhere">
                   {headings.get(model)}
                 </h2>
               )}
