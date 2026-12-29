@@ -19,8 +19,7 @@ export type TokenPlanQuotaGroup = {
 }
 
 export type TokenPlanQuotaWindowsProps = {
-  groups: TokenPlanQuotaGroup[]
-  showCached: boolean
+  keyUsage: TokenPlanKeyUsage
   muted?: boolean
   nowMs: number
 }
@@ -137,13 +136,13 @@ export function quotaModelGroups(
 }
 
 export function TokenPlanQuotaWindows({
-  groups,
-  showCached,
+  keyUsage,
   muted = false,
   nowMs,
 }: TokenPlanQuotaWindowsProps) {
   const { locale, t } = useLocale()
   const timeZone = useDisplayTimeZone()
+  const groups = quotaModelGroups(keyUsage, nowMs)
   if (groups.length === 0) return null
 
   return (
@@ -172,16 +171,8 @@ export function TokenPlanQuotaWindows({
                 {group.modelName}
               </h3>
             ) : null}
-            {observation &&
-            ((showCached && observation.stale) ||
-              observation.last_error_code ||
-              retryAt) ? (
+            {observation && (observation.last_error_code || retryAt) ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                {showCached && observation.stale ? (
-                  <span className="text-amber-700 dark:text-amber-300">
-                    {t('quotaCachedObservation')}
-                  </span>
-                ) : null}
                 {observation.last_error_code ? (
                   <span className="break-words text-amber-700 dark:text-amber-300">
                     {t('quotaRefreshFailedCached')}

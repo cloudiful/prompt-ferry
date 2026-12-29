@@ -106,34 +106,30 @@ export function CatalogQuota({
               data-catalog-quota-observation={index}
               key={index}
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {group.stale ? (
-                  <Badge className="w-fit text-amber-700 dark:text-amber-300">
-                    {t('quotaStaleObservation')}
-                  </Badge>
-                ) : null}
-                <span className="break-words text-muted-foreground">
-                  {group.stale
-                    ? group.observedAt
-                      ? formatDateTime(
+              {group.stale || group.observedAt ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  {group.stale ? (
+                    <Badge className="w-fit text-amber-700 dark:text-amber-300">
+                      {t('quotaStaleObservation')}
+                    </Badge>
+                  ) : null}
+                  {group.observedAt ? (
+                    <time
+                      className="break-words text-muted-foreground"
+                      dateTime={group.observedAt}
+                    >
+                      {t('routeReferenceUpdatedAt', {
+                        time: formatDateTime(
                           group.observedAt,
                           locale,
                           undefined,
                           timeZone,
-                        )
-                      : t('tokenPlanUsageUnknown')
-                    : `${t('quotaCachedObservation')}: ${
-                        group.observedAt
-                          ? formatDateTime(
-                              group.observedAt,
-                              locale,
-                              undefined,
-                              timeZone,
-                            )
-                          : t('tokenPlanUsageUnknown')
-                      }`}
-                </span>
-              </div>
+                        ),
+                      })}
+                    </time>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="grid min-w-0 gap-3">
                 {group.rows.map((row, rowIndex) => (
                   <TokenPlanQuotaWindowRow

@@ -9,7 +9,6 @@ import { KeyQuotaObservationHistory } from '@/components/endpoints/KeyQuotaObser
 import { TokenPlanKeyQuotaStatus } from '@/components/endpoints/TokenPlanKeyQuotaStatus'
 import { TokenPlanQuotaWindowRow } from '@/components/endpoints/TokenPlanQuotaWindowRow'
 import {
-  quotaModelGroups,
   quotaWindowLabel,
   TokenPlanQuotaWindows,
 } from '@/components/endpoints/TokenPlanQuotaWindows'
@@ -211,19 +210,10 @@ export function TokenPlanUsageDialog({
               )
             ) : (
               <>
-                {snapshot.state === 'stale' ? (
-                  <Badge className="w-fit text-amber-700 dark:text-amber-300">
-                    {t('quotaCachedObservation')}
-                  </Badge>
-                ) : null}
                 {usage.keys.map((key) => {
                   const status = quotaStatusForKey(key, snapshot.state, nowMs)
                   const muted = isMutedQuotaStatus(status)
                   const facts = factRows(key, nowMs)
-                  const groups = key.ok ? quotaModelGroups(key, nowMs) : []
-                  const cached =
-                    groups.length > 0 &&
-                    groups.every((group) => group.observation?.stale)
                   const deepseekAmounts = deepseekBalanceAmounts(
                     key.deepseek_balance,
                   )
@@ -245,11 +235,6 @@ export function TokenPlanUsageDialog({
                             {key.key_label}
                           </span>
                           <TokenPlanKeyQuotaStatus status={status} />
-                          {cached && snapshot.state !== 'stale' ? (
-                            <span className="text-amber-700 dark:text-amber-300">
-                              {t('quotaCachedObservation')}
-                            </span>
-                          ) : null}
                           {key.openrouter_balance?.is_free_tier ? (
                             <Badge title={t('tokenPlanFreeTierHint')}>
                               {t('tokenPlanFreeTier')}
@@ -430,8 +415,7 @@ export function TokenPlanUsageDialog({
                               />
                             ))}
                             <TokenPlanQuotaWindows
-                              groups={groups}
-                              showCached={!cached}
+                              keyUsage={key}
                               muted={muted}
                               nowMs={nowMs}
                             />

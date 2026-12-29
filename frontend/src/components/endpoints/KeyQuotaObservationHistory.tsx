@@ -90,19 +90,6 @@ function uniqueObservations(
   })
 }
 
-function sourceLabel(source: string, t: TranslateFn): string {
-  switch (source) {
-    case 'manual':
-      return t('quotaSourceManual')
-    case 'request':
-      return t('quotaSourceRequest')
-    case 'periodic':
-      return t('quotaSourcePeriodic')
-    default:
-      return t('quotaSourceUnknown')
-  }
-}
-
 function rangeLabel(range: QuotaTrendRange, t: TranslateFn): string {
   return t(
     range === '24h'
@@ -531,12 +518,6 @@ export function KeyQuotaObservationHistory({
                           </time>
                           <span className="break-words text-muted-foreground">
                             {item.key_label}
-                          </span>
-                          <span className="rounded-full border px-2 py-0.5 text-muted-foreground">
-                            {sourceLabel(
-                              item.source,
-                              t as unknown as TranslateFn,
-                            )}
                           </span>
                           {item.limit_reached ? (
                             <span className="text-amber-700 dark:text-amber-300">
