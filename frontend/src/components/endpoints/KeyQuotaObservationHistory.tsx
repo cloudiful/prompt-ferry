@@ -7,17 +7,9 @@ import {
   useState,
 } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { ChevronRight, LoaderCircle } from 'lucide-react'
-import { Button as LocalButton } from '@/components/ui/button'
-import { Button } from '@cloudiful/ui/controls'
+import { Button, Select } from '@cloudiful/ui/controls'
+import { EmptyState, ErrorState, LoadingState } from '@cloudiful/ui/feedback'
 import { MultiSelect } from '@/components/ui/multi-select'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { TokenPlanQuotaWindowRow } from '@/components/endpoints/TokenPlanQuotaWindowRow'
 import { quotaWindowLabel } from '@/components/endpoints/TokenPlanQuotaWindows'
 import { toCanonicalQuotaRows } from '@/composables/useCanonicalQuotaWindows'
@@ -150,7 +142,6 @@ export function KeyQuotaObservationHistory({
     () => quotaTrendKindLabels(t as unknown as (key: string) => string),
     [t],
   )
-  const [expanded, setExpanded] = useState(false)
   const [mode, setMode] = useState<'chart' | 'list'>('chart')
   const [range, setRange] = useState<QuotaTrendRange>('24h')
   const [selection, setSelection] = useState<HistorySelection>(() => ({
@@ -188,8 +179,6 @@ export function KeyQuotaObservationHistory({
     label: kindLabels[kind],
   }))
 
-  const chartActive = expanded && mode === 'chart'
-  const listActive = expanded && mode === 'list'
   const keyIds = useMemo(() => (keyKey ? keyKey.split(',') : []), [keyKey])
   const kinds = useMemo(
     () => (kindKey ? (kindKey.split(',') as CanonicalQuotaWindowKind[]) : []),
@@ -216,7 +205,7 @@ export function KeyQuotaObservationHistory({
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor ?? null,
-    enabled: Boolean(endpointId) && listActive,
+    enabled: Boolean(endpointId) && mode === 'list',
   })
 
   const items = useMemo(
@@ -243,7 +232,7 @@ export function KeyQuotaObservationHistory({
         ...trendKindFilter,
       },
     }),
-    enabled: Boolean(endpointId) && chartActive,
+    enabled: Boolean(endpointId) && mode === 'chart',
   })
   const trend: QuotaKeyObservationTrendResponse | null = trendQuery.data ?? null
   const trendLoading = trendQuery.isFetching && !trendQuery.data
@@ -340,243 +329,212 @@ export function KeyQuotaObservationHistory({
   }
 
   return (
-    <details
-      className="group/history min-w-0"
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
-      open={expanded}
+    <section
+      aria-label={t('quotaObservationHistory')}
+      className="grid min-w-0 gap-2 py-2"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px] @[30rem]:justify-start [&::-webkit-details-marker]:hidden">
-        {t('quotaObservationHistory')}
-        <ChevronRight
-          aria-hidden
-          className="size-4 shrink-0 group-open/history:rotate-90 @[30rem]:order-first"
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div
+          aria-label={t('quotaObservationModeLabel')}
+          className="inline-flex gap-1"
+          role="group"
+        >
+          <Button
+            className="text-sm"
+            aria-pressed={mode === 'chart'}
+            onClick={() => setMode('chart')}
+            type="button"
+            variant={mode === 'chart' ? 'secondary' : 'ghost'}
+          >
+            {t('quotaObservationModeChart')}
+          </Button>
+          <Button
+            className="text-sm"
+            aria-pressed={mode === 'list'}
+            onClick={() => setMode('list')}
+            type="button"
+            variant={mode === 'list' ? 'secondary' : 'ghost'}
+          >
+            {t('quotaObservationModeList')}
+          </Button>
+        </div>
+        <MultiSelect
+          allLabel={t('quotaObservationAllKeys')}
+          className="min-w-32 flex-1"
+          label={t('quotaObservationKeyLabel')}
+          limitLabel={t('quotaObservationKeyLimit', {
+            count: KEY_SELECTION_MAX,
+          })}
+          maxSelected={KEY_SELECTION_MAX}
+          onChange={selectKeys}
+          options={keySelectOptions}
+          selected={activeKeyIds}
+          summary={selectionSummary(
+            activeKeyIds,
+            keySelectOptions,
+            t('quotaObservationAllKeys'),
+            t('quotaObservationSelectedCount', {
+              count: activeKeyIds.length,
+            }),
+          )}
         />
-      </summary>
-      {expanded ? (
-        <div className="grid min-w-0 gap-3 pt-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <div
-              aria-label={t('quotaObservationModeLabel')}
-              className="inline-flex gap-1"
-              role="group"
-            >
-              <Button
-                className="text-sm"
-                aria-pressed={mode === 'chart'}
-                onClick={() => setMode('chart')}
-                type="button"
-                variant={mode === 'chart' ? 'secondary' : 'ghost'}
-              >
-                {t('quotaObservationModeChart')}
-              </Button>
-              <Button
-                className="text-sm"
-                aria-pressed={mode === 'list'}
-                onClick={() => setMode('list')}
-                type="button"
-                variant={mode === 'list' ? 'secondary' : 'ghost'}
-              >
-                {t('quotaObservationModeList')}
-              </Button>
-            </div>
-            <MultiSelect
-              allLabel={t('quotaObservationAllKeys')}
-              className="min-w-32 flex-1"
-              label={t('quotaObservationKeyLabel')}
-              limitLabel={t('quotaObservationKeyLimit', {
-                count: KEY_SELECTION_MAX,
-              })}
-              maxSelected={KEY_SELECTION_MAX}
-              onChange={selectKeys}
-              options={keySelectOptions}
-              selected={activeKeyIds}
-              summary={selectionSummary(
-                activeKeyIds,
-                keySelectOptions,
-                t('quotaObservationAllKeys'),
-                t('quotaObservationSelectedCount', {
-                  count: activeKeyIds.length,
-                }),
-              )}
-            />
-            <MultiSelect
-              allLabel={t('quotaObservationAllKinds')}
-              className="min-w-32 flex-1"
-              label={t('quotaObservationKindLabel')}
-              onChange={selectKinds}
-              options={kindSelectOptions}
-              selected={activeKinds}
-              summary={selectionSummary(
-                activeKinds,
-                kindSelectOptions,
-                t('quotaObservationAllKinds'),
-                t('quotaObservationSelectedCount', {
-                  count: activeKinds.length,
-                }),
-              )}
-            />
-            {mode === 'chart' ? (
-              <Select
-                onValueChange={(value) => setRange(value as QuotaTrendRange)}
-                value={range}
-              >
-                <SelectTrigger
-                  aria-label={t('quotaObservationRangeLabel')}
-                  className="min-w-32 flex-1"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TREND_RANGES.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {rangeLabel(option, t as unknown as TranslateFn)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-          </div>
+        <MultiSelect
+          allLabel={t('quotaObservationAllKinds')}
+          className="min-w-32 flex-1"
+          label={t('quotaObservationKindLabel')}
+          onChange={selectKinds}
+          options={kindSelectOptions}
+          selected={activeKinds}
+          summary={selectionSummary(
+            activeKinds,
+            kindSelectOptions,
+            t('quotaObservationAllKinds'),
+            t('quotaObservationSelectedCount', {
+              count: activeKinds.length,
+            }),
+          )}
+        />
+        {mode === 'chart' ? (
+          <Select
+            aria-label={t('quotaObservationRangeLabel')}
+            className="min-w-32 flex-1 text-sm"
+            onChange={(event) =>
+              setRange(event.target.value as QuotaTrendRange)
+            }
+            value={range}
+          >
+            {TREND_RANGES.map((option) => (
+              <option key={option} value={option}>
+                {rangeLabel(option, t as unknown as TranslateFn)}
+              </option>
+            ))}
+          </Select>
+        ) : null}
+      </div>
 
-          {mode === 'chart' ? (
-            <Suspense
-              fallback={
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <LoaderCircle
-                    aria-hidden="true"
-                    className="size-4 animate-spin"
-                  />
-                  <span>{t('quotaTrendLoading')}</span>
-                </div>
+      {mode === 'chart' ? (
+        <Suspense
+          fallback={
+            <LoadingState density="compact">
+              {t('quotaTrendLoading')}
+            </LoadingState>
+          }
+        >
+          <KeyQuotaObservationChart
+            failed={trendFailed}
+            loading={trendLoading}
+            onRetry={() => void trendQuery.refetch()}
+            range={range}
+            trend={trend}
+          />
+        </Suspense>
+      ) : listLoading ? (
+        <LoadingState density="compact">
+          {t('quotaHistoryLoading')}
+        </LoadingState>
+      ) : (
+        <>
+          {listFailed ? (
+            <ErrorState
+              density="compact"
+              action={
+                <Button onClick={retryList} variant="outline">
+                  {t('quotaHistoryRetry')}
+                </Button>
               }
             >
-              <KeyQuotaObservationChart
-                failed={trendFailed}
-                loading={trendLoading}
-                onRetry={() => void trendQuery.refetch()}
-                range={range}
-                trend={trend}
-              />
-            </Suspense>
-          ) : listLoading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircle
-                aria-hidden="true"
-                className="size-4 animate-spin"
-              />
-              <span>{t('quotaHistoryLoading')}</span>
-            </div>
-          ) : (
-            <>
-              {listFailed ? (
-                <p className="text-sm text-destructive">
-                  {t('quotaHistoryError')}{' '}
-                  <LocalButton
-                    onClick={retryList}
-                    size="sm"
-                    type="button"
-                    variant="link"
+              {t('quotaHistoryError')}
+            </ErrorState>
+          ) : null}
+          {listLoaded && items.length === 0 && !listFailed ? (
+            <EmptyState density="compact">
+              {t('quotaHistoryEmpty', { days: retentionDays })}
+            </EmptyState>
+          ) : null}
+          {listLoaded &&
+          items.length > 0 &&
+          visibleItems.length === 0 &&
+          !listFailed ? (
+            <EmptyState density="compact">
+              {t('quotaHistoryFilteredEmpty')}
+            </EmptyState>
+          ) : null}
+          {visibleItems.length > 0 ? (
+            <div className="grid min-w-0 gap-2">
+              {visibleItems.map((item) => {
+                const observedAt = Date.parse(item.observed_at)
+                const observedMs = Number.isFinite(observedAt)
+                  ? observedAt
+                  : Date.now()
+                const rows = rowsFor(item)
+                return (
+                  <article
+                    className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2"
+                    data-quota-observation-id={item.observation_id}
+                    key={item.observation_id}
                   >
-                    {t('quotaHistoryRetry')}
-                  </LocalButton>
-                </p>
-              ) : null}
-              {listLoaded && items.length === 0 && !listFailed ? (
-                <p className="text-sm text-muted-foreground">
-                  {t('quotaHistoryEmpty', { days: retentionDays })}
-                </p>
-              ) : null}
-              {listLoaded &&
-              items.length > 0 &&
-              visibleItems.length === 0 &&
-              !listFailed ? (
-                <p className="text-sm text-muted-foreground">
-                  {t('quotaHistoryFilteredEmpty')}
-                </p>
-              ) : null}
-              {visibleItems.length > 0 ? (
-                <div className="grid min-w-0 gap-2">
-                  {visibleItems.map((item) => {
-                    const observedAt = Date.parse(item.observed_at)
-                    const observedMs = Number.isFinite(observedAt)
-                      ? observedAt
-                      : Date.now()
-                    const rows = rowsFor(item)
-                    return (
-                      <article
-                        className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2"
-                        data-quota-observation-id={item.observation_id}
-                        key={item.observation_id}
-                      >
-                        <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                          <time className="font-medium">
-                            {formatDateTime(
-                              item.observed_at,
-                              locale,
-                              { dateStyle: 'medium', timeStyle: 'short' },
-                              timeZone.effective,
-                            )}
-                          </time>
-                          <span className="break-words text-muted-foreground">
-                            {item.key_label}
-                          </span>
-                          {item.limit_reached ? (
-                            <span className="text-amber-700 dark:text-amber-300">
-                              {t('quotaHistoryLimitReached')}
-                            </span>
-                          ) : null}
-                          {!item.ok && item.error_code ? (
-                            <span className="break-words text-amber-700 dark:text-amber-300">
-                              {item.error_code}
-                            </span>
-                          ) : null}
-                        </header>
-                        {rows.length > 0 ? (
-                          <div className="grid min-w-0 flex-[1_1_18rem] gap-2">
-                            {rows.map((row) => (
-                              <TokenPlanQuotaWindowRow
-                                key={`${row.sourceId}:${row.sourceModel ?? ''}`}
-                                label={quotaWindowLabel(
-                                  row,
-                                  t as unknown as TranslateFn,
-                                )}
-                                modelName={row.sourceModel}
-                                nowMs={observedMs}
-                                row={row}
-                                showModelName
-                              />
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-sm text-muted-foreground">
-                            {t('quotaHistoryNoWindowDetails')}
-                          </span>
+                    <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <time className="font-medium">
+                        {formatDateTime(
+                          item.observed_at,
+                          locale,
+                          { dateStyle: 'medium', timeStyle: 'short' },
+                          timeZone.effective,
                         )}
-                      </article>
-                    )
-                  })}
-                </div>
-              ) : null}
-              {nextCursor ? (
-                <Button
-                  className="text-sm"
-                  disabled={listLoadingMore}
-                  onClick={() => void loadListMore()}
-                  type="button"
-                  variant="outline"
-                >
-                  {listLoadingMore ? (
-                    <LoaderCircle
-                      aria-hidden="true"
-                      className="size-4 animate-spin"
-                    />
-                  ) : null}
-                  {t('quotaHistoryLoadMore')}
-                </Button>
-              ) : null}
-            </>
-          )}
-        </div>
-      ) : null}
-    </details>
+                      </time>
+                      <span className="break-words text-muted-foreground">
+                        {item.key_label}
+                      </span>
+                      {item.limit_reached ? (
+                        <span className="text-amber-700 dark:text-amber-300">
+                          {t('quotaHistoryLimitReached')}
+                        </span>
+                      ) : null}
+                      {!item.ok && item.error_code ? (
+                        <span className="break-words text-amber-700 dark:text-amber-300">
+                          {item.error_code}
+                        </span>
+                      ) : null}
+                    </header>
+                    {rows.length > 0 ? (
+                      <div className="grid min-w-0 flex-[1_1_18rem] gap-2">
+                        {rows.map((row) => (
+                          <TokenPlanQuotaWindowRow
+                            key={`${row.sourceId}:${row.sourceModel ?? ''}`}
+                            label={quotaWindowLabel(
+                              row,
+                              t as unknown as TranslateFn,
+                            )}
+                            modelName={row.sourceModel}
+                            nowMs={observedMs}
+                            row={row}
+                            showModelName
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">
+                        {t('quotaHistoryNoWindowDetails')}
+                      </span>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          ) : null}
+          {nextCursor ? (
+            <Button
+              className="text-sm"
+              loading={listLoadingMore}
+              onClick={() => void loadListMore()}
+              type="button"
+              variant="outline"
+            >
+              {t('quotaHistoryLoadMore')}
+            </Button>
+          ) : null}
+        </>
+      )}
+    </section>
   )
 }

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight } from 'lucide-react'
 import { LoadingState, EmptyState, ErrorState } from '@cloudiful/ui/feedback'
 import { Badge } from '@cloudiful/ui/controls'
 import { DialogFrame } from '@cloudiful/ui/overlay'
@@ -220,38 +219,31 @@ export function TokenPlanUsageDialog({
                   )
                   const deepseekEntries = key.deepseek_balance?.balances ?? []
                   return (
-                    <details
-                      className="group/key min-w-0 py-2 @[30rem]:open:flex @[30rem]:items-center @[30rem]:gap-4 [&::details-content]:min-w-0 [&::details-content]:flex-1"
+                    <section
+                      className="grid min-w-0 items-center gap-y-1 py-2 @[30rem]:grid-cols-[fit-content(33%)_minmax(0,1fr)] @[30rem]:gap-x-4"
                       data-quota-key={key.key_id}
                       data-quota-muted={muted ? 'true' : 'false'}
                       key={key.key_id}
-                      open
                     >
-                      <summary className="flex min-h-7 min-w-0 cursor-pointer list-none items-center justify-between gap-2 focus-visible:outline-offset-[-2px] @[30rem]:justify-start @[30rem]:group-open/key:max-w-1/3 [&::-webkit-details-marker]:hidden">
-                        <span className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span
-                            className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground"
-                            title={key.key_label}
-                          >
-                            {key.key_label}
-                          </span>
-                          <TokenPlanKeyQuotaStatus
-                            status={status}
-                            hasModelError={key.model_remains.some(
-                              (model) => model.observation?.last_error_code,
-                            )}
-                          />
-                          {key.openrouter_balance?.is_free_tier ? (
-                            <Badge title={t('tokenPlanFreeTierHint')}>
-                              {t('tokenPlanFreeTier')}
-                            </Badge>
-                          ) : null}
+                      <h3 className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span
+                          className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground"
+                          title={key.key_label}
+                        >
+                          {key.key_label}
                         </span>
-                        <ChevronRight
-                          aria-hidden
-                          className="size-4 shrink-0 text-muted-foreground group-open/key:rotate-90 @[30rem]:order-first"
+                        <TokenPlanKeyQuotaStatus
+                          status={status}
+                          hasModelError={key.model_remains.some(
+                            (model) => model.observation?.last_error_code,
+                          )}
                         />
-                      </summary>
+                        {key.openrouter_balance?.is_free_tier ? (
+                          <Badge title={t('tokenPlanFreeTierHint')}>
+                            {t('tokenPlanFreeTier')}
+                          </Badge>
+                        ) : null}
+                      </h3>
                       <div
                         className={
                           muted
@@ -428,7 +420,7 @@ export function TokenPlanUsageDialog({
                           </>
                         )}
                       </div>
-                    </details>
+                    </section>
                   )
                 })}
                 {usage.keys.length === 0 ? (
