@@ -131,11 +131,30 @@ pub struct ModelRate {
     pub(in crate::worker_admin) cache_write: Option<String>,
 }
 
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AvailableModelsQuery {
+    pub first: Option<i64>,
+    pub rows: Option<i64>,
+    pub model_id: Option<String>,
+    pub keyword: Option<String>,
+    pub provider: Option<db::EndpointProvider>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AvailableModel {
     pub id: String,
     pub name: String,
     pub upstream_models: Vec<String>,
+    pub winning_route_id: Option<Uuid>,
+    pub model_pattern: Option<String>,
+    pub endpoint_ids: Vec<Uuid>,
+    pub context_length: Option<u32>,
+    pub max_completion_tokens: Option<u32>,
+    pub input_modalities: Option<Vec<String>>,
+    pub output_modalities: Option<Vec<String>>,
+    pub tools: Option<bool>,
+    pub reasoning: Option<bool>,
     pub display_group: Option<String>,
     pub tuning: Vec<AvailableModelTuning>,
     pub rate: Option<ModelRate>,

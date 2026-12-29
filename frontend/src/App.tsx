@@ -33,6 +33,26 @@ import { LocaleProvider } from '@/lib/i18n'
 import { NotifierProvider } from '@/lib/notifier'
 import { QueryClientProvider } from '@tanstack/react-query'
 
+function Models() {
+  const { pathname, search, hash } = useLocation()
+  const params = new URLSearchParams(search)
+  if (pathname !== '/models') {
+    if (pathname.toLowerCase().startsWith('/endpoints/routes'))
+      params.set('view', 'routes')
+    return (
+      <Navigate
+        replace
+        to={{ pathname: '/models', search: params.toString(), hash }}
+      />
+    )
+  }
+  return params.get('view') === 'routes' ? (
+    <ModelRoutesPage />
+  ) : (
+    <AvailableModelsPage />
+  )
+}
+
 function LegacyPools() {
   const { search, hash } = useLocation()
   return (
@@ -45,7 +65,7 @@ function AppRouteElement({ route }: { route: AppRoute }) {
     case 'R-API-KEYS':
       return <ApiKeysPage />
     case 'R-AVAILABLE-MODELS':
-      return <AvailableModelsPage />
+      return <Models />
     case 'R-WALLET':
       return <WalletPage />
     case 'R-BILLING':
@@ -62,8 +82,6 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       )
     case 'R-ENDPOINTS-UPSTREAMS':
       return <EndpointsPage />
-    case 'R-ENDPOINTS-ROUTES':
-      return <ModelRoutesPage />
     case 'R-MCP':
       return <McpPage />
     case 'R-SECURITY':
@@ -153,6 +171,8 @@ export default function App() {
                       </AdminGuard>
                     }
                   />
+                  <Route path="/available-models" element={<Models />} />
+                  <Route path="/endpoints/routes" element={<Models />} />
                   <Route path="/endpoints/accounts" element={<LegacyPools />} />
                   <Route
                     path="/endpoints/account-pools"
