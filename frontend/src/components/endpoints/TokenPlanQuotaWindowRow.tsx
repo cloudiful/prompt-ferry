@@ -100,8 +100,8 @@ export function TokenPlanQuotaWindowRow({
       data-quota-muted={muted ? 'true' : 'false'}
       data-quota-row={row.sourceId}
     >
-      <div className="grid min-w-0 gap-2">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span
             className={
               muted
@@ -124,19 +124,16 @@ export function TokenPlanQuotaWindowRow({
               {quantitySuffix ?? ''}
             </span>
           ) : null}
-          {resetLabel && (
-            <span className="ml-auto text-muted-foreground">{resetLabel}</span>
-          )}
         </div>
         {percentage === null ? (
-          <div className="h-1.5 rounded-full border border-dashed" />
+          <div className="h-1.5 min-w-12 flex-1 rounded-full border border-dashed" />
         ) : (
           <div
             aria-label={`${accessibleLabel} · ${t('quotaRemainingPercent')}`}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={percentage}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            className="order-last h-1.5 basis-full overflow-hidden rounded-full bg-muted @[18rem]:order-none @[18rem]:min-w-12 @[18rem]:flex-1"
             role="progressbar"
           >
             <div
@@ -152,6 +149,9 @@ export function TokenPlanQuotaWindowRow({
               }}
             />
           </div>
+        )}
+        {resetLabel && (
+          <span className="ml-auto text-muted-foreground">{resetLabel}</span>
         )}
       </div>
     </div>

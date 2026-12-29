@@ -178,6 +178,7 @@ export function TokenPlanUsageDialog({
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogFrame
+          className="gap-1 px-4 py-2 [&_.cfui-frame-header]:items-center"
           closeLabel={t('close')}
           onClose={() => onOpenChange(false)}
           title={
@@ -192,7 +193,7 @@ export function TokenPlanUsageDialog({
           }
         >
           <div
-            className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] divide-y overflow-y-auto overscroll-contain text-xs"
+            className="@container grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] divide-y overflow-y-auto overscroll-contain text-xs"
             data-quota-dialog={endpointId}
             data-quota-provider={provider}
           >
@@ -220,16 +221,16 @@ export function TokenPlanUsageDialog({
                   const deepseekEntries = key.deepseek_balance?.balances ?? []
                   return (
                     <details
-                      className="group/key min-w-0"
+                      className="group/key min-w-0 py-2 @[30rem]:open:flex @[30rem]:items-center @[30rem]:gap-4 [&::details-content]:min-w-0 [&::details-content]:flex-1"
                       data-quota-key={key.key_id}
                       data-quota-muted={muted ? 'true' : 'false'}
                       key={key.key_id}
                       open
                     >
-                      <summary className="flex min-w-0 cursor-pointer list-none items-center justify-between gap-2 py-2 focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
+                      <summary className="flex min-h-7 min-w-0 cursor-pointer list-none items-center justify-between gap-2 focus-visible:outline-offset-[-2px] @[30rem]:justify-start @[30rem]:group-open/key:max-w-1/3 [&::-webkit-details-marker]:hidden">
                         <span className="flex min-w-0 flex-wrap items-center gap-2">
                           <span
-                            className="min-w-0 break-all text-sm font-semibold text-foreground"
+                            className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground"
                             title={key.key_label}
                           >
                             {key.key_label}
@@ -248,14 +249,14 @@ export function TokenPlanUsageDialog({
                         </span>
                         <ChevronRight
                           aria-hidden
-                          className="size-4 shrink-0 text-muted-foreground group-open/key:rotate-90"
+                          className="size-4 shrink-0 text-muted-foreground group-open/key:rotate-90 @[30rem]:order-first"
                         />
                       </summary>
                       <div
                         className={
                           muted
-                            ? 'grid min-w-0 gap-3 pb-4 text-muted-foreground'
-                            : 'grid min-w-0 gap-3 pb-4'
+                            ? 'grid min-w-0 gap-2 text-muted-foreground'
+                            : 'grid min-w-0 gap-2'
                         }
                       >
                         {!key.ok ? (

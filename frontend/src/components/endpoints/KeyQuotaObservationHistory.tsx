@@ -345,11 +345,11 @@ export function KeyQuotaObservationHistory({
       onToggle={(event) => setExpanded(event.currentTarget.open)}
       open={expanded}
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px] @[30rem]:justify-start [&::-webkit-details-marker]:hidden">
         {t('quotaObservationHistory')}
         <ChevronRight
           aria-hidden
-          className="size-4 shrink-0 group-open/history:rotate-90"
+          className="size-4 shrink-0 group-open/history:rotate-90 @[30rem]:order-first"
         />
       </summary>
       {expanded ? (
@@ -381,7 +381,7 @@ export function KeyQuotaObservationHistory({
             </div>
             <MultiSelect
               allLabel={t('quotaObservationAllKeys')}
-              className="min-w-40 flex-1"
+              className="min-w-32 flex-1"
               label={t('quotaObservationKeyLabel')}
               limitLabel={t('quotaObservationKeyLimit', {
                 count: KEY_SELECTION_MAX,
@@ -401,7 +401,7 @@ export function KeyQuotaObservationHistory({
             />
             <MultiSelect
               allLabel={t('quotaObservationAllKinds')}
-              className="min-w-40"
+              className="min-w-32 flex-1"
               label={t('quotaObservationKindLabel')}
               onChange={selectKinds}
               options={kindSelectOptions}
@@ -422,7 +422,7 @@ export function KeyQuotaObservationHistory({
               >
                 <SelectTrigger
                   aria-label={t('quotaObservationRangeLabel')}
-                  className="w-40"
+                  className="min-w-32 flex-1"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -503,7 +503,7 @@ export function KeyQuotaObservationHistory({
                     const rows = rowsFor(item)
                     return (
                       <article
-                        className="grid min-w-0 gap-2 rounded-md border p-3"
+                        className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-3 py-2"
                         data-quota-observation-id={item.observation_id}
                         key={item.observation_id}
                       >
@@ -531,7 +531,7 @@ export function KeyQuotaObservationHistory({
                           ) : null}
                         </header>
                         {rows.length > 0 ? (
-                          <div className="grid min-w-0 gap-2">
+                          <div className="grid min-w-0 flex-[1_1_18rem] gap-2">
                             {rows.map((row) => (
                               <TokenPlanQuotaWindowRow
                                 key={`${row.sourceId}:${row.sourceModel ?? ''}`}

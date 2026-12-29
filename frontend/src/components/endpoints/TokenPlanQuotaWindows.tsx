@@ -193,7 +193,7 @@ export function TokenPlanQuotaWindows({
               </div>
             ) : null}
             {group.rows.length > 0 ? (
-              <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+              <div className="grid min-w-0 gap-2">
                 {group.rows.map((row) => (
                   <TokenPlanQuotaWindowRow
                     key={row.sourceId}
