@@ -25,7 +25,7 @@ export function TokenPlanKeyQuotaStatus({
             ? t('tokenPlanRateLimited')
             : state === 'upstream_unavailable'
               ? t('tokenPlanUpstreamUnavailable')
-              : t('tokenPlanQuotaUnknown')
+              : t('quotaTextUnknown')
   const cooldownUntil = status?.cooldown_until
   const hints = [t('tokenPlanDefaultTextScope')]
   if (status?.refresh_failed) hints.push(t('quotaRefreshFailedCached'))

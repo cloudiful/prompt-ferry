@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { LoaderCircle } from 'lucide-react'
+import { ChevronRight, LoaderCircle } from 'lucide-react'
 import { Button as LocalButton } from '@/components/ui/button'
 import { Button } from '@cloudiful/ui/controls'
 import { MultiSelect } from '@/components/ui/multi-select'
@@ -354,15 +354,19 @@ export function KeyQuotaObservationHistory({
 
   return (
     <details
-      className="min-w-0 rounded-md border"
+      className="group/history min-w-0"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
       open={expanded}
     >
-      <summary className="cursor-pointer list-none px-3 py-2 font-medium [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px] [&::-webkit-details-marker]:hidden">
         {t('quotaObservationHistory')}
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 group-open/history:rotate-90"
+        />
       </summary>
       {expanded ? (
-        <div className="grid min-w-0 gap-3 border-t p-3">
+        <div className="grid min-w-0 gap-3 pt-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div
               aria-label={t('quotaObservationModeLabel')}
