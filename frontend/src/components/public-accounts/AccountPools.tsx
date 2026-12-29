@@ -37,7 +37,6 @@ type Props = {
   busy: boolean
   incomplete: boolean
   nodeSettings?: ReactNode
-  income: ReactNode
   toggle: (endpoint: PublicAccountEndpoint) => ReactNode
   add: ReactNode
   pendingFor: (account: PublicAccount) => boolean
@@ -60,7 +59,6 @@ export function AccountPools({
   busy,
   incomplete,
   nodeSettings,
-  income,
   toggle,
   add,
   pendingFor,
@@ -168,28 +166,23 @@ export function AccountPools({
     const others = [...mine].filter(([id]) => !visible.has(id))
     return (
       <>
-        {(income || (!table.loading && others.length > 0)) && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            {!table.loading && others.length > 0 && (
-              <Select
-                data-other-nodes
-                className="min-w-0 max-w-full"
-                aria-label={t('otherOwnedNodes')}
-                value=""
-                onChange={(event) => openNode(event.target.value, true)}
-              >
-                <option value="" disabled>
-                  {t('otherOwnedNodes')}
-                </option>
-                {others.map(([id, rows]) => (
-                  <option key={id} value={id}>
-                    {rows[0].endpoint_name}
-                  </option>
-                ))}
-              </Select>
-            )}
-            {income}
-          </div>
+        {!table.loading && others.length > 0 && (
+          <Select
+            data-other-nodes
+            className="min-w-0 max-w-full"
+            aria-label={t('otherOwnedNodes')}
+            value=""
+            onChange={(event) => openNode(event.target.value, true)}
+          >
+            <option value="" disabled>
+              {t('otherOwnedNodes')}
+            </option>
+            {others.map(([id, rows]) => (
+              <option key={id} value={id}>
+                {rows[0].endpoint_name}
+              </option>
+            ))}
+          </Select>
         )}
         <EndpointsTable
           {...table}

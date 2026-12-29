@@ -15,6 +15,7 @@ import {
   type WalletLine,
 } from '@/generated/admin-api'
 import {
+  myPublicAccountsOptions,
   myWalletQueryKey,
   userWalletQueryKey,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
@@ -23,10 +24,36 @@ import { useSessionStore } from '@/lib/session'
 import { walletMoney } from './money'
 import { Adjustment } from './Adjustment'
 import { Details } from './Details'
+import { Earnings } from './Earnings'
 import { Loading, Pager, pageSize, Retry, Timestamp } from './Shared'
 
-function Summary({ data: d }: { data: WalletView }) {
+function Summary({
+  data: d,
+  personal,
+}: {
+  data: WalletView
+  personal: boolean
+}) {
   const { t } = useLocale()
+  const epoch = useSessionStore((s) => s.epoch)
+  const options = myPublicAccountsOptions()
+  const income = useQuery({
+    ...options,
+    queryKey: [{ ...options.queryKey[0], tags: [`session:${epoch}`] }],
+    enabled: personal,
+    select: ({ earnings, accounts }) => ({
+      earnings,
+      includesDeleted:
+        earnings &&
+        accounts.every((account) => account.earnings) &&
+        earnings.count >
+          accounts.reduce(
+            (sum, account) => sum + (account.earnings?.count ?? 0),
+            0,
+          ),
+    }),
+  })
+  const earnings = personal && income.data?.earnings
   return (
     <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 tabular-nums sm:p-5">
       <div className="grid gap-4 sm:grid-cols-2 sm:items-center">
@@ -56,14 +83,39 @@ function Summary({ data: d }: { data: WalletView }) {
           ))}
         </dl>
       </div>
+      {personal && (
+        <section className="grid gap-3 border-t pt-3 text-sm">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h2 className="font-medium">{t('contributionIncome')}</h2>
+            {income.data?.includesDeleted && (
+              <span className="text-xs text-muted-foreground">
+                {t('poolIncludesDeleted')}
+              </span>
+            )}
+          </div>
+          {income.isPending && <span role="status">{t('loading')}</span>}
+          {income.isError && <Retry retry={income.refetch} />}
+          {earnings ? (
+            <Earnings data={earnings} />
+          ) : (
+            income.isSuccess && (
+              <span className="text-muted-foreground">{t('noData')}</span>
+            )
+          )}
+        </section>
+      )}
       <details className="border-t pt-3 text-sm">
         <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
           {t('bwTotals')}
         </summary>
-        <dl className="mt-3 grid gap-2 sm:grid-cols-4">
+        <dl
+          className={`mt-3 grid gap-2 ${earnings ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}
+        >
           {[
             [t('bwCredit'), d.credits],
-            [t('contributionIncome'), d.contribution_income],
+            ...(earnings
+              ? []
+              : [[t('contributionIncome'), d.contribution_income]]),
             [t('bwDebit'), d.manual_debits],
             [t('bwAll'), d.consumption],
           ].map(([label, value]) => (
@@ -214,7 +266,7 @@ export function Statement({ id }: { id?: number }) {
       {q.isError && <Retry retry={q.refetch} />}
       {data && (
         <>
-          <Summary data={data} />
+          <Summary data={data} personal={id === undefined} />
           <h2 className="text-sm font-medium">{t('bwStatement')}</h2>
           <StatementTable lines={data.lines} />
           <Pager
