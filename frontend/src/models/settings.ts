@@ -3,14 +3,12 @@ export type SettingsTab =
   | 'requests'
   | 'network'
   | 'storage'
-  | 'cache-alert'
   | 'config-archive'
 
 const adminTabs: ReadonlySet<string> = new Set<SettingsTab>([
   'requests',
   'network',
   'storage',
-  'cache-alert',
   'config-archive',
 ])
 

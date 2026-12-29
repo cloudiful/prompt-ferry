@@ -83,7 +83,9 @@ fn domain_ids(domains: &SnapshotDomains, name: &str) -> (BTreeSet<String>, usize
         }
         "settings" => {
             for setting in &domains.settings {
-                ids.insert(setting.key.clone());
+                if setting.key != super::super::settings::RETIRED_CACHE_ALERT_KEY {
+                    ids.insert(setting.key.clone());
+                }
             }
         }
         "user_redaction_configs" => {

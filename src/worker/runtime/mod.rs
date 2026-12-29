@@ -10,7 +10,6 @@ mod bootstrap;
 mod bridge;
 #[cfg(test)]
 mod bridge_tests;
-mod cache_alert_monitor;
 mod chatgpt_quota_collector;
 pub(super) mod compaction;
 mod config_refresh;
@@ -38,10 +37,6 @@ pub(crate) use self::bridge::{BridgeData, BridgeSender};
 pub(crate) use self::connect::ExecutorPump;
 /// The node runtime: one gated database node that serves one listener.
 pub use self::node::{NodeDbRuntime, run_node, serve_node};
-
-/// Issue #548: the cache alert check is public so integration tests can drive
-/// one alerting pass without standing up the scheduler.
-pub use self::cache_alert_monitor::{CacheAlertDependencies, run_cache_alert_check};
 
 use crate::worker_admin::AdminState;
 use std::{collections::HashMap, sync::Arc, time::Instant};

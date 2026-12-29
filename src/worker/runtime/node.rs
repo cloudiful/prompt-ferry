@@ -318,7 +318,6 @@ impl NodeDbRuntime {
             &admin_state,
             &worker_config,
             &shared_valkey,
-            &client,
             &runtime_state.control,
             coordinated_store.clone(),
             &database_url,
@@ -821,7 +820,6 @@ fn spawn_background_tasks(
     admin_state: &AdminState,
     worker_config: &WorkerConfig,
     shared_valkey: &db::SharedValkeyConfig,
-    client: &Client,
     control: &RuntimeControl,
     coordinated_store: Option<CoordinatedStore>,
     database_url: &str,
@@ -830,14 +828,6 @@ fn spawn_background_tasks(
         shared_valkey,
         admin_state.pool.clone(),
         admin_state.usage_retention.clone(),
-        control.clone(),
-        coordinated_store.clone(),
-    );
-    let cache_alert = super::cache_alert_monitor::spawn_cache_alert_monitor(
-        shared_valkey,
-        admin_state.pool.clone(),
-        admin_state.cache_alert.clone(),
-        client.clone(),
         control.clone(),
         coordinated_store.clone(),
     );
@@ -874,7 +864,6 @@ fn spawn_background_tasks(
         super::spawn_stale_request_reconciler(Some(admin_state), control.clone());
     [
         Some(raw_maintenance),
-        Some(cache_alert),
         chatgpt_quota,
         Some(quota_observation),
         Some(mcp_catalog_refresh),

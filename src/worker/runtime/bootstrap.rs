@@ -87,7 +87,6 @@ async fn build_postgres_admin_state(
         .await?,
     );
     let usage_retention = db::get_usage_retention(&pool).await?;
-    let cache_alert = db::get_cache_alert_settings(&pool).await?;
     // These settings live on independent rows so their reads are safe to
     // overlap; previously they ran one after another and added several
     // round-trips of cold-start latency.
@@ -154,8 +153,7 @@ async fn build_postgres_admin_state(
         shared_valkey,
         node_registry,
     })
-    .with_user_store(user_store)
-    .with_cache_alert(cache_alert);
+    .with_user_store(user_store);
     *state.cross_model_replay_opt_outs.write().await = cross_model_replay_opt_outs;
     let state = attach_mcp_oauth(state, config);
     let quota_service = Arc::new(

@@ -544,7 +544,16 @@ pub async fn apply_config_import(
             .iter()
             .map(|domain| ConfigImportDomainSummary {
                 name: domain.name.clone(),
-                records: domain.records,
+                records: if domain.name == "settings" {
+                    archive
+                        .domains
+                        .settings
+                        .iter()
+                        .filter(|setting| setting.key != super::settings::RETIRED_CACHE_ALERT_KEY)
+                        .count()
+                } else {
+                    domain.records
+                },
                 unrecoverable_secrets: domain.unrecoverable_secrets,
             })
             .collect(),

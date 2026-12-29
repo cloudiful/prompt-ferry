@@ -17,7 +17,6 @@ pub mod maintenance;
 pub mod mcp;
 pub use prompt_ferry_runtime_env::naming;
 pub mod node_registry;
-pub mod notify;
 pub mod openai_compat {
     pub(crate) use prompt_ferry_ai_compat::openai_compat::*;
     pub use prompt_ferry_ai_compat::openai_compat::{

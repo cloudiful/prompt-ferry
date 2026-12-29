@@ -1,7 +1,5 @@
 #[path = "types/auth_users.rs"]
 mod auth_users;
-#[path = "types/cache_alert.rs"]
-mod cache_alert;
 #[path = "types/catalog.rs"]
 mod catalog;
 mod config_audit;
@@ -32,7 +30,6 @@ mod token_plan;
 mod usage;
 
 pub use auth_users::*;
-pub use cache_alert::*;
 pub use catalog::*;
 pub use config_audit::*;
 pub use config_export::*;
