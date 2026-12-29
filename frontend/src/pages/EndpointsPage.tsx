@@ -34,6 +34,8 @@ import {
   listEndpointsOptions,
   listUserOptionsOptions,
   meListEndpointCatalogOptions,
+  meListEndpointCatalogQueryKey,
+  meListModelsQueryKey,
   testEndpointMutation,
   updateEndpointMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
@@ -488,9 +490,14 @@ function EndpointRecords() {
     const keys = isAdmin
       ? [myPublicAccountsQueryKey(), adminPublicAccountsQueryKey()]
       : [myPublicAccountsQueryKey()]
-    return Promise.all(
-      keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-    )
+    return Promise.all([
+      ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      queryClient.invalidateQueries({ queryKey: meListModelsQueryKey() }),
+      queryClient.invalidateQueries({
+        queryKey: meListEndpointCatalogQueryKey(),
+        refetchType: 'none',
+      }),
+    ])
   }
 
   async function invalidateEndpointDependents(): Promise<void> {

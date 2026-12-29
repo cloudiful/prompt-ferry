@@ -45,13 +45,13 @@ export const navSections: NavSection[] = [
   },
   {
     id: 'available-models',
-    labelKey: 'availableModels',
+    labelKey: 'modelsTitle',
     icon: Database,
     routes: [
       {
         id: 'R-AVAILABLE-MODELS',
-        path: '/available-models',
-        titleKey: 'availableModels',
+        path: '/models',
+        titleKey: 'modelsTitle',
         adminOnly: false,
       },
     ],
@@ -106,12 +106,6 @@ export const navSections: NavSection[] = [
         id: 'R-ENDPOINTS-UPSTREAMS',
         path: '/endpoints/upstreams',
         titleKey: 'endpoint',
-        adminOnly: false,
-      },
-      {
-        id: 'R-ENDPOINTS-ROUTES',
-        path: '/endpoints/routes',
-        titleKey: 'modelRoute',
         adminOnly: false,
       },
     ],

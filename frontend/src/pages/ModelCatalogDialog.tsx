@@ -17,9 +17,6 @@ import {
 import { useAsyncAction } from '@/lib/use-async-action'
 import { useLocale } from '@/lib/i18n'
 
-import { DisplayGroupFields, groupDraft, modelIds } from './DisplayGroupFields'
-
-type Editor = 'routeLegacy' | 'catalogGroups'
 const actionKey = 'model-catalog-overrides'
 const limits = ['context_length', 'max_completion_tokens'] as const
 const modalities = ['text', 'image', 'audio', 'video']
@@ -81,17 +78,25 @@ export function validateGroups(
     names.add(name)
     if (!group.model_ids.length)
       return { index, message: t('catalogGroupRequired') }
-    if (ids.size + group.model_ids.length > 512)
-      return { index, message: t('catalogGroupLimit') }
-    for (const value of group.model_ids) {
-      const id = value.trim()
-      if (!id || !valid(id) || id.includes('*') || ids.has(id))
-        return {
-          index,
-          message: `${t('catalogGroupIdError')} (${id.slice(0, 64)})`,
-        }
-      ids.add(id)
-    }
+    const message = validateGroupIds(group.model_ids, ids, t)
+    if (message) return { index, message }
+  }
+  return null
+}
+
+export function validateGroupIds(
+  values: string[],
+  ids: Set<string>,
+  t: ReturnType<typeof useLocale>['t'],
+) {
+  if (ids.size + values.length > 512) return t('catalogGroupLimit')
+  for (const value of values) {
+    const id = value.trim()
+    if (!id || !valid(id) || id.includes('*') || ids.has(id))
+      return id
+        ? `${t('catalogGroupIdError')} (${id.slice(0, 64)})`
+        : t('catalogGroupIdError')
+    ids.add(id)
   }
   return null
 }
@@ -125,7 +130,7 @@ function useModelCatalog() {
   const [error, setError] = useState('')
   async function save(
     body: ModelCatalogSettings,
-    origin: Editor | 'toggle' | 'inline',
+    origin: 'routeLegacy' | 'toggle' | 'inline',
   ) {
     if (body.version === undefined) {
       setError(t('routeSettingsChanged'))
@@ -186,14 +191,7 @@ export function useModelGroupEditor() {
 }
 
 export function ModelCatalogSettingsCard() {
-  return <CatalogEntry mode="routeLegacy" />
-}
-
-export function ModelGroupManagement() {
-  return <CatalogEntry mode="catalogGroups" />
-}
-
-function CatalogEntry({ mode }: { mode: Editor }) {
+  const mode = 'routeLegacy'
   const { t } = useLocale()
   const [snapshot, setSnapshot] = useState<ModelCatalogSettings | null>(null)
   const { settings, pending, loading, error, retry, clearError, origin, save } =
@@ -224,30 +222,25 @@ function CatalogEntry({ mode }: { mode: Editor }) {
   )
   return (
     <>
-      {mode === 'catalogGroups' ? (
-        trigger
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <label className="flex items-center gap-2">
-            <Switch
-              disabled={blocked || !!snapshot}
-              checked={settings.automatic}
-              onChange={(event) =>
-                save({ ...settings, automatic: event.target.checked }, 'toggle')
-              }
-            />
-            {t('discoveryAuto')}
-            {origin === 'toggle' && (
-              <LoaderCircle className="size-4 animate-spin" />
-            )}
-          </label>
-          {settings.overrides.length > 0 && trigger}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <label className="flex items-center gap-2">
+          <Switch
+            disabled={blocked || !!snapshot}
+            checked={settings.automatic}
+            onChange={(event) =>
+              save({ ...settings, automatic: event.target.checked }, 'toggle')
+            }
+          />
+          {t('discoveryAuto')}
+          {origin === 'toggle' && (
+            <LoaderCircle className="size-4 animate-spin" />
+          )}
+        </label>
+        {settings.overrides.length > 0 && trigger}
+      </div>
       {!snapshot && error && <div role="alert">{error}</div>}
       {snapshot && (
         <CatalogSettings
-          editor={mode}
           settings={snapshot}
           save={async (body) => {
             if (await save(body, mode)) setSnapshot(null)
@@ -267,7 +260,6 @@ function CatalogEntry({ mode }: { mode: Editor }) {
 
 function CatalogSettings({
   close,
-  editor,
   settings,
   error,
   pending,
@@ -275,7 +267,6 @@ function CatalogSettings({
   save,
 }: {
   close: () => void
-  editor: Editor
   settings: ModelCatalogSettings
   error: string
   pending: boolean
@@ -288,25 +279,9 @@ function CatalogSettings({
   const form = useForm({
     defaultValues: {
       settings,
-      groups: (settings.display_groups ?? []).map(groupDraft),
       overrides: settings.overrides.map(draft),
     },
     onSubmit: async ({ value }) => {
-      if (editor === 'catalogGroups') {
-        const groups = value.groups.map(({ name, models }) => ({
-          name: name.trim(),
-          model_ids: modelIds(models),
-        }))
-        const problem = validateGroups(groups, t)
-        if (problem) {
-          select(problem.index)
-          setValidation(`${problem.index + 1}: ${problem.message}`)
-          return
-        }
-        setValidation('')
-        await save({ ...value.settings, display_groups: groups })
-        return
-      }
       const ids = new Set<string>()
       for (const [i, row] of value.overrides.entries()) {
         const problem = validate(row, ids)
@@ -332,7 +307,7 @@ function CatalogSettings({
       await save(body)
     },
   })
-  const { overrides, groups } = useStore(form.store, (state) => state.values)
+  const { overrides } = useStore(form.store, (state) => state.values)
   const row = overrides[index]
   function change(fields: Partial<ReturnType<typeof draft>>) {
     setValidation('')
@@ -346,7 +321,7 @@ function CatalogSettings({
   return (
     <Dialog
       open
-      title={t(editor)}
+      title={t('routeLegacy')}
       className="w-[42rem]!"
       closeLabel={t('close')}
       pending={pending}
@@ -373,143 +348,126 @@ function CatalogSettings({
         </div>
       }
     >
-      {editor === 'catalogGroups' ? (
-        <DisplayGroupFields
-          pending={pending}
-          groups={groups}
-          index={index}
-          select={select}
-          change={(next) => {
-            setValidation('')
-            form.setFieldValue('groups', next)
-          }}
-        />
-      ) : (
-        <fieldset disabled={pending} className="grid min-w-0 gap-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            {row ? (
-              <Select
-                className="min-w-0 flex-1 basis-40"
-                aria-label={t('discoveryTitle')}
-                value={index}
-                onChange={(event) => select(Number(event.target.value))}
-              >
-                {overrides.map((entry, i) => (
-                  <option key={i} value={i}>
-                    {i + 1}. {entry.id}
-                  </option>
-                ))}
-              </Select>
-            ) : (
-              <span className="flex-1">{t('discoveryEmpty')}</span>
-            )}
-            {row && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  form.setFieldValue(
-                    'overrides',
-                    overrides.filter((_, i) => i !== index),
-                  )
-                  select(Math.max(0, index - 1))
-                  setValidation('')
-                }}
-              >
-                {t('delete')}
-              </Button>
-            )}
-          </div>
-          {row && (
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-              {(['id', 'name', ...limits] as const).map((key) => (
-                <label key={key} className="grid min-w-0 gap-1">
-                  {t(
-                    (
-                      {
-                        id: 'discoveryId',
-                        name: 'discoveryName',
-                        context_length: 'discoveryContext',
-                        max_completion_tokens: 'discoveryOutput',
-                      } as const
-                    )[key],
-                  )}
-                  <Input
-                    inputMode={
-                      key === 'id' || key === 'name' ? 'text' : 'numeric'
-                    }
-                    value={row[key] ?? ''}
-                    onChange={(event) => change({ [key]: event.target.value })}
-                  />
-                </label>
+      <fieldset disabled={pending} className="grid min-w-0 gap-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          {row ? (
+            <Select
+              className="min-w-0 flex-1 basis-40"
+              aria-label={t('discoveryTitle')}
+              value={index}
+              onChange={(event) => select(Number(event.target.value))}
+            >
+              {overrides.map((entry, i) => (
+                <option key={i} value={i}>
+                  {i + 1}. {entry.id}
+                </option>
               ))}
-              {(['tools', 'reasoning'] as const).map((key) => (
-                <label key={key} className="grid gap-1">
-                  {t(key === 'tools' ? 'discoveryTools' : 'discoveryReason')}
-                  <Select
-                    value={String(row[key] ?? '')}
-                    onChange={({ target: { value } }) =>
-                      change({ [key]: value === '' ? null : value === 'true' })
-                    }
-                  >
-                    <option value="">{t('discoveryInherit')}</option>
-                    <option value="true">{t('discoveryYes')}</option>
-                    <option value="false">{t('discoveryNo')}</option>
-                  </Select>
-                </label>
-              ))}
-              {(['input_modalities', 'output_modalities'] as const).map(
-                (key) => {
-                  const input = key === 'input_modalities'
-                  const values = row[key] ?? []
-                  return (
-                    <fieldset
-                      key={key}
-                      className="flex flex-wrap gap-2 sm:col-span-2"
-                    >
-                      <legend className="mb-1">
-                        {t(input ? 'discoveryInput' : 'discoveryModalities')}
-                      </legend>
-                      {(input ? [...modalities, 'file'] : modalities).map(
-                        (mode) => (
-                          <label key={mode} className="flex items-center gap-1">
-                            <Checkbox
-                              checked={values.includes(mode)}
-                              onChange={(event) => {
-                                const next = event.target.checked
-                                  ? [...values, mode]
-                                  : values.filter((v) => v !== mode)
-                                change({ [key]: next.length ? next : null })
-                              }}
-                            />
-                            {mode}
-                          </label>
-                        ),
-                      )}
-                    </fieldset>
-                  )
-                },
-              )}
-              <p className="text-muted-foreground sm:col-span-2">
-                {t('discoveryPrice')}
-              </p>
-              {(['prompt', 'completion'] as const).map((key) => (
-                <label key={key} className="grid min-w-0 gap-1">
-                  {t(
-                    key === 'prompt'
-                      ? 'discoveryPrompt'
-                      : 'discoveryCompletion',
-                  )}
-                  <Input
-                    inputMode="decimal"
-                    value={row[key] ?? ''}
-                    onChange={(event) => change({ [key]: event.target.value })}
-                  />
-                </label>
-              ))}
-            </div>
+            </Select>
+          ) : (
+            <span className="flex-1">{t('discoveryEmpty')}</span>
           )}
-        </fieldset>
-      )}
+          {row && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                form.setFieldValue(
+                  'overrides',
+                  overrides.filter((_, i) => i !== index),
+                )
+                select(Math.max(0, index - 1))
+                setValidation('')
+              }}
+            >
+              {t('delete')}
+            </Button>
+          )}
+        </div>
+        {row && (
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            {(['id', 'name', ...limits] as const).map((key) => (
+              <label key={key} className="grid min-w-0 gap-1">
+                {t(
+                  (
+                    {
+                      id: 'discoveryId',
+                      name: 'discoveryName',
+                      context_length: 'discoveryContext',
+                      max_completion_tokens: 'discoveryOutput',
+                    } as const
+                  )[key],
+                )}
+                <Input
+                  inputMode={
+                    key === 'id' || key === 'name' ? 'text' : 'numeric'
+                  }
+                  value={row[key] ?? ''}
+                  onChange={(event) => change({ [key]: event.target.value })}
+                />
+              </label>
+            ))}
+            {(['tools', 'reasoning'] as const).map((key) => (
+              <label key={key} className="grid gap-1">
+                {t(key === 'tools' ? 'discoveryTools' : 'discoveryReason')}
+                <Select
+                  value={String(row[key] ?? '')}
+                  onChange={({ target: { value } }) =>
+                    change({ [key]: value === '' ? null : value === 'true' })
+                  }
+                >
+                  <option value="">{t('discoveryInherit')}</option>
+                  <option value="true">{t('discoveryYes')}</option>
+                  <option value="false">{t('discoveryNo')}</option>
+                </Select>
+              </label>
+            ))}
+            {(['input_modalities', 'output_modalities'] as const).map((key) => {
+              const input = key === 'input_modalities'
+              const values = row[key] ?? []
+              return (
+                <fieldset
+                  key={key}
+                  className="flex flex-wrap gap-2 sm:col-span-2"
+                >
+                  <legend className="mb-1">
+                    {t(input ? 'discoveryInput' : 'discoveryModalities')}
+                  </legend>
+                  {(input ? [...modalities, 'file'] : modalities).map(
+                    (mode) => (
+                      <label key={mode} className="flex items-center gap-1">
+                        <Checkbox
+                          checked={values.includes(mode)}
+                          onChange={(event) => {
+                            const next = event.target.checked
+                              ? [...values, mode]
+                              : values.filter((v) => v !== mode)
+                            change({ [key]: next.length ? next : null })
+                          }}
+                        />
+                        {mode}
+                      </label>
+                    ),
+                  )}
+                </fieldset>
+              )
+            })}
+            <p className="text-muted-foreground sm:col-span-2">
+              {t('discoveryPrice')}
+            </p>
+            {(['prompt', 'completion'] as const).map((key) => (
+              <label key={key} className="grid min-w-0 gap-1">
+                {t(
+                  key === 'prompt' ? 'discoveryPrompt' : 'discoveryCompletion',
+                )}
+                <Input
+                  inputMode="decimal"
+                  value={row[key] ?? ''}
+                  onChange={(event) => change({ [key]: event.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
     </Dialog>
   )
 }

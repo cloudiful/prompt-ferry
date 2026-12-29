@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -27,13 +28,14 @@ import {
   listModelRoutesOptions,
   listUserOptionsOptions,
   meListModelRouteCatalogOptions,
+  meListModelsQueryKey,
   testModelRouteMutation,
   updateModelRouteMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
 import { ModelRouteDialog } from '@/components/endpoints/ModelRouteDialog'
-import { ModelGroupManagement } from './ModelCatalogDialog'
+import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
 import { ModelRouteTestResultsDialog } from '@/components/endpoints/ModelRouteTestResultsDialog'
-import { useSearchParams } from 'react-router'
+import { useLocation, useSearchParams } from 'react-router'
 import { Pricing } from '@/components/wallet/Pricing'
 import { ModelRoutesTable } from '@/components/endpoints/ModelRoutesTable'
 import {
@@ -86,11 +88,31 @@ export function ModelRoutesPage() {
   const readOnly = !isAdmin
   const [search, setSearch] = useSearchParams()
   const pricing = isAdmin ? search.get('pricing') : null
+  const { state } = useLocation()
+  const [requested, setRequested] = useState<{
+    rule?: string
+    model: string
+  } | null>(() => (isAdmin ? (state?.routeForModel ?? null) : null))
+  const [missing, setMissing] = useState(false)
+  usePageHeaderPath(
+    useMemo(() => {
+      const next = new URLSearchParams(search)
+      next.delete('view')
+      next.delete('model')
+      next.delete('pricing')
+      return [
+        { key: 'models', label: t('modelsTitle'), href: `/models?${next}` },
+        { key: 'routes', label: t('modelRoute') },
+      ]
+    }, [search, t]),
+  )
   const pricingTrigger = useRef<HTMLButtonElement>(null)
   const pricingReturn = useRef<HTMLButtonElement | null>(null)
   function openPricing(pattern: string, trigger: HTMLButtonElement | null) {
     pricingReturn.current = trigger
-    setSearch({ pricing: pattern })
+    const next = new URLSearchParams(search)
+    next.set('pricing', pattern)
+    setSearch(next)
   }
   const probeGeneration = useRef(0)
   const wasPricing = useRef(false)
@@ -212,7 +234,7 @@ export function ModelRoutesPage() {
   }, [first])
 
   const routes = routePageQuery.data?.routes ?? EMPTY_ROUTES
-  const preview = useRoutePreview(isAdmin ? routes : [])
+  const preview = useRoutePreview(isAdmin && !requested ? routes : [])
   const previews = preview.data
   const catalogRoutes = catalogRouteQuery.data?.routes ?? EMPTY_CATALOG_ROUTES
   const endpoints = endpointsQuery.data ?? EMPTY_ENDPOINTS
@@ -303,12 +325,58 @@ export function ModelRoutesPage() {
     }
   }, [dialogForm])
 
-  function openCreateDialog(trigger: HTMLButtonElement): void {
+  const openRequestedRoute = useEffectEvent((rule: string) =>
+    openEditDialog(rule),
+  )
+  useEffect(() => {
+    if (
+      !isAdmin ||
+      !requested ||
+      !page ||
+      routePageQuery.isFetching ||
+      routePageQuery.error ||
+      page.first !== first ||
+      dialogOpenRef.current
+    )
+      return
+    if (
+      requested.rule &&
+      !routes.some((route) => route.rule_id === requested.rule)
+    ) {
+      const next = page.first + page.rows
+      if (next > first && next < page.total) {
+        setFirst(next)
+        return
+      }
+      setMissing(true)
+    } else if (requested.rule) {
+      openRequestedRoute(requested.rule)
+    } else {
+      openCreateDialog(null, requested.model)
+    }
+    setRequested(null)
+    setSearch(search, { replace: true })
+  }, [
+    requested,
+    isAdmin,
+    page,
+    routePageQuery.isFetching,
+    routePageQuery.error,
+    first,
+    routes,
+    search,
+    setSearch,
+  ])
+
+  function openCreateDialog(
+    trigger: HTMLButtonElement | null,
+    pattern = '',
+  ): void {
     editReturnTargetRef.current = trigger
     dialogGenerationRef.current += 1
     dialogRuleIdRef.current = null
     dialogOpenRef.current = true
-    setDialogForm(createEmptyModelRouteForm())
+    setDialogForm({ ...createEmptyModelRouteForm(), model_pattern: pattern })
   }
 
   function openEditDialog(
@@ -353,6 +421,9 @@ export function ModelRoutesPage() {
                 body,
               })
             : await createModelRoute.mutateAsync({ body })
+          await queryClient.invalidateQueries({
+            queryKey: meListModelsQueryKey(),
+          })
           const refreshedPage = await refreshModelRoutePage(
             queryClient,
             capturedFirst,
@@ -394,6 +465,9 @@ export function ModelRoutesPage() {
           await deleteModelRouteRecord.mutateAsync({
             path: { rule_id: capturedRuleId },
           })
+          await queryClient.invalidateQueries({
+            queryKey: meListModelsQueryKey(),
+          })
           const refreshedPage = await refreshModelRoutePage(
             queryClient,
             capturedFirst,
@@ -425,6 +499,9 @@ export function ModelRoutesPage() {
             body: buildModelRouteEnabledRequest(capturedRoute, enabled),
           })
           patchModelRoutePages(queryClient, saved)
+          await queryClient.invalidateQueries({
+            queryKey: meListModelsQueryKey(),
+          })
         },
         'toggle',
       )
@@ -455,6 +532,9 @@ export function ModelRoutesPage() {
             ),
           })
           patchModelRoutePages(queryClient, saved)
+          await queryClient.invalidateQueries({
+            queryKey: meListModelsQueryKey(),
+          })
           return saved
         },
         modelRouteTargetToggleOrigin(capturedTargetId),
@@ -500,6 +580,9 @@ export function ModelRoutesPage() {
     await Promise.all(reads)
   }
 
+  if (isAdmin && requested && !routePageQuery.isError)
+    return <div role="status">{t('loading')}</div>
+
   const details = detailsRuleId ? testResults[detailsRuleId] : undefined
 
   return (
@@ -507,13 +590,18 @@ export function ModelRoutesPage() {
       className="grid min-w-0 gap-3"
       data-foundation-route-id="R-ENDPOINTS-ROUTES"
     >
+      {missing && <Alert tone="danger">{t('modelRuleMissing')}</Alert>}
       {pricing !== null && (
         <>
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold">{t('bwPrices')}</h2>
             <Button
               variant="outline"
-              onClick={() => setSearch({}, { replace: true })}
+              onClick={() => {
+                const next = new URLSearchParams(search)
+                next.delete('pricing')
+                setSearch(next, { replace: true })
+              }}
             >
               {t('bwRoutes')}
             </Button>
@@ -558,7 +646,7 @@ export function ModelRoutesPage() {
             )}
             {t('refresh')}
           </Button>
-          {isAdmin && <ModelGroupManagement />}
+
           {!readOnly && (
             <Button
               ref={pricingTrigger}

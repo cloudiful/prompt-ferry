@@ -21,12 +21,21 @@ export type AppliedReplacementSchema = {
 };
 
 export type AvailableModel = {
+    context_length?: number | null;
     display_group?: string | null;
+    endpoint_ids: Array<string>;
     id: string;
+    input_modalities?: Array<string> | null;
+    max_completion_tokens?: number | null;
+    model_pattern?: string | null;
     name: string;
+    output_modalities?: Array<string> | null;
     rate?: ModelRate | null;
+    reasoning?: boolean | null;
+    tools?: boolean | null;
     tuning: Array<AvailableModelTuning>;
     upstream_models: Array<string>;
+    winning_route_id?: string | null;
 };
 
 export type AvailableModelTuning = {
@@ -5585,6 +5594,9 @@ export type MeListModelsData = {
     query?: {
         first?: number;
         rows?: number;
+        model_id?: string;
+        keyword?: string;
+        provider?: EndpointProvider;
     };
     url: '/api/v1/me/models';
 };

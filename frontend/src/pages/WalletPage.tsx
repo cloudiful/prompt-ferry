@@ -289,7 +289,7 @@ export function BillingPage() {
       {id > 0 ? (
         <Statement key={id} id={id} />
       ) : tab === 'prices' ? (
-        <Navigate replace to="/endpoints/routes?pricing=" />
+        <Navigate replace to="/models?view=routes&pricing=" />
       ) : tab === 'cases' ? (
         <Cases />
       ) : (

@@ -6,9 +6,9 @@ function decimal(value?: string | null) {
   return `${whole.replace(/^0+/, '') || '0'}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`
 }
 
-function Amount({ value }: { value: string }) {
+function Amount({ value, exact }: { value: string; exact: boolean }) {
   const { t } = useLocale()
-  if (value.startsWith('0.0000')) {
+  if (!exact && value.startsWith('0.0000')) {
     return (
       <details className="group inline-block font-medium text-foreground">
         <summary className="cursor-pointer underline decoration-dotted underline-offset-4">
@@ -28,17 +28,23 @@ function Amount({ value }: { value: string }) {
   )
 }
 
-export function CatalogPrice({ model: { rate } }: { model: AvailableModel }) {
+export function CatalogPrice({
+  model: { rate },
+  exact = false,
+}: {
+  model: AvailableModel
+  exact?: boolean
+}) {
   const { t } = useLocale()
   const free = <span className="font-medium">{t('bwFree')}</span>
-  if (!rate) return free
+  if (!rate) return exact ? <span>{t('bwMissing')}</span> : free
   if (rate.mode === 'per_hour' || rate.mode === 'per_call') {
     const hourly = rate.mode === 'per_hour'
     const value = decimal(hourly ? rate.per_hour : rate.per_call)
     if (value === '0.00') return free
     return (
       <div className="whitespace-normal tabular-nums">
-        <Amount value={value} />
+        <Amount value={value} exact={exact} />
         <span className="text-xs text-muted-foreground">
           {' / '}
           {hourly ? t('catalogHour') : t('catalogCall')}
@@ -55,7 +61,7 @@ export function CatalogPrice({ model: { rate } }: { model: AvailableModel }) {
 
   const item = (label: string, value: string) => (
     <div className="flex items-baseline gap-1">
-      {label} <Amount value={value} />
+      {label} <Amount value={value} exact={exact} />
     </div>
   )
   return (

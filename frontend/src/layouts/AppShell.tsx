@@ -82,12 +82,9 @@ export function AppShell() {
   const workerBusy = isPending(SESSION_AUTH_KEY)
   const items: NavItem[] = visibleNavSections(isAdmin).flatMap((section) => {
     const Icon = section.icon
-    const nested = [
-      'endpoints',
-      'redaction',
-      'request-records',
-      'settings',
-    ].includes(section.id)
+    const nested = ['redaction', 'request-records', 'settings'].includes(
+      section.id,
+    )
     return section.routes.map((route) => ({
       key: route.id,
       href: route.path,

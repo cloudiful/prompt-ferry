@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
-import { Button, Input, Select } from '@cloudiful/ui/controls'
+import { Button, Input, Select, Textarea } from '@cloudiful/ui/controls'
 import {
   ArrowDown,
   ArrowUp,
@@ -20,7 +20,13 @@ import type {
 } from '@/generated/admin-api'
 import { useLocale } from '@/lib/i18n'
 import { pageChange, type TablePageChange } from '@/models/pagination'
-import { useModelGroupEditor, validateGroups } from '@/pages/ModelCatalogDialog'
+import {
+  useModelGroupEditor,
+  validateGroups,
+  validateGroupIds,
+} from '@/pages/ModelCatalogDialog'
+
+type GroupDraft = ModelDisplayGroup & { manual?: string }
 
 type EditorProps = {
   models: AvailableModel[]
@@ -125,15 +131,21 @@ function GroupBoard({
   const dragging = useRef<string | null>(null)
   const [target, setTarget] = useState<number | null>(null)
   const nameInput = useRef<HTMLInputElement>(null)
+  const manualInputs = useRef<Array<HTMLTextAreaElement | null>>([])
   const pencils = useRef<Array<HTMLButtonElement | null>>([])
   const selectedRow = useRef<HTMLButtonElement>(null)
   const form = useForm({
-    defaultValues: { groups: snapshot.display_groups ?? [] },
+    defaultValues: {
+      groups: (snapshot.display_groups ?? []).map((group): GroupDraft => group),
+    },
     onSubmit: async ({ value }) => {
-      const next = value.groups.map((group) => ({
-        ...group,
-        name: group.name.trim(),
-      }))
+      const next: ModelDisplayGroup[] = []
+      const ids = new Set(value.groups.flatMap((group) => group.model_ids))
+      for (const [index, group] of value.groups.entries()) {
+        const combined = appendManualIds(group, index, ids)
+        if (!combined) return
+        next.push({ ...combined, name: combined.name.trim() })
+      }
       const problem = validateGroups(next, t)
       setValidation(problem)
       if (problem) {
@@ -149,7 +161,34 @@ function GroupBoard({
     ...new Set([...models.map((model) => model.id), ...removed]),
   ].filter((id) => !assigned.has(id))
 
-  function update(next: ModelDisplayGroup[]) {
+  function appendManualIds(
+    { name, model_ids, manual }: GroupDraft,
+    index: number,
+    assignedIds: Set<string>,
+  ): ModelDisplayGroup | null {
+    if (!manual) return { name, model_ids }
+    const ids = manual
+      .trim()
+      .split('\n')
+      .map((line) => line.trim())
+    const message = validateGroupIds(ids, assignedIds, t)
+    if (message) {
+      setValidation({ index, message })
+      manualInputs.current[index]?.focus()
+      return null
+    }
+    return { name, model_ids: [...model_ids, ...ids] }
+  }
+
+  function addIds(index: number) {
+    if (pending) return
+    const next = appendManualIds(groups[index], index, new Set(assigned))
+    if (!next) return
+    update(groups.map((item, i) => (i === index ? next : item)))
+    manualInputs.current[index]?.focus()
+  }
+
+  function update(next: GroupDraft[]) {
     setValidation(null)
     form.setFieldValue('groups', next)
   }
@@ -228,6 +267,39 @@ function GroupBoard({
         <header className="flex min-h-11 items-center gap-1 rounded-t-lg border-b bg-muted/30 py-1 pr-1.5 pl-3">
           {title}
         </header>
+        {!source && (
+          <div className="flex items-center gap-1 border-b p-2">
+            <Textarea
+              rows={1}
+              spellCheck={false}
+              className="min-h-9 min-w-0 flex-1 resize-y text-sm"
+              ref={(node) => {
+                manualInputs.current[index] = node
+              }}
+              aria-label={`${t('catalogGroupIds')}: ${groups[index].name || index + 1}`}
+              placeholder={t('catalogGroupIds')}
+              value={groups[index].manual ?? ''}
+              onChange={(event) =>
+                update(
+                  groups.map((item, i) =>
+                    i === index
+                      ? { ...item, manual: event.target.value }
+                      : item,
+                  ),
+                )
+              }
+            />
+            <Button
+              variant="outline"
+              className={iconClass}
+              aria-label={`${t('catalogGroupAddIds')}: ${groups[index].name || index + 1}`}
+              disabled={!groups[index].manual}
+              onClick={() => addIds(index)}
+            >
+              <Plus aria-hidden className="size-4" />
+            </Button>
+          </div>
+        )}
         {validation?.index === index && (
           <div
             role="alert"

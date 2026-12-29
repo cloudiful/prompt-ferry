@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Alert, CopyButton, LoadingState } from '@cloudiful/ui/feedback'
+import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
+import {
+  ModelNodes,
+  useModelDirectory,
+  useAccounts,
+  providerName,
+} from '@/components/models/ModelNodes'
+import { ModelDetails } from '@/components/models/ModelDetails'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { Badge, Button } from '@cloudiful/ui/controls'
+import { Badge, Button, Input, Select } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
   DataTable,
@@ -16,7 +26,6 @@ import {
   type TablePageChange,
 } from '@/models/pagination'
 import { useLocale } from '@/lib/i18n'
-import { useNotifier } from '@/lib/notifier'
 import { useSessionStore } from '@/lib/session'
 import { meListModelsOptions } from '@/generated/admin-api/@tanstack/react-query.gen'
 import type {
@@ -27,9 +36,32 @@ import { CatalogPrice as Price } from '@/components/models/CatalogPrice'
 import { AvailableModelGroupEditor } from './AvailableModelGroupEditor'
 
 function PublicModel({ model }: { model: AvailableModel }) {
+  const { t } = useLocale()
+  const [search] = useSearchParams()
+  const next = new URLSearchParams(search)
+  next.set('model', model.id)
   return (
     <div className="break-all whitespace-normal font-medium">
-      {model.id}
+      <div className="flex items-center gap-1">
+        {search.has('model') ? (
+          <strong>{model.id}</strong>
+        ) : (
+          <Link
+            className="underline underline-offset-4"
+            to={{ search: next.toString() }}
+          >
+            {model.id}
+          </Link>
+        )}
+        <CopyButton
+          value={model.id}
+          labels={{
+            idle: t('copy'),
+            copied: t('copyDone'),
+            failed: t('copyFailed'),
+          }}
+        />
+      </div>
       {model.name !== model.id && (
         <div className="text-muted-foreground">{model.name}</div>
       )}
@@ -94,55 +126,141 @@ function Tuning({ model, name }: { model: AvailableModel; name: string }) {
 
 export function AvailableModelsPage() {
   const { t } = useLocale()
-  const { notifyApiError } = useNotifier()
   const me = useSessionStore((state) => state.me)
   const [editing, setEditing] = useState(false)
-  const [first, setFirst] = useState(0)
+  const [search, setSearch] = useSearchParams()
+  const navigate = useNavigate()
+  const id = search.get('model')
+  const offset = Number(search.get('first'))
+  const first =
+    Number.isSafeInteger(offset) && offset > 0 && offset <= 2147483647
+      ? offset
+      : 0
   const [rows, setRows] = useStoredPageSize('available-models')
-  const notifiedErrors = useRef(new WeakSet<object>())
-
-  const query = useQuery({
-    ...meListModelsOptions({ query: { first, rows } }),
-    enabled: me !== null,
-  })
-
-  const reportApiError = useCallback(
-    (cause: unknown) => {
-      if (cause && typeof cause === 'object') {
-        if (notifiedErrors.current.has(cause)) return
-        notifiedErrors.current.add(cause)
-      }
-      notifyApiError(cause)
-    },
-    [notifyApiError],
-  )
-
+  const directory = useModelDirectory()
+  const accounts = useAccounts()
+  const providers = [
+    ...new Set(
+      Array.from(directory.data?.values() ?? [], (node) => node.provider),
+    ),
+  ].sort()
+  const provider = providers.find((value) => value === search.get('provider'))
+  const q = search.get('q') ?? ''
+  const [keyword, setKeyword] = useState(q)
   useEffect(() => {
-    if (query.error) reportApiError(query.error)
-  }, [query.error, reportApiError])
+    const timer = window.setTimeout(() => setKeyword(q), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
+  const query = useQuery({
+    ...meListModelsOptions({
+      query:
+        id !== null
+          ? { first: 0, rows: 1, model_id: id }
+          : { first, rows, keyword: keyword.trim() || undefined, provider },
+    }),
+    enabled:
+      me !== null &&
+      (id !== null ||
+        (q === keyword && (!search.has('provider') || !directory.isPending))),
+  })
+  usePageHeaderPath(
+    useMemo(() => {
+      if (id === null) return null
+      const list = new URLSearchParams(search)
+      list.delete('model')
+      return [
+        { key: 'models', label: t('modelsTitle'), href: `/models?${list}` },
+        { key: 'model', label: id || t('modelMissing') },
+      ]
+    }, [id, search, t]),
+  )
+  function filter(key: string, value: string) {
+    const next = new URLSearchParams(search)
+    next.delete('first')
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setSearch(next, { replace: true })
+  }
 
   useEffect(() => {
     const page = query.data
-    if (!page || page.rows <= 0) return
-    if (page.models.length === 0 && page.first >= page.total) {
-      const correctedFirst =
-        page.total > 0
-          ? Math.floor((page.total - 1) / page.rows) * page.rows
-          : 0
-      if (correctedFirst !== first) setFirst(correctedFirst)
-      return
+    if (id !== null || q !== keyword || !page || page.rows <= 0) return
+    const corrected =
+      page.first >= page.total
+        ? Math.max(0, Math.floor((page.total - 1) / page.rows) * page.rows)
+        : page.first
+    if (corrected !== first) {
+      const next = new URLSearchParams(search)
+      next.set('first', String(corrected))
+      setSearch(next, { replace: true })
     }
-    if (page.first !== first) setFirst(page.first)
     if (page.rows !== rows) setRows(page.rows)
-  }, [first, query.data, rows, setRows])
+  }, [first, query.data, rows, setRows, search, setSearch, id, q, keyword])
 
   function changePage(change: TablePageChange): void {
-    setFirst(change.first)
+    filter('first', String(change.first))
     setRows(change.rows)
   }
 
   function refresh(): Promise<unknown> {
-    return query.refetch()
+    return Promise.all([
+      query.refetch(),
+      directory.refetch(),
+      accounts.pool.refetch(),
+    ])
+  }
+  const busy =
+    query.isFetching || directory.isFetching || accounts.pool.isFetching
+  const failed = query.isError || directory.isError || accounts.pool.isError
+  const error = failed && (
+    <Alert
+      tone="danger"
+      density="compact"
+      title={`${t(query.isError ? 'availableModels' : directory.isError ? 'endpoint' : 'myAccounts')}: ${t('error')}`}
+    >
+      <Button variant="outline" disabled={busy} onClick={refresh}>
+        {t('retry')}
+      </Button>
+    </Alert>
+  )
+  function nodes(model: AvailableModel) {
+    return (
+      <ModelNodes
+        model={model}
+        directory={directory.data}
+        accounts={accounts}
+      />
+    )
+  }
+  if (id !== null) {
+    const model = query.data?.models.find((item) => item.id === id)
+    return (
+      <section className="grid min-w-0 gap-3">
+        {error}
+        {model ? (
+          <ModelDetails model={model}>
+            <PublicModel model={model} />
+            <div className="grid gap-1">
+              <h2 className="font-semibold">{t('endpoint')}</h2>
+              {nodes(model)}
+            </div>
+            <div className="grid gap-2">
+              <h2 className="font-semibold">{t('bwCandidates')}</h2>
+              {model.upstream_models.map((name) => (
+                <div key={name} className="flex flex-wrap items-center gap-2">
+                  <span>{name}</span>
+                  <Tuning model={model} name={name} />
+                </div>
+              ))}
+            </div>
+          </ModelDetails>
+        ) : query.isPending ? (
+          <LoadingState>{t('loading')}</LoadingState>
+        ) : (
+          !query.isError && <p>{t('modelMissing')}</p>
+        )}
+      </section>
+    )
   }
 
   const models = query.data?.models ?? []
@@ -154,37 +272,39 @@ export function AvailableModelsPage() {
     }
   })
 
-  const columns = useMemo<
-    Array<DataTableColumnDef<AvailableModelsResponse['models'][number]>>
-  >(
-    () => [
-      {
-        id: 'id',
-        header: t('bwPublic'),
-        cell: ({ row }) => <PublicModel model={row.original} />,
-      },
-      {
-        id: 'routes',
-        header: t('bwCandidates'),
-        cell: ({ row: { original: model } }) => (
-          <Upstream model={model} name={model.upstream_models[0]} />
-        ),
-      },
-      {
-        id: 'tuning',
-        header: t('catalogTuning'),
-        cell: ({ row: { original: model } }) => (
-          <Tuning model={model} name={model.upstream_models[0]} />
-        ),
-      },
-      {
-        id: 'price',
-        header: t('bwPrice'),
-        cell: ({ row }) => <Price model={row.original} />,
-      },
-    ],
-    [t],
-  )
+  const columns: Array<
+    DataTableColumnDef<AvailableModelsResponse['models'][number]>
+  > = [
+    {
+      id: 'id',
+      header: t('bwPublic'),
+      cell: ({ row }) => <PublicModel model={row.original} />,
+    },
+    {
+      id: 'routes',
+      header: t('bwCandidates'),
+      cell: ({ row: { original: model } }) => (
+        <Upstream model={model} name={model.upstream_models[0]} />
+      ),
+    },
+    {
+      id: 'tuning',
+      header: t('catalogTuning'),
+      cell: ({ row: { original: model } }) => (
+        <Tuning model={model} name={model.upstream_models[0]} />
+      ),
+    },
+    {
+      id: 'price',
+      header: t('bwPrice'),
+      cell: ({ row }) => <Price model={row.original} />,
+    },
+    {
+      id: 'nodes',
+      header: t('endpoint'),
+      cell: ({ row }) => nodes(row.original),
+    },
+  ]
 
   const pagination = {
     first: query.data?.first ?? first,
@@ -227,29 +347,67 @@ export function AvailableModelsPage() {
           </Button>
         )}
         <Button
-          className="text-sm"
+          variant="outline"
+          onClick={() => {
+            const next = new URLSearchParams(search)
+            next.set('view', 'routes')
+            void navigate({ search: next.toString() })
+          }}
+        >
+          {t('modelRoute')}
+        </Button>
+        <Button
           aria-label={t('refresh')}
-          onClick={() => void refresh()}
-          type="button"
+          loading={busy}
+          onClick={refresh}
           variant="outline"
         >
-          {query.isFetching ? (
-            <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
-          ) : (
-            <RefreshCw aria-hidden="true" />
-          )}
-          <span>{t('refresh')}</span>
+          <RefreshCw aria-hidden="true" />
         </Button>
       </HeaderActions>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,30%)] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(9rem,25%)]">
+        <span className="col-span-2 text-sm font-medium sm:col-auto">
+          {t('availableModels')} {query.data?.total}
+        </span>
+        <Input
+          className="min-w-0"
+          type="search"
+          aria-label={t('modelKeyword')}
+          placeholder={t('modelKeyword')}
+          value={q}
+          onChange={(e) => filter('q', e.target.value)}
+        />
+        <Select
+          className="min-w-0 flex-1"
+          aria-label={t('providerKind')}
+          value={provider ?? ''}
+          onChange={(e) => filter('provider', e.target.value)}
+        >
+          <option value="">{t('modelProviders')}</option>
+          {providers.map((value) => (
+            <option key={value} value={value}>
+              {providerName(value, t)}
+            </option>
+          ))}
+        </Select>
+      </div>
+      {error}
       <div className="min-w-0">
         <DataTable
           className="min-w-[42rem] table-fixed"
           headerAttributes={({ id }) => ({
-            className: id === 'price' ? 'w-1/3' : undefined,
+            className:
+              id === 'price' || id === 'id'
+                ? 'w-1/4'
+                : id === 'nodes'
+                  ? 'w-1/5'
+                  : undefined,
           })}
           cellAttributes={({ column, row }) => ({
             rowSpan:
-              column.id === 'id' || column.id === 'price'
+              column.id === 'id' ||
+              column.id === 'price' ||
+              column.id === 'nodes'
                 ? row.original.upstream_models.length
                 : undefined,
           })}
@@ -292,6 +450,7 @@ export function AvailableModelsPage() {
               )}
               <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
                 <PublicModel model={model} />
+                {nodes(model)}
                 <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                   <span>{t('bwCandidates')}</span>
                   <span>{t('catalogTuning')}</span>

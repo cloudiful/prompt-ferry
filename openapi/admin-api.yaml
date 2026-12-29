@@ -2931,6 +2931,21 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: model_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: keyword
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: provider
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/EndpointProvider'
       responses:
         '200':
           description: Available models for current user
@@ -3672,20 +3687,62 @@ components:
       - id
       - name
       - upstream_models
+      - endpoint_ids
       - tuning
       properties:
+        context_length:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
         display_group:
           type:
           - string
           - 'null'
+        endpoint_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
         id:
           type: string
+        input_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+        max_completion_tokens:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+        model_pattern:
+          type:
+          - string
+          - 'null'
         name:
           type: string
+        output_modalities:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
         rate:
           oneOf:
           - $ref: '#/components/schemas/ModelRate'
           - type: 'null'
+        reasoning:
+          type:
+          - boolean
+          - 'null'
+        tools:
+          type:
+          - boolean
+          - 'null'
         tuning:
           type: array
           items:
@@ -3694,6 +3751,11 @@ components:
           type: array
           items:
             type: string
+        winning_route_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
     AvailableModelTuning:
       type: object
       required:
