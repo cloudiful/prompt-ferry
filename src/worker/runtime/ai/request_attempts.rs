@@ -329,11 +329,12 @@ pub(super) async fn forward_route_request_with_probe(
             Ok(client) => client,
             Err(message) => {
                 tracing::warn!(
-                    event = "invalid_proxy_url",
+                    event = proxy::client_error_code(&message),
                     request_id = %request_ctx.request_id,
                     endpoint_id = %route.route_id,
                     proxy = %proxy::redacted_proxy_for_log(route),
-                    "rejecting upstream request with invalid proxy configuration"
+                    error = %message,
+                    "rejecting upstream request during client selection"
                 );
                 return Ok(ForwardOutcome::TransportError {
                     error: anyhow!("{message}"),
@@ -685,7 +686,7 @@ async fn handle_self_summarize_compact(
     let summarize_url = upstream_url_for_route(route, &summarize_path);
     let proxy_client = match proxy::client_for_route(&services.client, route) {
         Ok(client) => client,
-        Err(message) => return Ok(fail("invalid_proxy_url", message)),
+        Err(message) => return Ok(fail(proxy::client_error_code(&message), message)),
     };
     let model_fallback = route
         .upstream_model
@@ -1231,11 +1232,12 @@ async fn resolve_chatgpt_auth(
     // Expired token: refresh up front so the turn never wastes a 401.
     let client = match proxy::client_for_route(&services.client, route) {
         Ok(client) => client,
-        Err(_) => {
+        Err(message) => {
             tracing::warn!(
-                event = "invalid_proxy_url",
+                event = proxy::client_error_code(&message),
                 endpoint_id = %route.route_id,
-                "cannot refresh the ChatGPT token without a usable proxy client"
+                error = %message,
+                "cannot refresh the ChatGPT token without a usable upstream client"
             );
             return Ok(Some(CodexAuth::new(token.access_token, false)));
         }

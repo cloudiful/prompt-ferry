@@ -54,11 +54,32 @@ pub(super) fn client_for_proxy(proxy_url: &str, base_url: &str) -> Result<Client
     Ok(client)
 }
 
+const RESTRICTED_DESTINATION: &str = "contributed credentials require an official upstream";
+const DIRECT_CLIENT_FAILURE: &str = "failed to build direct upstream client";
+
+pub(super) fn client_error_code(message: &str) -> &'static str {
+    match message {
+        RESTRICTED_DESTINATION => "restricted_upstream_destination",
+        DIRECT_CLIENT_FAILURE => "upstream_client_build_failed",
+        _ => "invalid_proxy_url",
+    }
+}
+
+fn requires_restricted_client(route: &db::RouteConfig) -> bool {
+    use crate::worker_admin::chatgpt_backend::Credential;
+
+    match route.credential() {
+        Credential::Endpoint(_) => false,
+        Credential::LegacyContribution { .. } => route.has_oauth_token || route.api_key.is_empty(),
+        Credential::Contribution { .. } | Credential::Probe { .. } => true,
+    }
+}
+
 /// Client for a resolved route: direct clones the shared client,
 /// proxy routes use the pooled client. Invalid proxy is an error
 /// (never silent direct fallback) with userinfo already scrubbed.
 pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Result<Client, String> {
-    if route.contributor().is_some() {
+    if requires_restricted_client(route) {
         if !route.has_oauth_token
             && crate::upstream_presets::derive_route_base(
                 route.provider.into(),
@@ -67,7 +88,7 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
             )
             .is_none()
         {
-            return Err("contributed credentials require an official upstream".into());
+            return Err(RESTRICTED_DESTINATION.into());
         }
         static DIRECT: OnceLock<Result<Client, String>> = OnceLock::new();
         return DIRECT
@@ -78,7 +99,7 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
-                    .map_err(|_| "failed to build direct upstream client".to_string())
+                    .map_err(|_| DIRECT_CLIENT_FAILURE.to_string())
             })
             .clone();
     }
@@ -96,7 +117,7 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
 /// Redacted proxy for `tracing` fields. `None`/empty maps to `""`
 /// so callers can skip the field for direct routes.
 pub(super) fn redacted_proxy_for_log(route: &db::RouteConfig) -> String {
-    if route.contributor().is_some() {
+    if requires_restricted_client(route) {
         return String::new();
     }
     route
