@@ -14,7 +14,6 @@ use crate::db::types::{
 mod aggregate;
 mod artifacts;
 mod buckets;
-mod cache_alert;
 mod detail;
 mod endpoint_usage;
 mod insert;
@@ -30,10 +29,6 @@ mod runtime;
 pub(crate) use aggregate::refresh_usage_aggregate;
 pub use artifacts::{get_usage_assistant_artifacts, upsert_usage_assistant_artifact};
 pub use buckets::usage_buckets;
-pub use cache_alert::{
-    CACHE_ALERT_SETTINGS_KEY, LowCacheConversation, find_low_cache_conversations,
-    get_cache_alert_settings, last_cache_alert_at, record_cache_alert, set_cache_alert_settings,
-};
 pub use detail::{
     get_replayable_usage_event_by_provider_conversation_key,
     get_replayable_usage_event_locator_by_provider_conversation_key,

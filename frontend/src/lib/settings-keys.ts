@@ -23,7 +23,6 @@ export type SettingSection =
   | 'relayIpWhitelist'
   | 'storage'
   | 'sharedValkey'
-  | 'cacheAlert'
 
 /** A settings form, as the requests tab offers it. Forms may share a section. */
 export type SettingForm =

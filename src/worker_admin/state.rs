@@ -31,9 +31,7 @@ use crate::{
     redact,
     relay_secrets::RelaySecretManager,
     replay_cache::ReplayCache,
-    worker_admin_types::{
-        CacheAlertSettings, RequestContentLoggingResponse, SessionUser, UsageRetentionSettings,
-    },
+    worker_admin_types::{RequestContentLoggingResponse, SessionUser, UsageRetentionSettings},
 };
 
 pub(crate) struct NodeSetupAuth {
@@ -466,7 +464,6 @@ pub struct AdminState {
     pub model_route_whitelist_enabled: Arc<AtomicBool>,
     pub request_content_logging: Arc<RwLock<RequestContentLoggingResponse>>,
     pub usage_retention: Arc<RwLock<UsageRetentionSettings>>,
-    pub cache_alert: Arc<RwLock<CacheAlertSettings>>,
     pub cross_model_replay_opt_outs: Arc<RwLock<std::collections::HashSet<i64>>>,
     pub stream_delta_batching: Arc<RwLock<StreamDeltaBatchingSettings>>,
     pub mcp_catalog_cache: McpCatalogCache,
@@ -798,7 +795,6 @@ impl AdminState {
             )),
             request_content_logging: Arc::new(RwLock::new(init.request_content_logging)),
             usage_retention: Arc::new(RwLock::new(init.usage_retention)),
-            cache_alert: Arc::new(RwLock::new(CacheAlertSettings::default())),
             cross_model_replay_opt_outs: Default::default(),
             stream_delta_batching: Arc::new(RwLock::new(init.stream_delta_batching)),
             mcp_catalog_cache: init.mcp_catalog_cache,
@@ -852,13 +848,6 @@ impl AdminState {
 
     pub(crate) fn with_chatgpt_quota_service(mut self, service: Arc<ChatGptQuotaService>) -> Self {
         self.chatgpt_quota_service = Some(service);
-        self
-    }
-
-    /// Attach the persisted continuous-session cache alert policy loaded from
-    /// `worker_settings`; without it the monitor starts from the defaults.
-    pub fn with_cache_alert(mut self, settings: CacheAlertSettings) -> Self {
-        self.cache_alert = Arc::new(RwLock::new(settings));
         self
     }
 

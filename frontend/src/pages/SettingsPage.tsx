@@ -1,5 +1,4 @@
 import { useLocation } from 'react-router'
-import { SettingsCacheAlertTab } from '@/components/settings/SettingsCacheAlertTab'
 import { SettingsConfigArchiveTab } from '@/components/settings/SettingsConfigArchiveTab'
 import { SettingsGeneralTab } from '@/components/settings/SettingsGeneralTab'
 import { SettingsNetworkTab } from '@/components/settings/SettingsNetworkTab'
@@ -18,8 +17,8 @@ function currentSettingsTab(pathname: string): string | null {
 /**
  * The mounted settings route.
  *
- * The general tab and all five admin tabs (requests, network, shared Valkey,
- * cache alert, config archive) are ported; a path that names any other tab
+ * The general tab and all four admin tabs (requests, network, shared Valkey,
+ * config archive) are ported; a path that names any other tab
  * renders nothing rather than a stub.
  * The resolver is applied on every path, so an unauthenticated or non-admin
  * resolution can never open an admin tab here.
@@ -39,11 +38,9 @@ export function SettingsPage() {
         ? 'settingsNetwork'
         : tab === 'storage'
           ? 'settingsStorage'
-          : tab === 'cache-alert'
-            ? 'settingsCacheAlert'
-            : tab === 'config-archive'
-              ? 'settingsConfigArchive'
-              : 'settingsGeneral',
+          : tab === 'config-archive'
+            ? 'settingsConfigArchive'
+            : 'settingsGeneral',
   )
 
   if (requested === 'requests' && tab === 'requests') {
@@ -81,19 +78,6 @@ export function SettingsPage() {
         data-settings-tab={tab}
       >
         <SettingsSharedValkeyCard />
-      </section>
-    )
-  }
-
-  if (requested === 'cache-alert' && tab === 'cache-alert') {
-    return (
-      <section
-        aria-label={t('settingsCacheAlert')}
-        className="grid min-w-0 gap-3"
-        data-foundation-route-id="R-SETTINGS-CACHE-ALERT"
-        data-settings-tab={tab}
-      >
-        <SettingsCacheAlertTab />
       </section>
     )
   }

@@ -102,7 +102,6 @@ function AppRouteElement({ route }: { route: AppRoute }) {
       )
     case 'R-SETTINGS-NETWORK':
     case 'R-SETTINGS-STORAGE':
-    case 'R-SETTINGS-CACHE-ALERT':
     case 'R-SETTINGS-CONFIG-ARCHIVE':
       return (
         <AdminGuard>

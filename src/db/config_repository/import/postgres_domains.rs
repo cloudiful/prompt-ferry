@@ -205,6 +205,7 @@ pub(super) fn restorable_settings(domains: &SnapshotDomains) -> Vec<&SettingSnap
     domains
         .settings
         .iter()
+        .filter(|setting| setting.key != super::super::settings::RETIRED_CACHE_ALERT_KEY)
         .filter(|setting| setting.key != LEGACY_RAW_OBJECT_STORE_SETTINGS_KEY)
         .filter(|setting| setting.key != crate::db::SHARED_VALKEY_SETTINGS_KEY)
         .filter(|setting| {

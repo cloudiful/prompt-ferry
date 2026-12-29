@@ -1,5 +1,5 @@
 //! Shared plumbing for long-running scheduled background jobs (raw payload
-//! maintenance, cache alert monitor): the coordinated/local scheduler runners,
+//! maintenance): the coordinated/local scheduler runners,
 //! the Valkey health probe used by coordinated runs, and the PostgreSQL
 //! advisory lease taken when no Valkey coordination is configured.
 

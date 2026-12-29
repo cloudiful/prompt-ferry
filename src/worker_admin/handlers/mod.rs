@@ -39,7 +39,6 @@ mod route_capabilities;
 mod server;
 mod session_routing;
 mod settings;
-mod settings_cache_alert;
 mod support;
 mod usage;
 mod usage_support;
@@ -84,8 +83,7 @@ pub(super) use crate::{
 use self::{
     auth::*, config_audit::*, config_export::*, config_import::*, endpoint_usage::*, endpoints::*,
     init::*, mcp::*, mcp_oauth::*, mcp_provider_usage::*, model_routes::*, node::*, nodes::*,
-    quota_key_observations::*, session_routing::*, settings::*, settings_cache_alert::*, usage::*,
-    users::*,
+    quota_key_observations::*, session_routing::*, settings::*, usage::*, users::*,
 };
 
 pub(super) use self::support::*;

@@ -271,7 +271,6 @@ async fn refresh_configuration(
         request_content_logging,
         stream_delta_batching,
         usage_retention,
-        cache_alert,
     ) = tokio::try_join!(
         db::get_redaction_config(&pool),
         db::list_user_redaction_configs(&pool),
@@ -280,7 +279,6 @@ async fn refresh_configuration(
         db::get_request_content_logging(&pool),
         db::get_stream_delta_batching(&pool),
         db::get_usage_retention(&pool),
-        db::get_cache_alert_settings(&pool),
     )?;
     let mut request_content_logging = request_content_logging;
     request_content_logging.raw_retention_days = usage_retention.raw_retention_days;
@@ -332,16 +330,6 @@ async fn refresh_configuration(
         if current != stream_delta_batching {
             *state.stream_delta_batching.write().await = stream_delta_batching;
             info!("refreshed the stream delta batching setting");
-        }
-    }
-    {
-        // The cache alert policy is a state-held shared setting: the monitor
-        // reads it on every pass, so a policy that another worker changed
-        // must reach this process as well.
-        let current = state.cache_alert.read().await.clone();
-        if content_fingerprint(&current)? != content_fingerprint(&cache_alert)? {
-            *state.cache_alert.write().await = cache_alert;
-            info!("refreshed the cache alert policy");
         }
     }
     *state.cross_model_replay_opt_outs.write().await = cross_model_replay_opt_outs;

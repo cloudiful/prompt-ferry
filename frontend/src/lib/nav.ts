@@ -205,12 +205,6 @@ export const navSections: NavSection[] = [
         adminOnly: true,
       },
       {
-        id: 'R-SETTINGS-CACHE-ALERT',
-        path: '/settings/cache-alert',
-        titleKey: 'settingsCacheAlert',
-        adminOnly: true,
-      },
-      {
         id: 'R-SETTINGS-CONFIG-ARCHIVE',
         path: '/settings/config-archive',
         titleKey: 'settingsConfigArchive',

@@ -77,6 +77,8 @@ pub(super) fn is_internal_coordination_setting(key: &str) -> bool {
     crate::db::INTERNAL_COORDINATION_SETTING_KEYS.contains(&key)
 }
 
+pub(super) const RETIRED_CACHE_ALERT_KEY: &str = "cache_alert";
+
 /// Every row of `worker_settings`, used by the encrypted configuration export.
 /// Settings are configuration, never runtime history.
 ///
@@ -95,6 +97,7 @@ pub(super) async fn list_all_settings_postgres(
         .map_err(crate::db::seaorm::native_error)?;
     Ok(rows
         .into_iter()
+        .filter(|row| row.setting_key != RETIRED_CACHE_ALERT_KEY)
         .filter(|row| !is_internal_coordination_setting(&row.setting_key))
         .map(|row| SettingSnapshot {
             key: row.setting_key,
