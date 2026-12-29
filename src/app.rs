@@ -1,3 +1,5 @@
+mod logging;
+
 use crate::{
     certs,
     cli::{Cli, Command, OpenapiCommand},
@@ -106,7 +108,14 @@ async fn run_cli_with(cli: Cli) -> anyhow::Result<()> {
     // so a plain `prompt-ferry` picks up local values without a shell
     // wrapper. Values already present in the process environment are kept, and
     // CLI arguments still win over both.
-    let dotenv_path = config::load_repository_env().context("failed to load the .env file")?;
+    let dotenv_path = config::load_repository_env()
+        .context("failed to load the .env file")
+        .inspect_err(|_| {
+            if cli.command.is_none() && cli.background {
+                init_logging("info", cli.node.log_dir.as_deref());
+                tracing::error!("node startup failed while loading .env");
+            }
+        })?;
 
     let node_args = match cli.command {
         None => cli.node,
@@ -115,10 +124,22 @@ async fn run_cli_with(cli: Cli) -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    let node_config = config::read_node_config().context("failed to read node config")?;
-    init_logging(&node_config.log_level);
+    let node_config = config::read_node_config();
+    init_logging(
+        node_config
+            .as_ref()
+            .map_or("info", |config| &config.log_level),
+        node_args.log_dir.as_deref(),
+    );
+    let node_config = node_config
+        .context("failed to read node config")
+        .inspect_err(|_| {
+            tracing::error!("node startup failed while reading configuration");
+        })?;
     log_dotenv(dotenv_path.as_deref());
-    Box::pin(worker::run_node(node_config, node_args.ack_stop_old_nodes)).await
+    Box::pin(worker::run_node(node_config, node_args.ack_stop_old_nodes))
+        .await
+        .inspect_err(|_| tracing::error!("node exited with an error"))
 }
 
 async fn run_component(command: Command) -> anyhow::Result<()> {
@@ -149,12 +170,22 @@ fn log_dotenv(path: Option<&Path>) {
     }
 }
 
-pub(crate) fn init_logging(level: &str) {
+fn init_logging(level: &str, directory: Option<&Path>) {
+    let file = logging::file_writer(directory).map(|writer| {
+        fmt::layer()
+            .with_ansi(false)
+            .with_writer(writer)
+            .with_filter(env_filter(level))
+            .with_filter(FilterFn::new(|metadata: &tracing::Metadata<'_>| {
+                !is_denied_log_target(metadata.target())
+            }))
+    });
     // The level is embedded in the default filter so `RUST_LOG` still wins for
     // ordinary targets; the OAuth deny filter is applied on top of it and can
     // never be re-enabled from the environment.
     let _ = tracing_subscriber::registry()
         .with(logging_layer(level))
+        .with(file)
         .try_init();
 }
 
