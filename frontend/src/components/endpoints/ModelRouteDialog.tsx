@@ -9,7 +9,13 @@ import {
   Settings2,
   Trash2,
 } from 'lucide-react'
-import { useId, useRef, useState, type ComponentProps } from 'react'
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import type { NativeApi, ProviderEndpoint, User } from '@/generated/admin-api'
 import { createEmptyModelRouteForm } from '@/admin-mappers/forms/model-route'
 import type { ModelRouteForm, ModelRouteTargetForm } from '@/models'
@@ -45,23 +51,6 @@ import {
   targetScheduleSummary,
 } from '@/models/endpoints/model-route-target'
 import { normalizeNativeApiAxis } from '@/models/endpoints/service-tier'
-
-const NATIVE_API_LABELS: Record<
-  NativeApi,
-  | 'endpointSourceAuto'
-  | 'nativeApiAnthropicMessages'
-  | 'nativeApiChat'
-  | 'nativeApiEmbeddings'
-  | 'nativeApiRealtime'
-  | 'nativeApiResponses'
-> = {
-  auto: 'endpointSourceAuto',
-  anthropic_messages: 'nativeApiAnthropicMessages',
-  chat: 'nativeApiChat',
-  embeddings: 'nativeApiEmbeddings',
-  realtime: 'nativeApiRealtime',
-  responses: 'nativeApiResponses',
-}
 
 type ModelRouteDialogProps = {
   dismissPending?: boolean
@@ -242,6 +231,29 @@ export function ModelRouteDialog({
   }
 
   const dismissDisabled = savePending || dismissPending
+  const pendingFocus = useRef<HTMLDivElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current
+    if (!open || !target) return
+    if (savePending) {
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        active !== target &&
+        target.contains(active)
+      )
+        previousFocus.current = active
+      target.focus({ preventScroll: true })
+      return
+    }
+    if (document.activeElement !== target) return
+    const previous = previousFocus.current
+    previousFocus.current = null
+    if (previous?.isConnected && !previous.matches(':disabled'))
+      previous.focus({ preventScroll: true })
+  }, [open, savePending])
 
   return (
     <Dialog
@@ -249,8 +261,22 @@ export function ModelRouteDialog({
       onOpenChange={(next) => !dismissDisabled && onOpenChange(next)}
     >
       <DialogContent
+        ref={pendingFocus}
+        tabIndex={-1}
         showCloseButton={false}
-        className="max-h-[min(94dvh,58rem)] border-0 p-0 sm:max-w-[min(64rem,calc(100vw_-_2rem))]"
+        className="max-h-[min(94dvh,58rem)] border-0 p-0 outline-none sm:max-w-[min(64rem,calc(100vw_-_2rem))]"
+        onKeyDownCapture={(event) => {
+          if (!savePending) return
+          if (
+            event.key === 'Tab' ||
+            event.key === 'Enter' ||
+            event.key === ' '
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            pendingFocus.current?.focus({ preventScroll: true })
+          }
+        }}
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => {
           if (dismissDisabled) event.preventDefault()
@@ -312,6 +338,16 @@ export function ModelRouteDialog({
             }}
           >
             <fieldset className="grid min-w-0 gap-4" disabled={savePending}>
+              {(initialForm.model_pattern.includes('*') ||
+                values.model_pattern.includes('*')) && (
+                <Alert tone="warning" density="compact">
+                  {t('modelSharedRule', {
+                    pattern: initialForm.model_pattern.includes('*')
+                      ? initialForm.model_pattern
+                      : values.model_pattern,
+                  })}
+                </Alert>
+              )}
               {submitError ? (
                 <Alert tone="danger" density="compact">
                   {submitError}
@@ -627,7 +663,9 @@ export function ModelRouteDialog({
                                       endpointId={target.endpoint_id}
                                       nativeApi={suggestionProtocol(target)}
                                       onChange={(upstream_model) =>
-                                        updateTarget(index, { upstream_model })
+                                        updateTarget(index, {
+                                          upstream_model,
+                                        })
                                       }
                                       placeholder={t('upstreamModelOptional')}
                                       value={target.upstream_model}
