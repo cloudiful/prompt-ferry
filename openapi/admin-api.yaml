@@ -384,7 +384,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProviderEndpoint'
+                $ref: '#/components/schemas/AdminProviderEndpoint'
         '400':
           description: Invalid endpoint request
           content:
@@ -437,7 +437,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProviderEndpoint'
+                $ref: '#/components/schemas/AdminProviderEndpoint'
         '400':
           description: Invalid endpoint metadata
           content:
@@ -506,7 +506,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProviderEndpoint'
+                $ref: '#/components/schemas/AdminProviderEndpoint'
         '400':
           description: Invalid endpoint keys
           content:
@@ -3635,6 +3635,82 @@ components:
           type: string
         start:
           type: string
+    AdminProviderEndpoint:
+      type: object
+      required:
+      - endpoint_id
+      - scope
+      - name
+      - provider
+      - base_url
+      - native_api
+      - native_api_source
+      - key_lb_enabled
+      - enabled
+      - mcp_enabled
+      - created_at
+      - updated_at
+      properties:
+        active_windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActiveWindow'
+        api_keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointApiKey'
+        base_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        enabled:
+          type: boolean
+        endpoint_id:
+          type: string
+          format: uuid
+        has_admin_api_key:
+          type: boolean
+        has_oauth_token:
+          type: boolean
+        has_proxy_url:
+          type: boolean
+        key_lb_enabled:
+          type: boolean
+        mcp_enabled:
+          type: boolean
+        name:
+          type: string
+        native_api:
+          type: string
+        native_api_source:
+          type: string
+        owner_user_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        plan:
+          $ref: '#/components/schemas/EndpointPlan'
+        provider:
+          $ref: '#/components/schemas/EndpointProvider'
+        provider_region:
+          oneOf:
+          - $ref: '#/components/schemas/EndpointRegion'
+          - type: 'null'
+        proxy_url:
+          type:
+          - string
+          - 'null'
+        scope:
+          type: string
+        service_tier:
+          type:
+          - string
+          - 'null'
+        updated_at:
+          type: string
+          format: date-time
     AppliedReplacementSchema:
       type: object
       required:
@@ -4994,7 +5070,7 @@ components:
         endpoints:
           type: array
           items:
-            $ref: '#/components/schemas/ProviderEndpoint'
+            $ref: '#/components/schemas/AdminProviderEndpoint'
         first:
           type: integer
           format: int64

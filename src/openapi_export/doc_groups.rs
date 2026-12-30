@@ -11,9 +11,9 @@ use crate::{
     protocol::{NodeRoutingMode, NodeRoutingWeight, RelayIpPolicy},
     worker_admin::openai_org_usage::OpenAiOrganizationUsageResponse,
     worker_admin_types::{
-        AvailableModel, AvailableModelsResponse, BridgeStatus, CachedQuotaObservation,
-        CachedQuotaResponse, CanonicalQuotaWindow, CatalogVisibility, ClientKey,
-        ClientKeyPageResponse, CommandCodeBalances, CommandCodeWindowUsage,
+        AdminProviderEndpoint, AvailableModel, AvailableModelsResponse, BridgeStatus,
+        CachedQuotaObservation, CachedQuotaResponse, CanonicalQuotaWindow, CatalogVisibility,
+        ClientKey, ClientKeyPageResponse, CommandCodeBalances, CommandCodeWindowUsage,
         ConfigExportDomainSummary, ConfigExportMetadata, ConfigExportRequest, ConfigImportRequest,
         ConversationEndpointOverrideRequest, CreateClientKeyRequest, CreateClientKeyResponse,
         CreateUserRequest, CrossModelReplaySetting, DeepSeekBalance, EndpointCatalogPageResponse,
@@ -184,6 +184,7 @@ pub(super) struct IdentityApiDoc;
     components(
         schemas(
             EndpointPageResponse,
+            AdminProviderEndpoint,
             EndpointRequest,
             EndpointKeysRequest,
             CrossModelReplaySetting,

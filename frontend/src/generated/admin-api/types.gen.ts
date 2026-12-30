@@ -13,6 +13,31 @@ export type ActiveWindow = {
     start: string;
 };
 
+export type AdminProviderEndpoint = {
+    active_windows?: Array<ActiveWindow>;
+    api_keys?: Array<EndpointApiKey>;
+    base_url: string;
+    created_at: string;
+    enabled: boolean;
+    endpoint_id: string;
+    has_admin_api_key?: boolean;
+    has_oauth_token?: boolean;
+    has_proxy_url?: boolean;
+    key_lb_enabled: boolean;
+    mcp_enabled: boolean;
+    name: string;
+    native_api: string;
+    native_api_source: string;
+    owner_user_id?: number | null;
+    plan?: EndpointPlan;
+    provider: EndpointProvider;
+    provider_region?: EndpointRegion | null;
+    proxy_url?: string | null;
+    scope: string;
+    service_tier?: string | null;
+    updated_at: string;
+};
+
 export type AppliedReplacementSchema = {
     display_value?: string | null;
     kind: string;
@@ -577,7 +602,7 @@ export type EndpointPage = {
 };
 
 export type EndpointPageResponse = {
-    endpoints: Array<ProviderEndpoint>;
+    endpoints: Array<AdminProviderEndpoint>;
     first: number;
     rows: number;
     total: number;
@@ -3142,7 +3167,7 @@ export type CreateEndpointResponses = {
     /**
      * Created endpoint
      */
-    200: ProviderEndpoint;
+    200: AdminProviderEndpoint;
 };
 
 export type CreateEndpointResponse = CreateEndpointResponses[keyof CreateEndpointResponses];
@@ -3210,7 +3235,7 @@ export type UpdateEndpointResponses = {
     /**
      * Updated endpoint
      */
-    200: ProviderEndpoint;
+    200: AdminProviderEndpoint;
 };
 
 export type UpdateEndpointResponse = UpdateEndpointResponses[keyof UpdateEndpointResponses];
@@ -3266,7 +3291,7 @@ export type UpdateEndpointKeysResponses = {
     /**
      * Updated endpoint keys
      */
-    200: ProviderEndpoint;
+    200: AdminProviderEndpoint;
 };
 
 export type UpdateEndpointKeysResponse = UpdateEndpointKeysResponses[keyof UpdateEndpointKeysResponses];
