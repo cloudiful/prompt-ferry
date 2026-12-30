@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
-import { Alert, CopyButton, LoadingState } from '@cloudiful/ui/feedback'
+import { Link, useSearchParams } from 'react-router'
+import { Alert, LoadingState } from '@cloudiful/ui/feedback'
+import { Check, Copy, CircleAlert, RefreshCw } from 'lucide-react'
+import {
+  CatalogMenu,
+  CatalogTrigger,
+  useModelHover,
+} from '@/components/models/CatalogMenu'
+import { useCatalogRoute } from '@/components/models/useCatalogRoute'
 import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
 import {
   ModelNodes,
@@ -10,7 +17,6 @@ import {
 } from '@/components/models/ModelNodes'
 import { ModelDetails } from '@/components/models/ModelDetails'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
 import { Button, Input, Select } from '@cloudiful/ui/controls'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
@@ -33,38 +39,81 @@ import type {
   AvailableModelsResponse,
 } from '@/generated/admin-api'
 import { CatalogPrice as Price } from '@/components/models/CatalogPrice'
-import { AvailableModelGroupEditor } from './AvailableModelGroupEditor'
+import {
+  CatalogGroupDialogs,
+  CatalogGroupGlobalMenu,
+  CatalogGroupHeader,
+  CatalogGroupToolbar,
+  CatalogGroupsProvider,
+  CatalogModelGrip,
+} from '@/components/models/CatalogGroups'
+import { useCatalogGroups } from '@/components/models/useCatalogGroups'
+
+function CopyModel({ id }: { id: string }) {
+  const { t } = useLocale()
+  const hovered = useModelHover()
+  const [feedback, setFeedback] = useState<'copy' | 'copyDone' | 'copyFailed'>(
+    'copy',
+  )
+  useEffect(() => {
+    if (feedback === 'copy') return
+    const timer = window.setTimeout(() => setFeedback('copy'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
+  const Icon =
+    feedback === 'copy' ? Copy : feedback === 'copyDone' ? Check : CircleAlert
+  return (
+    <Button
+      variant="ghost"
+      data-reveal={hovered || feedback !== 'copy'}
+      title={t(feedback)}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(id)
+          setFeedback('copyDone')
+        } catch {
+          setFeedback('copyFailed')
+        }
+      }}
+    >
+      <Icon
+        className={
+          feedback === 'copyFailed' ? 'size-4 text-destructive' : 'size-4'
+        }
+        aria-hidden="true"
+      />
+      <span className="sr-only" aria-live="polite">
+        {t(feedback)} {id}
+      </span>
+    </Button>
+  )
+}
 
 function PublicModel({ model }: { model: AvailableModel }) {
-  const { t } = useLocale()
   const [search] = useSearchParams()
   const next = new URLSearchParams(search)
   next.set('model', model.id)
   return (
-    <div className="whitespace-normal font-medium wrap-anywhere">
-      <div className="pf-model-id flex items-center gap-1">
-        {search.has('model') ? (
-          <strong>{model.id}</strong>
-        ) : (
-          <Link
-            className="underline underline-offset-4"
-            to={{ search: next.toString() }}
-          >
-            {model.id}
-          </Link>
+    <div className="flex min-w-0 items-start gap-1 whitespace-normal font-medium wrap-anywhere">
+      <CatalogModelGrip id={model.id} />
+      <div className="min-w-0">
+        <div className="pf-model-id flex items-center gap-1">
+          {search.has('model') ? (
+            <strong>{model.id}</strong>
+          ) : (
+            <Link
+              className="underline underline-offset-4"
+              to={{ search: next.toString() }}
+            >
+              {model.id}
+            </Link>
+          )}
+          <CopyModel id={model.id} key={model.id} />
+        </div>
+        {model.name !== model.id && (
+          <div className="text-muted-foreground">{model.name}</div>
         )}
-        <CopyButton
-          value={model.id}
-          labels={{
-            idle: t('copy'),
-            copied: t('copyDone'),
-            failed: t('copyFailed'),
-          }}
-        />
       </div>
-      {model.name !== model.id && (
-        <div className="text-muted-foreground">{model.name}</div>
-      )}
     </div>
   )
 }
@@ -127,9 +176,28 @@ function Tuning({ model, name }: { model: AvailableModel; name: string }) {
 export function AvailableModelsPage() {
   const { t } = useLocale()
   const me = useSessionStore((state) => state.me)
-  const [editing, setEditing] = useState(false)
+  const admin = me?.is_admin === true
+  const groups = useCatalogGroups(admin)
   const [search, setSearch] = useSearchParams()
-  const navigate = useNavigate()
+  const route = useCatalogRoute()
+  const routeStatus =
+    route.loading !== null ? (
+      <LoadingState density="compact">
+        {t('loading')} {route.loading}
+      </LoadingState>
+    ) : (
+      route.dialog
+    )
+  function commands(model: AvailableModel) {
+    return {
+      model,
+      pending: route.pending(model),
+      edit: me?.is_admin ? route.open : undefined,
+    }
+  }
+  const rules = new URLSearchParams(search)
+  rules.set('view', 'routes')
+  rules.delete('pricing')
   const id = search.get('model')
   const offset = Number(search.get('first'))
   const first =
@@ -237,8 +305,13 @@ export function AvailableModelsPage() {
     return (
       <section className="grid min-w-0 gap-3">
         {error}
+        {routeStatus}
         {model ? (
-          <ModelDetails model={model}>
+          <ModelDetails
+            model={model}
+            pending={route.pending(model)}
+            onRoute={route.open}
+          >
             <PublicModel model={model} />
             <div className="grid gap-1">
               <h2 className="font-semibold">{t('endpoint')}</h2>
@@ -264,13 +337,74 @@ export function AvailableModelsPage() {
   }
 
   const models = query.data?.models ?? []
-  const headings = new Map<AvailableModel, string>()
-  models.forEach((model, index) => {
-    const group = model.display_group || null
-    if (index === 0 || group !== (models[index - 1].display_group || null)) {
-      headings.set(model, group ?? t('catalogUngrouped'))
+  const draftReady = admin && groups.ready
+  const membership = new Map<
+    string,
+    { index: number; position: number; name: string }
+  >()
+  if (draftReady) {
+    groups.groups.forEach((group, index) => {
+      group.model_ids.forEach((id, position) => {
+        membership.set(id, { index, position, name: group.name })
+      })
+    })
+  }
+  const ordered = models
+    .map((model, serverIndex) => {
+      const match = membership.get(model.id)
+      return {
+        model,
+        serverIndex,
+        groupIndex: draftReady ? (match?.index ?? -1) : null,
+        groupName: draftReady
+          ? (match?.name ?? null)
+          : model.display_group || null,
+        position: match?.position ?? Infinity,
+      }
+    })
+    .sort((left, right) => {
+      if (!draftReady) return left.serverIndex - right.serverIndex
+      const leftRank =
+        left.groupIndex !== null && left.groupIndex >= 0
+          ? left.groupIndex
+          : Infinity
+      const rightRank =
+        right.groupIndex !== null && right.groupIndex >= 0
+          ? right.groupIndex
+          : Infinity
+      if (leftRank !== rightRank) return leftRank - rightRank
+      if (leftRank !== Infinity && left.position !== right.position)
+        return left.position - right.position
+      return left.serverIndex - right.serverIndex
+    })
+  const displayModels = ordered.map((row) => row.model)
+  const headings = new Map<AvailableModel, { title: string; index: number }>()
+  const rowGroupIndex = new Map<AvailableModel, number>()
+  ordered.forEach((row, index) => {
+    const groupIndex = row.groupIndex ?? -1
+    rowGroupIndex.set(row.model, groupIndex)
+    const previous = ordered[index - 1]
+    const sameHeading =
+      index > 0 &&
+      (draftReady
+        ? row.groupIndex === previous?.groupIndex
+        : row.groupName === (previous?.groupName ?? null))
+    if (!sameHeading) {
+      headings.set(row.model, {
+        index: groupIndex,
+        title:
+          draftReady && groupIndex >= 0
+            ? row.groupName?.trim() || t('catalogGroupName')
+            : (row.groupName ?? t('catalogUngrouped')),
+      })
     }
   })
+  const lastModelId = displayModels[displayModels.length - 1]?.id
+  const showTailUngrouped =
+    draftReady &&
+    groups.groups.length > 0 &&
+    displayModels.length > 0 &&
+    !ordered.some((row) => row.groupIndex === -1)
 
   const columns: Array<
     DataTableColumnDef<AvailableModelsResponse['models'][number]>
@@ -314,6 +448,7 @@ export function AvailableModelsPage() {
       header: t('endpoint'),
       cell: ({ row }) => nodes(row.original),
     },
+    { id: 'actions', header: () => null, cell: CatalogTrigger },
   ]
 
   const pagination = {
@@ -323,167 +458,226 @@ export function AvailableModelsPage() {
     onChange: changePage,
   }
 
-  if (me?.is_admin && editing) {
-    return (
-      <section
-        data-foundation-route-id="R-AVAILABLE-MODELS"
-        className="min-w-0"
-      >
-        <AvailableModelGroupEditor
-          key={me.user_id}
-          models={models}
-          close={() => setEditing(false)}
-          pagination={pagination}
-          loadingPage={query.isPending || (query.isError && query.isFetching)}
-          retryPage={query.isError ? refresh : undefined}
-        />
-      </section>
-    )
-  }
-
   return (
-    <section
-      className="grid min-w-0 max-w-full gap-3"
-      data-foundation-route-id="R-AVAILABLE-MODELS"
-    >
-      <HeaderActions>
-        {me?.is_admin && (
+    <CatalogGroupsProvider value={groups}>
+      <section
+        className="grid min-w-0 max-w-full gap-3"
+        data-foundation-route-id="R-AVAILABLE-MODELS"
+      >
+        <HeaderActions>
+          <CatalogGroupGlobalMenu />
           <Button
+            aria-label={t('refresh')}
+            loading={busy}
+            onClick={refresh}
             variant="outline"
-            className="text-sm"
-            onClick={() => setEditing(true)}
           >
-            {t('catalogEditGroups')}
+            <RefreshCw aria-hidden="true" />
           </Button>
+        </HeaderActions>
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,35%)] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(9rem,22%)]">
+          <span className="col-span-2 text-sm font-medium sm:col-auto">
+            {t('availableModels')} {query.data?.total}
+          </span>
+          <Input
+            className="min-w-0"
+            type="search"
+            aria-label={t('modelKeyword')}
+            placeholder={t('modelKeyword')}
+            value={q}
+            onChange={(e) => filter('q', e.target.value)}
+          />
+          <Select
+            className="min-w-0 flex-1"
+            aria-label={t('providerKind')}
+            value={provider ?? ''}
+            onChange={(e) => filter('provider', e.target.value)}
+          >
+            <option value="">{t('modelProviders')}</option>
+            {providers.map((value) => (
+              <option key={value} value={value}>
+                {providerName(value, t)}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {error}
+        {routeStatus}
+        <CatalogGroupToolbar />
+        {!query.isPending && !models.length && (
+          <Link
+            className="justify-self-start text-sm underline"
+            to={{ search: rules.toString() }}
+          >
+            {t('modelAllRules')}
+          </Link>
         )}
-        <Button
-          variant="outline"
-          onClick={() => {
-            const next = new URLSearchParams(search)
-            next.set('view', 'routes')
-            void navigate({ search: next.toString() })
-          }}
-        >
-          {t('modelRoute')}
-        </Button>
-        <Button
-          aria-label={t('refresh')}
-          loading={busy}
-          onClick={refresh}
-          variant="outline"
-        >
-          <RefreshCw aria-hidden="true" />
-        </Button>
-      </HeaderActions>
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,35%)] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(9rem,22%)]">
-        <span className="col-span-2 text-sm font-medium sm:col-auto">
-          {t('availableModels')} {query.data?.total}
-        </span>
-        <Input
-          className="min-w-0"
-          type="search"
-          aria-label={t('modelKeyword')}
-          placeholder={t('modelKeyword')}
-          value={q}
-          onChange={(e) => filter('q', e.target.value)}
-        />
-        <Select
-          className="min-w-0 flex-1"
-          aria-label={t('providerKind')}
-          value={provider ?? ''}
-          onChange={(e) => filter('provider', e.target.value)}
-        >
-          <option value="">{t('modelProviders')}</option>
-          {providers.map((value) => (
-            <option key={value} value={value}>
-              {providerName(value, t)}
-            </option>
-          ))}
-        </Select>
-      </div>
-      {error}
-      <div className="min-w-0">
-        <DataTable
-          className="min-w-[60rem] table-fixed"
-          headerAttributes={({ id }) => ({
-            className: {
-              id: 'w-[22%]',
-              routes: 'w-[21%]',
-              tuning: 'w-[15%]',
-              price: 'w-[24%]',
-            }[id],
-          })}
-          cellAttributes={({ column, row }) => ({
-            rowSpan:
-              column.id === 'id' ||
-              column.id === 'price' ||
-              column.id === 'nodes'
-                ? row.original.upstream_models.length
-                : undefined,
-          })}
-          wrapRow={(model, row) => (
-            <>
-              {headings.has(model) && (
-                <tr>
-                  <th
-                    colSpan={columns.length}
-                    className="h-8 py-1 text-xs whitespace-normal text-foreground wrap-anywhere"
+        <div className="min-w-0">
+          <DataTable
+            className="min-w-[60rem] table-fixed"
+            headerAttributes={({ id }) => ({
+              className: {
+                id: 'w-[21%]',
+                routes: 'w-[19%]',
+                tuning: 'w-[14%]',
+                actions: 'w-14',
+                price: 'w-[24%]',
+              }[id],
+            })}
+            cellAttributes={({ column, row }) => ({
+              rowSpan:
+                column.id !== 'routes' && column.id !== 'tuning'
+                  ? row.original.upstream_models.length
+                  : undefined,
+            })}
+            rowAttributes={(model) => ({ 'data-model-row': model.id })}
+            getRowProps={(model) => {
+              const index = rowGroupIndex.get(model) ?? -1
+              const drop = draftReady
+                ? groups.modelDropHandlers(index, model.id)
+                : {}
+              const dropPosition =
+                groups.dropTarget?.kind === 'model' &&
+                groups.dropTarget.modelId === model.id
+                  ? groups.dropTarget.position
+                  : null
+              const dragging =
+                groups.dragging?.kind === 'model' &&
+                groups.dragging.id === model.id
+              return {
+                ...drop,
+                className:
+                  [
+                    dropPosition ? `pf-drop-${dropPosition}` : '',
+                    dragging ? 'opacity-60' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined,
+              }
+            }}
+            wrapRow={(model, row) => {
+              const heading = headings.get(model)
+              return (
+                <>
+                  {heading && (
+                    <tr>
+                      <th
+                        colSpan={columns.length}
+                        className="h-auto py-1 text-xs whitespace-normal text-foreground wrap-anywhere"
+                      >
+                        <CatalogGroupHeader
+                          index={heading.index}
+                          title={heading.title}
+                          variant="table"
+                        />
+                      </th>
+                    </tr>
+                  )}
+                  <CatalogMenu
+                    {...commands(model)}
+                    extra={model.upstream_models.slice(1).map((name) => (
+                      <tr key={name}>
+                        <td>
+                          <Upstream model={model} name={name} />
+                        </td>
+                        <td>
+                          <Tuning model={model} name={name} />
+                        </td>
+                      </tr>
+                    ))}
                   >
-                    <h2>{headings.get(model)}</h2>
-                  </th>
-                </tr>
-              )}
-              {row}
-              {model.upstream_models.slice(1).map((name) => (
-                <tr key={name}>
-                  <td>
-                    <Upstream model={model} name={name} />
-                  </td>
-                  <td>
-                    <Tuning model={model} name={name} />
-                  </td>
-                </tr>
-              ))}
-            </>
-          )}
-          columns={columns}
-          data={models}
-          getRowId={(model) => model.id}
-          label={t('availableModels')}
-          loading={query.isPending}
-          renderCard={(model) => (
-            <>
-              {headings.has(model) && (
-                <h2 className="mb-2 text-sm font-semibold wrap-anywhere">
-                  {headings.get(model)}
-                </h2>
-              )}
-              <article className="grid gap-2 rounded-lg border bg-card p-3 text-sm">
-                <PublicModel model={model} />
-                {nodes(model)}
-                <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-                  <span>{t('bwCandidates')}</span>
-                  <span>{t('catalogTuning')}</span>
-                </div>
-                {model.upstream_models.map((name) => (
-                  <div
-                    className="grid grid-cols-2 items-center gap-2"
-                    key={name}
-                  >
-                    <Upstream model={model} name={name} />
-                    <Tuning model={model} name={name} />
-                  </div>
-                ))}
-                <Price model={model} />
-              </article>
-            </>
-          )}
+                    {row}
+                  </CatalogMenu>
+                  {model.id === lastModelId && showTailUngrouped && (
+                    <tr>
+                      <th
+                        colSpan={columns.length}
+                        className="h-auto py-1 text-xs whitespace-normal text-foreground wrap-anywhere"
+                      >
+                        <CatalogGroupHeader
+                          index={-1}
+                          title={t('catalogUngrouped')}
+                          variant="table"
+                        />
+                      </th>
+                    </tr>
+                  )}
+                </>
+              )
+            }}
+            columns={columns}
+            data={displayModels}
+            getRowId={(model) => model.id}
+            label={t('availableModels')}
+            loading={query.isPending}
+            renderCard={(model) => {
+              const heading = headings.get(model)
+              const index = rowGroupIndex.get(model) ?? -1
+              const drop = draftReady
+                ? groups.modelDropHandlers(index, model.id)
+                : {}
+              const dropPosition =
+                groups.dropTarget?.kind === 'model' &&
+                groups.dropTarget.modelId === model.id
+                  ? groups.dropTarget.position
+                  : null
+              const dragging =
+                groups.dragging?.kind === 'model' &&
+                groups.dragging.id === model.id
+              return (
+                <>
+                  {heading && (
+                    <CatalogGroupHeader
+                      index={heading.index}
+                      title={heading.title}
+                      variant="card"
+                    />
+                  )}
+                  <CatalogMenu {...commands(model)}>
+                    <article
+                      {...drop}
+                      data-model-card={model.id}
+                      className={`grid gap-2 rounded-lg border bg-card p-3 text-sm ${dropPosition ? `pf-drop-${dropPosition}` : ''} ${dragging ? 'opacity-60' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <PublicModel model={model} />
+                        <CatalogTrigger />
+                      </div>
+                      {nodes(model)}
+                      <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                        <span>{t('bwCandidates')}</span>
+                        <span>{t('catalogTuning')}</span>
+                      </div>
+                      {model.upstream_models.map((name) => (
+                        <div
+                          className="grid grid-cols-2 items-center gap-2"
+                          key={name}
+                        >
+                          <Upstream model={model} name={name} />
+                          <Tuning model={model} name={name} />
+                        </div>
+                      ))}
+                      <Price model={model} />
+                    </article>
+                  </CatalogMenu>
+                  {model.id === lastModelId && showTailUngrouped && (
+                    <CatalogGroupHeader
+                      index={-1}
+                      title={t('catalogUngrouped')}
+                      variant="card"
+                    />
+                  )}
+                </>
+              )
+            }}
+          />
+        </div>
+        <TablePagination
+          {...pagination}
+          pageSizeOptions={STANDARD_PAGE_SIZE_OPTIONS}
         />
-      </div>
-      <TablePagination
-        {...pagination}
-        pageSizeOptions={STANDARD_PAGE_SIZE_OPTIONS}
-      />
-    </section>
+        <CatalogGroupDialogs />
+      </section>
+    </CatalogGroupsProvider>
   )
 }

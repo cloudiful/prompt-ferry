@@ -12,6 +12,8 @@ export const coreMessages = {
     modelProviders: '全部供应商',
     modelMissing: '该模型不可用',
     modelRuleMissing: '该路由已不可用，请刷新模型。',
+    modelSharedRule: '这是共享路由，修改会影响所有匹配 {pattern} 的模型。',
+    modelAllRules: '全部路由规则',
     modelReasoning: '推理',
     modelInputs: '输入模态',
     modelOutputs: '输出模态',
@@ -100,6 +102,9 @@ export const coreMessages = {
     modelProviders: 'All providers',
     modelMissing: 'Model unavailable',
     modelRuleMissing: 'Route unavailable. Refresh the model.',
+    modelSharedRule:
+      'Changes to this shared route affect all models matching {pattern}.',
+    modelAllRules: 'All route rules',
     modelReasoning: 'Reasoning',
     modelInputs: 'Input modalities',
     modelOutputs: 'Output modalities',

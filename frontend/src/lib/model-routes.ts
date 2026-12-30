@@ -24,6 +24,23 @@ async function fetchModelRoutesPage(
   )
 }
 
+export async function findModelRoute(ruleId: string, signal: AbortSignal) {
+  let first = 0
+  for (;;) {
+    const page = expectData(
+      await listModelRoutes<true>(
+        withData({ signal, query: { first, rows: 200 } }),
+      ),
+    )
+    if (page.first !== first) return null
+    const match = page.routes.find((route) => route.rule_id === ruleId)
+    if (match) return match
+    const next = page.first + page.rows
+    if (!page.routes.length || next <= first || next >= page.total) return null
+    first = next
+  }
+}
+
 export function modelRoutePageQueryKey(first: number, rows: number) {
   return listModelRoutesQueryKey({ query: { first, rows } })
 }

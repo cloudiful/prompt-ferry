@@ -11,7 +11,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert } from '@cloudiful/ui/feedback'
 import { LoaderCircle, Plus, RefreshCw } from 'lucide-react'
 import {
-  modelRouteFormToRequest,
   modelRouteToForm,
   createEmptyModelRouteForm,
 } from '@/admin-mappers/forms/model-route'
@@ -23,7 +22,6 @@ import type {
   ProviderEndpoint,
 } from '@/generated/admin-api'
 import {
-  createModelRouteMutation,
   deleteModelRouteMutation,
   listModelRoutesOptions,
   listUserOptionsOptions,
@@ -32,6 +30,7 @@ import {
   testModelRouteMutation,
   updateModelRouteMutation,
 } from '@/generated/admin-api/@tanstack/react-query.gen'
+import { useModelRouteSave } from '@/components/endpoints/useModelRouteSave'
 import { ModelRouteDialog } from '@/components/endpoints/ModelRouteDialog'
 import { usePageHeaderPath } from '@/components/layout/HeaderPathContext'
 import { ModelRouteTestResultsDialog } from '@/components/endpoints/ModelRouteTestResultsDialog'
@@ -176,7 +175,7 @@ export function ModelRoutesPage() {
   })
   const catalogState = useOpenRouterCatalog({ enabled: isAdmin, poll: true })
 
-  const createModelRoute = useMutation(createModelRouteMutation())
+  const saveRoute = useModelRouteSave()
   const updateModelRoute = useMutation(updateModelRouteMutation())
   const deleteModelRouteRecord = useMutation(deleteModelRouteMutation())
   const testModelRouteProbe = useMutation(testModelRouteMutation())
@@ -404,50 +403,23 @@ export function ModelRoutesPage() {
   }
 
   async function submitModelRoute(currentForm: ModelRouteForm): Promise<void> {
-    const ruleId = currentForm.rule_id || null
-    const capturedRuleId = ruleId
-    const body = capturePayload(modelRouteFormToRequest(currentForm))
     const capturedFirst = firstRef.current
     const capturedRows = rowsRef.current
     const generation = dialogGenerationRef.current
-
-    try {
-      const outcome = await asyncAction.run(
-        modelRouteActionKey(capturedRuleId),
-        async () => {
-          const saved = capturedRuleId
-            ? await updateModelRoute.mutateAsync({
-                path: { rule_id: capturedRuleId },
-                body,
-              })
-            : await createModelRoute.mutateAsync({ body })
-          await queryClient.invalidateQueries({
-            queryKey: meListModelsQueryKey(),
-          })
-          const refreshedPage = await refreshModelRoutePage(
-            queryClient,
-            capturedFirst,
-            capturedRows,
-          )
-          setPageAfterRefresh(refreshedPage, capturedFirst, capturedRows)
-          return saved
-        },
-        'save',
+    const saved = await saveRoute(currentForm, async () => {
+      const refreshed = await refreshModelRoutePage(
+        queryClient,
+        capturedFirst,
+        capturedRows,
       )
-      if (!outcome.executed) return
-      if (
-        dialogOpenRef.current &&
-        dialogGenerationRef.current === generation &&
-        dialogRuleIdRef.current === capturedRuleId
-      ) {
-        dialogOpenRef.current = false
-        dialogRuleIdRef.current = null
-        setDialogForm(null)
-        dialogGenerationRef.current += 1
-      }
-      notifySuccess(t('saved'))
-    } catch (cause) {
-      reportApiError(cause)
+      setPageAfterRefresh(refreshed, capturedFirst, capturedRows)
+    })
+    if (
+      saved &&
+      dialogOpenRef.current &&
+      dialogGenerationRef.current === generation
+    ) {
+      changeDialogOpen(false)
     }
   }
 

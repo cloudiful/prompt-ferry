@@ -9,7 +9,11 @@ import { CatalogPrice } from './CatalogPrice'
 export function ModelDetails({
   model,
   children,
+  onRoute,
+  pending,
 }: {
+  onRoute: (model: AvailableModel, trigger: HTMLButtonElement) => void
+  pending: boolean
   model: AvailableModel
   children: ReactNode
 }) {
@@ -61,19 +65,8 @@ export function ModelDetails({
           <>
             <Button
               variant="outline"
-              onClick={() =>
-                navigate(
-                  { search: params.toString() },
-                  {
-                    state: {
-                      routeForModel: {
-                        rule: model.winning_route_id,
-                        model: model.id,
-                      },
-                    },
-                  },
-                )
-              }
+              disabled={pending}
+              onClick={(event) => onRoute(model, event.currentTarget)}
             >
               {t(model.winning_route_id ? 'editModelRoute' : 'newModelRoute')}
             </Button>

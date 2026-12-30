@@ -101,11 +101,12 @@ export function validateGroupIds(
   return null
 }
 
-function useModelCatalog() {
+function useModelCatalog(enabled = true) {
   const { t } = useLocale()
   const client = useQueryClient()
   const query = useQuery({
     ...getModelCatalogOptions(),
+    enabled,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -128,28 +129,33 @@ function useModelCatalog() {
   })
   const pending = action.isPending(actionKey)
   const [error, setError] = useState('')
+  const [conflict, setConflict] = useState(false)
   async function save(
     body: ModelCatalogSettings,
     origin: 'routeLegacy' | 'toggle' | 'inline',
-  ) {
+  ): Promise<ModelCatalogSettings | null> {
     if (body.version === undefined) {
       setError(t('routeSettingsChanged'))
-      return false
+      setConflict(false)
+      return null
     }
     try {
       const outcome = await action.run(
         actionKey,
         () => {
           setError('')
+          setConflict(false)
           return mutation.mutateAsync({ body })
         },
         origin,
       )
-      return outcome.executed
+      return outcome.executed ? outcome.value : null
     } catch (cause) {
       const message = formatApiError(cause)
+      const isConflict = message.includes('model_catalog_conflict')
+      setConflict(isConflict)
       setError(
-        message.includes('model_catalog_conflict')
+        isConflict
           ? t(
               origin === 'toggle'
                 ? 'routeSettingsChanged'
@@ -159,7 +165,7 @@ function useModelCatalog() {
             )
           : message,
       )
-      return false
+      return null
     }
   }
   return {
@@ -168,23 +174,39 @@ function useModelCatalog() {
     origin: action.pendingOrigin(actionKey),
     loading: query.isFetching,
     error: error || (query.isError ? formatApiError(query.error) : ''),
-    clearError: () => setError(''),
+    conflict,
+    clearError: () => {
+      setError('')
+      setConflict(false)
+    },
     retry: () => {
       setError('')
+      setConflict(false)
       return query.refetch()
     },
     save,
   }
 }
 
-export function useModelGroupEditor() {
-  const { settings, pending, loading, error, retry, save } = useModelCatalog()
-  return {
+export function useModelGroupEditor(options: { enabled?: boolean } = {}) {
+  const {
     settings,
     pending,
     loading,
     error,
     retry,
+    conflict,
+    clearError,
+    save,
+  } = useModelCatalog(options.enabled ?? true)
+  return {
+    settings,
+    pending,
+    loading,
+    error,
+    conflict,
+    retry,
+    clearError,
     saveGroups: (snapshot: ModelCatalogSettings, groups: Groups) =>
       save({ ...snapshot, display_groups: groups }, 'inline'),
   }
