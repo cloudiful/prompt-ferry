@@ -77,9 +77,14 @@ export function TokenPlanQuotaWindowRow({
 
   const percentage = remaining === null ? null : remainingPercent(adapted)
   const resetLabel =
-    remaining === null
-      ? '-'
-      : formatCompactResetCountdown(resetMs, t as unknown as TranslateFn)
+    remaining !== null && resetMs !== null && resetMs > 0
+      ? t('quotaResetIn', {
+          time: formatCompactResetCountdown(
+            resetMs,
+            t as unknown as TranslateFn,
+          ),
+        })
+      : null
   const shortLabel =
     shortWindowLabel(
       row.kind,
@@ -95,8 +100,8 @@ export function TokenPlanQuotaWindowRow({
       data-quota-muted={muted ? 'true' : 'false'}
       data-quota-row={row.sourceId}
     >
-      <div className="grid min-w-0 gap-1">
-        <div className="flex min-w-0 items-baseline justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span
             className={
               muted
@@ -107,6 +112,12 @@ export function TokenPlanQuotaWindowRow({
           >
             {visibleLabel}
           </span>
+          <span className="whitespace-nowrap">
+            {t('quotaRemainingPercent')}{' '}
+            <strong className="text-sm font-semibold">
+              {percentage === null ? '—' : `${Number(percentage.toFixed(1))}%`}
+            </strong>
+          </span>
           {caption !== null ? (
             <span className="min-w-0 break-words text-right text-muted-foreground">
               {caption}
@@ -115,42 +126,32 @@ export function TokenPlanQuotaWindowRow({
           ) : null}
         </div>
         {percentage === null ? (
-          <div className="flex h-8 min-h-8 items-center justify-between gap-2 rounded-md border border-dashed px-2 text-xs text-muted-foreground">
-            <span aria-hidden="true">—</span>
-            <span>{resetLabel}</span>
-          </div>
+          <div className="h-1.5 min-w-12 flex-1 rounded-full border border-dashed" />
         ) : (
           <div
-            aria-label={accessibleLabel}
+            aria-label={`${accessibleLabel} · ${t('quotaRemainingPercent')}`}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={percentage}
-            className="relative h-8 min-h-8 w-full overflow-hidden rounded-md bg-muted"
+            className="order-last h-1.5 basis-full overflow-hidden rounded-full bg-muted @[18rem]:order-none @[18rem]:min-w-12 @[18rem]:flex-1"
             role="progressbar"
           >
             <div
-              className={muted ? 'h-full bg-muted-foreground/40' : 'h-full'}
+              className={
+                muted
+                  ? 'h-full rounded-full bg-muted-foreground/40'
+                  : 'h-full rounded-full'
+              }
               data-quota-fill={muted ? 'muted' : 'colored'}
               style={{
                 ...(muted ? {} : { backgroundColor: progressColor(adapted) }),
                 width: `${percentage}%`,
               }}
             />
-            <div className="absolute inset-0 flex min-w-0 items-center justify-between gap-2 px-1.5 text-xs">
-              <span
-                className={
-                  muted
-                    ? 'rounded bg-background/85 px-1 font-semibold whitespace-nowrap text-muted-foreground'
-                    : 'rounded bg-background/85 px-1 font-semibold whitespace-nowrap text-foreground'
-                }
-              >
-                {percentage.toFixed(1)}%
-              </span>
-              <span className="min-w-0 truncate rounded bg-background/85 px-1 text-muted-foreground">
-                {resetLabel}
-              </span>
-            </div>
           </div>
+        )}
+        {resetLabel && (
+          <span className="ml-auto text-muted-foreground">{resetLabel}</span>
         )}
       </div>
     </div>

@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { LoaderCircle } from 'lucide-react'
-import { Button as LocalButton } from '@/components/ui/button'
+import { EmptyState, ErrorState, LoadingState } from '@cloudiful/ui/feedback'
 import { Button } from '@cloudiful/ui/controls'
 import type { QuotaKeyObservationTrendResponse } from '@/generated/admin-api'
 import { useDisplayTimeZone } from '@/lib/display-timezone'
@@ -159,19 +158,20 @@ export function KeyQuotaObservationChart({
       ) : null}
 
       {loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-          <span>{t('quotaTrendLoading')}</span>
-        </div>
+        <LoadingState density="compact">{t('quotaTrendLoading')}</LoadingState>
       ) : failed ? (
-        <p className="text-sm text-destructive">
-          {t('quotaTrendError')}{' '}
-          <LocalButton onClick={onRetry} size="sm" type="button" variant="link">
-            {t('quotaTrendRetry')}
-          </LocalButton>
-        </p>
+        <ErrorState
+          density="compact"
+          action={
+            <Button onClick={onRetry} variant="outline">
+              {t('quotaTrendRetry')}
+            </Button>
+          }
+        >
+          {t('quotaTrendError')}
+        </ErrorState>
       ) : panels.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('quotaTrendEmpty')}</p>
+        <EmptyState density="compact">{t('quotaTrendEmpty')}</EmptyState>
       ) : (
         <div className="grid min-w-0 gap-3">
           {panels.map((panel) => (
@@ -179,55 +179,54 @@ export function KeyQuotaObservationChart({
               className="grid min-w-0 gap-2 rounded-md border p-2"
               key={panel.group.key}
             >
-              <h4 className="text-xs font-medium">
-                {panelLabel(panel.group.unit, panel.group.metric)}
-              </h4>
-              <div
-                aria-label={t('quotaTrendLegendLabel')}
-                className="max-h-24 overflow-y-auto"
-                role="group"
-              >
-                <div className="flex min-w-0 flex-wrap gap-x-1 gap-y-1">
-                  {panel.entries.map((entry) => {
-                    const isVisible = !panel.hidden.has(entry.name)
-                    return (
-                      <Button
-                        aria-pressed={isVisible}
-                        className="[&_svg:not([class*='size-'])]:size-4 min-h-6 min-w-0 items-start justify-start whitespace-normal px-1.5 py-0.5 text-left text-xs"
-                        key={entry.name}
-                        onClick={() =>
-                          toggleSeries(panel.group.key, entry.name)
-                        }
-                        type="button"
-                        variant="ghost"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="mt-1 size-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: entry.color }}
-                        />
-                        <span
-                          className={
-                            isVisible
-                              ? 'min-w-0 break-words'
-                              : 'min-w-0 break-words line-through text-muted-foreground'
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <h4 className="text-xs font-medium">
+                  {panelLabel(panel.group.unit, panel.group.metric)}
+                </h4>
+                <div
+                  aria-label={t('quotaTrendLegendLabel')}
+                  className="max-h-24 min-w-0 overflow-y-auto"
+                  role="group"
+                >
+                  <div className="flex min-w-0 flex-wrap gap-x-1 gap-y-1">
+                    {panel.entries.map((entry) => {
+                      const isVisible = !panel.hidden.has(entry.name)
+                      return (
+                        <Button
+                          aria-pressed={isVisible}
+                          className="[&_svg:not([class*='size-'])]:size-4 min-h-6 min-w-0 items-start justify-start whitespace-normal px-1.5 py-0.5 text-left text-xs"
+                          key={entry.name}
+                          onClick={() =>
+                            toggleSeries(panel.group.key, entry.name)
                           }
+                          type="button"
+                          variant="ghost"
                         >
-                          {entry.name}
-                        </span>
-                      </Button>
-                    )
-                  })}
+                          <span
+                            aria-hidden="true"
+                            className="mt-1 size-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: entry.color }}
+                          />
+                          <span
+                            className={
+                              isVisible
+                                ? 'min-w-0 break-words'
+                                : 'min-w-0 break-words line-through text-muted-foreground'
+                            }
+                          >
+                            {entry.name}
+                          </span>
+                        </Button>
+                      )
+                    })}
+                  </div>
                 </div>
               </div>
               <Suspense
                 fallback={
-                  <div className="flex h-[20rem] items-center justify-center text-sm text-muted-foreground">
-                    <LoaderCircle
-                      aria-hidden="true"
-                      className="size-4 animate-spin"
-                    />
-                  </div>
+                  <LoadingState density="compact">
+                    {t('quotaTrendLoading')}
+                  </LoadingState>
                 }
               >
                 <UsageChart option={panel.option as EChartsOption} />

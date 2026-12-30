@@ -171,14 +171,8 @@ export function TokenPlanQuotaWindows({
                 {group.modelName}
               </h3>
             ) : null}
-            {observation &&
-            (observation.stale || observation.last_error_code || retryAt) ? (
+            {observation && (observation.last_error_code || retryAt) ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                {observation.stale ? (
-                  <span className="text-amber-700 dark:text-amber-300">
-                    {t('quotaCachedObservation')}
-                  </span>
-                ) : null}
                 {observation.last_error_code ? (
                   <span className="break-words text-amber-700 dark:text-amber-300">
                     {t('quotaRefreshFailedCached')}
@@ -199,7 +193,7 @@ export function TokenPlanQuotaWindows({
               </div>
             ) : null}
             {group.rows.length > 0 ? (
-              <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+              <div className="grid min-w-0 gap-2">
                 {group.rows.map((row) => (
                   <TokenPlanQuotaWindowRow
                     key={row.sourceId}

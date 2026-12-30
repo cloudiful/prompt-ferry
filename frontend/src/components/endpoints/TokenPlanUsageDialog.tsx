@@ -173,22 +173,26 @@ export function TokenPlanUsageDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[calc(100dvh-2rem)] border-0 p-0 sm:max-w-[min(calc(100vw_-_2rem),72rem)]"
+        className="max-h-[calc(100dvh-2rem)] border-0 p-0 sm:max-w-2xl"
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogFrame
+          className="gap-1 px-4 py-2 [&_.cfui-frame-header]:items-center"
           closeLabel={t('close')}
           onClose={() => onOpenChange(false)}
           title={
             <DialogTitle asChild>
-              <span>
-                {t('tokenPlanUsage')} / {endpointName}
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                {t('tokenPlanUsage')}
+                <span className="break-all text-sm font-normal text-muted-foreground">
+                  {endpointName}
+                </span>
               </span>
             </DialogTitle>
           }
         >
           <div
-            className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto overscroll-contain pr-1 text-xs"
+            className="@container grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] divide-y overflow-y-auto overscroll-contain text-xs"
             data-quota-dialog={endpointId}
             data-quota-provider={provider}
           >
@@ -206,11 +210,6 @@ export function TokenPlanUsageDialog({
               )
             ) : (
               <>
-                {snapshot.state === 'stale' ? (
-                  <Badge className="w-fit text-amber-700 dark:text-amber-300">
-                    {t('quotaCachedObservation')}
-                  </Badge>
-                ) : null}
                 {usage.keys.map((key) => {
                   const status = quotaStatusForKey(key, snapshot.state, nowMs)
                   const muted = isMutedQuotaStatus(status)
@@ -220,34 +219,36 @@ export function TokenPlanUsageDialog({
                   )
                   const deepseekEntries = key.deepseek_balance?.balances ?? []
                   return (
-                    <details
-                      className="min-w-0 border-b last:border-b-0"
+                    <section
+                      className="grid min-w-0 items-center gap-y-1 py-2 @[30rem]:grid-cols-[fit-content(33%)_minmax(0,1fr)] @[30rem]:gap-x-4"
                       data-quota-key={key.key_id}
                       data-quota-muted={muted ? 'true' : 'false'}
                       key={key.key_id}
-                      open
                     >
-                      <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 py-2 [&::-webkit-details-marker]:hidden">
-                        <span className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span
-                            className="min-w-0 break-all font-semibold text-foreground"
-                            title={key.key_label}
-                          >
-                            {key.key_label}
-                          </span>
-                          <TokenPlanKeyQuotaStatus status={status} />
-                          {key.openrouter_balance?.is_free_tier ? (
-                            <Badge title={t('tokenPlanFreeTierHint')}>
-                              {t('tokenPlanFreeTier')}
-                            </Badge>
-                          ) : null}
+                      <h3 className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span
+                          className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground"
+                          title={key.key_label}
+                        >
+                          {key.key_label}
                         </span>
-                      </summary>
+                        <TokenPlanKeyQuotaStatus
+                          status={status}
+                          hasModelError={key.model_remains.some(
+                            (model) => model.observation?.last_error_code,
+                          )}
+                        />
+                        {key.openrouter_balance?.is_free_tier ? (
+                          <Badge title={t('tokenPlanFreeTierHint')}>
+                            {t('tokenPlanFreeTier')}
+                          </Badge>
+                        ) : null}
+                      </h3>
                       <div
                         className={
                           muted
-                            ? 'grid min-w-0 gap-3 px-1 pb-3 text-muted-foreground'
-                            : 'grid min-w-0 gap-3 px-1 pb-3'
+                            ? 'grid min-w-0 gap-2 text-muted-foreground'
+                            : 'grid min-w-0 gap-2'
                         }
                       >
                         {!key.ok ? (
@@ -419,7 +420,7 @@ export function TokenPlanUsageDialog({
                           </>
                         )}
                       </div>
-                    </details>
+                    </section>
                   )
                 })}
                 {usage.keys.length === 0 ? (
