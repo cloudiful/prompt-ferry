@@ -44,6 +44,7 @@ export type EndpointForm = {
   // the user-typed value (empty means untouched); `has_saved_proxy_url`
   // mirrors the response-side `has_proxy_url` indicator.
   proxy_url: string
+  saved_proxy_url: string
   has_saved_proxy_url: boolean
   // Issue #392 Phase L: endpoint default schedule. Empty means all-day;
   // `active_windows_touched` tracks omit-when-untouched like targets.

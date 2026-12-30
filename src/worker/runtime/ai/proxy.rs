@@ -13,6 +13,8 @@ use std::time::Duration;
 use crate::db;
 
 static PROXY_CLIENT_POOL: OnceLock<Mutex<HashMap<(String, String), Client>>> = OnceLock::new();
+static RESTRICTED_PROXY_CLIENT_POOL: OnceLock<Mutex<HashMap<(String, String), Client>>> =
+    OnceLock::new();
 
 fn pool() -> &'static Mutex<HashMap<(String, String), Client>> {
     PROXY_CLIENT_POOL.get_or_init(|| Mutex::new(HashMap::new()))
@@ -20,6 +22,16 @@ fn pool() -> &'static Mutex<HashMap<(String, String), Client>> {
 
 fn lock_pool() -> std::sync::MutexGuard<'static, HashMap<(String, String), Client>> {
     pool()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn restricted_pool() -> &'static Mutex<HashMap<(String, String), Client>> {
+    RESTRICTED_PROXY_CLIENT_POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_restricted_pool() -> std::sync::MutexGuard<'static, HashMap<(String, String), Client>> {
+    restricted_pool()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -52,6 +64,44 @@ pub(super) fn client_for_proxy(proxy_url: &str, base_url: &str) -> Result<Client
     let client = build_proxy_client(&validated)?;
     lock_pool().insert(key, client.clone());
     Ok(client)
+}
+
+fn build_restricted_proxy_client(validated_proxy: &str) -> Result<Client, String> {
+    let redacted = db::redact_proxy_url_for_log(validated_proxy);
+    let proxy = Proxy::all(validated_proxy)
+        .map_err(|_| format!("invalid proxy {redacted}: unsupported proxy URL"))?;
+    Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .https_only(true)
+        .no_proxy()
+        .proxy(proxy)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| format!("invalid proxy {redacted}: failed to build proxy client"))
+}
+
+fn restricted_client_for_proxy(proxy_url: &str, base_url: &str) -> Result<Client, String> {
+    let trimmed = proxy_url.trim();
+    let validated =
+        db::validate_outbound_proxy_url(trimmed).map_err(|message| message.to_string())?;
+    let key = (validated.clone(), db::proxy_base_host(base_url));
+    {
+        let guard = lock_restricted_pool();
+        if let Some(client) = guard.get(&key) {
+            return Ok(client.clone());
+        }
+    }
+    let client = build_restricted_proxy_client(&validated)?;
+    lock_restricted_pool().insert(key, client.clone());
+    Ok(client)
+}
+
+fn route_proxy_url(route: &db::RouteConfig) -> Option<&str> {
+    route
+        .proxy_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 const RESTRICTED_DESTINATION: &str = "contributed credentials require an official upstream";
@@ -90,6 +140,9 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
         {
             return Err(RESTRICTED_DESTINATION.into());
         }
+        if let Some(proxy_url) = route_proxy_url(route) {
+            return restricted_client_for_proxy(proxy_url, &route.base_url);
+        }
         static DIRECT: OnceLock<Result<Client, String>> = OnceLock::new();
         return DIRECT
             .get_or_init(|| {
@@ -103,12 +156,7 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
             })
             .clone();
     }
-    let Some(proxy_url) = route
-        .proxy_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    else {
+    let Some(proxy_url) = route_proxy_url(route) else {
         return Ok(direct.clone());
     };
     client_for_proxy(proxy_url, &route.base_url)
@@ -117,14 +165,7 @@ pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Resu
 /// Redacted proxy for `tracing` fields. `None`/empty maps to `""`
 /// so callers can skip the field for direct routes.
 pub(super) fn redacted_proxy_for_log(route: &db::RouteConfig) -> String {
-    if requires_restricted_client(route) {
-        return String::new();
-    }
-    route
-        .proxy_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
+    route_proxy_url(route)
         .map(db::redact_proxy_url_for_log)
         .unwrap_or_default()
 }

@@ -153,10 +153,85 @@ pub struct TablePageQuery {
     pub rows: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AdminProviderEndpoint {
+    pub endpoint_id: Uuid,
+    pub scope: String,
+    pub owner_user_id: Option<i64>,
+    pub name: String,
+    pub provider: EndpointProvider,
+    pub provider_region: Option<EndpointRegion>,
+    #[serde(default)]
+    pub plan: EndpointPlan,
+    #[serde(default)]
+    pub service_tier: Option<String>,
+    pub base_url: String,
+    pub native_api: String,
+    pub native_api_source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_url: Option<String>,
+    #[serde(default)]
+    pub has_oauth_token: bool,
+    #[serde(default)]
+    pub has_proxy_url: bool,
+    #[serde(default)]
+    pub has_admin_api_key: bool,
+    #[serde(default)]
+    pub active_windows: Vec<db::ActiveWindow>,
+    pub key_lb_enabled: bool,
+    pub enabled: bool,
+    pub mcp_enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub api_keys: Vec<db::EndpointApiKey>,
+}
+
+impl AdminProviderEndpoint {
+    pub fn from_unified(endpoint: db::UnifiedProviderEndpoint, proxy_url: Option<String>) -> Self {
+        Self::from_pg(endpoint.into_pg(), proxy_url)
+    }
+
+    pub fn from_pg(endpoint: db::ProviderEndpoint, proxy_url: Option<String>) -> Self {
+        let proxy_url = if endpoint.scope == "admin" && endpoint.owner_user_id.is_none() {
+            proxy_url
+                .or_else(|| endpoint.proxy_url.clone())
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        } else {
+            None
+        };
+        Self {
+            endpoint_id: endpoint.endpoint_id,
+            scope: endpoint.scope,
+            owner_user_id: endpoint.owner_user_id,
+            name: endpoint.name,
+            provider: endpoint.provider,
+            provider_region: endpoint.provider_region,
+            plan: endpoint.plan,
+            service_tier: endpoint.service_tier,
+            base_url: endpoint.base_url,
+            native_api: endpoint.native_api,
+            native_api_source: endpoint.native_api_source,
+            proxy_url,
+            has_oauth_token: endpoint.has_oauth_token,
+            has_proxy_url: endpoint.has_proxy_url,
+            has_admin_api_key: endpoint.has_admin_api_key,
+            active_windows: endpoint.active_windows,
+            key_lb_enabled: endpoint.key_lb_enabled,
+            enabled: endpoint.enabled,
+            mcp_enabled: endpoint.mcp_enabled,
+            created_at: endpoint.created_at,
+            updated_at: endpoint.updated_at,
+            api_keys: endpoint.api_keys,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EndpointPageResponse {
     pub total: i64,
-    pub endpoints: Vec<db::ProviderEndpoint>,
+    pub endpoints: Vec<AdminProviderEndpoint>,
     pub first: i64,
     pub rows: i64,
 }
@@ -165,7 +240,11 @@ impl From<db::EndpointPage> for EndpointPageResponse {
     fn from(value: db::EndpointPage) -> Self {
         Self {
             total: value.total,
-            endpoints: value.endpoints,
+            endpoints: value
+                .endpoints
+                .into_iter()
+                .map(|endpoint| AdminProviderEndpoint::from_pg(endpoint, None))
+                .collect(),
             first: value.first,
             rows: value.rows,
         }

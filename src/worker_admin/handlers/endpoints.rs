@@ -34,7 +34,7 @@ pub(super) async fn list_endpoints(
     path = "/api/v1/admin/endpoints",
     request_body = EndpointRequest,
     responses(
-        (status = 200, body = db::ProviderEndpoint, description = "Created endpoint"),
+        (status = 200, body = AdminProviderEndpoint, description = "Created endpoint"),
         (status = 400, body = ErrorEnvelope, description = "Invalid endpoint request")
     ),
     tag = "endpoints"
@@ -55,6 +55,7 @@ pub(super) async fn create_endpoint(
         Err(response) => return response.into_response(),
     };
     let has_admin_api_key = input.admin_api_key.is_some();
+    let response_proxy_url = input.proxy_url.clone();
     let endpoint_id = uuid::Uuid::new_v4();
     match state
         .config_repository
@@ -78,7 +79,13 @@ pub(super) async fn create_endpoint(
             // freshly created endpoint never carries an OAuth token, so the
             // effective plan is the platform default. The removed post-save
             // re-fetch could turn a committed write into a false 404.
-            saved_endpoint_response(endpoint, false, mcp_enabled, has_admin_api_key)
+            saved_endpoint_response(
+                endpoint,
+                response_proxy_url,
+                false,
+                mcp_enabled,
+                has_admin_api_key,
+            )
         }
         Err(err) => internal(&state, err),
     }
@@ -90,7 +97,7 @@ pub(super) async fn create_endpoint(
     params(("endpoint_id" = uuid::Uuid, Path, description = "Endpoint ID")),
     request_body = EndpointKeysRequest,
     responses(
-        (status = 200, body = db::ProviderEndpoint, description = "Updated endpoint keys"),
+        (status = 200, body = AdminProviderEndpoint, description = "Updated endpoint keys"),
         (status = 400, body = ErrorEnvelope, description = "Invalid endpoint keys"),
         (status = 404, body = ErrorEnvelope, description = "Endpoint not found"),
         (status = 409, body = ErrorEnvelope, description = "Endpoint changed")
@@ -132,6 +139,7 @@ pub(super) async fn update_endpoint_keys(
         Ok(keys) => keys,
         Err(response) => return response.into_response(),
     };
+    let response_proxy_url = existing.proxy_url.clone();
     let endpoint = match state
         .config_repository
         .update_endpoint_keys(
@@ -152,7 +160,11 @@ pub(super) async fn update_endpoint_keys(
     if let Err(err) = publish_snapshot(&state).await {
         tracing::warn!(error = %err, "snapshot publication failed after endpoint key update");
     }
-    Json(endpoint).into_response()
+    Json(AdminProviderEndpoint::from_unified(
+        endpoint,
+        response_proxy_url,
+    ))
+    .into_response()
 }
 
 #[utoipa::path(
@@ -161,7 +173,7 @@ pub(super) async fn update_endpoint_keys(
     params(("endpoint_id" = uuid::Uuid, Path, description = "Endpoint ID")),
     request_body = EndpointRequest,
     responses(
-        (status = 200, body = db::ProviderEndpoint, description = "Updated endpoint"),
+        (status = 200, body = AdminProviderEndpoint, description = "Updated endpoint"),
         (status = 400, body = ErrorEnvelope, description = "Invalid endpoint metadata"),
         (status = 409, body = ErrorEnvelope, description = "Endpoint changed or credentials are attached"),
         (status = 404, body = ErrorEnvelope, description = "Endpoint not found")
@@ -271,6 +283,7 @@ pub(super) async fn update_endpoint(
         Ok(input) => input,
         Err(response) => return response.into_response(),
     };
+    let response_proxy_url = input.proxy_url.clone();
     match state
         .config_repository
         .update_endpoint(&existing, input, mcp_enabled)
@@ -299,6 +312,7 @@ pub(super) async fn update_endpoint(
             }
             saved_endpoint_response(
                 endpoint,
+                response_proxy_url,
                 existing.has_oauth_token,
                 mcp_enabled,
                 existing.has_admin_api_key,
@@ -321,6 +335,7 @@ pub(super) async fn update_endpoint(
 /// part of the response.
 fn saved_endpoint_response(
     mut endpoint: db::UnifiedProviderEndpoint,
+    proxy_url: Option<String>,
     has_oauth_token: bool,
     mcp_enabled: bool,
     has_admin_api_key: bool,
@@ -329,7 +344,7 @@ fn saved_endpoint_response(
     endpoint.plan = db::EndpointPlan::resolve(endpoint.provider, has_oauth_token);
     endpoint.has_admin_api_key = has_admin_api_key;
     endpoint.mcp_enabled = mcp_enabled;
-    Json(endpoint).into_response()
+    Json(AdminProviderEndpoint::from_unified(endpoint, proxy_url)).into_response()
 }
 
 async fn refresh_managed_mcp(

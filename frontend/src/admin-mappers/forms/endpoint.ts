@@ -1,4 +1,5 @@
 import type {
+  AdminProviderEndpoint,
   EndpointKeysRequest,
   EndpointRequest,
   ProviderEndpoint,
@@ -96,6 +97,7 @@ export function createEmptyEndpointForm(): EndpointForm {
     mcp_enabled: false,
     // Issue #368 Phase C: masked proxy default; empty + no saved means direct.
     proxy_url: '',
+    saved_proxy_url: '',
     has_saved_proxy_url: false,
     // Issue #392 Phase L: untouched all-day endpoint schedule.
     active_windows: [],
@@ -120,8 +122,8 @@ export function endpointKeysToForm(
   }
 }
 
-export function endpointToForm(endpoint: ProviderEndpoint): EndpointForm {
-  const source = (endpoint ?? {}) as Partial<ProviderEndpoint>
+export function endpointToForm(endpoint: AdminProviderEndpoint): EndpointForm {
+  const source = (endpoint ?? {}) as Partial<AdminProviderEndpoint>
   const nativeApiOverride = normalizeEndpointNativeApiOverride(
     source.native_api,
   )
@@ -144,7 +146,8 @@ export function endpointToForm(endpoint: ProviderEndpoint): EndpointForm {
     mcp_enabled: source.mcp_enabled ?? false,
     // Issue #368 Phase C: masked proxy input; never echo the secret.
     // `has_proxy_url` is optional for legacy payloads (missing means direct).
-    proxy_url: '',
+    proxy_url: source.proxy_url ?? '',
+    saved_proxy_url: source.proxy_url ?? '',
     has_saved_proxy_url: source.has_proxy_url ?? false,
     // Issue #392 Phase L: copy stored windows; untouched until the schedule
     // dialog saves. Tolerate legacy payloads without the field.
@@ -197,9 +200,12 @@ export function endpointFormToRequest(form: EndpointForm): EndpointRequest {
   // INLINE-proxy-ui-a1: tolerate legacy forms missing proxy fields.
   const safe = (form ?? {}) as Partial<EndpointForm>
   const trimmedProxy = (safe.proxy_url ?? '').trim()
+  const savedProxy = (safe.saved_proxy_url ?? '').trim()
   const proxy_url =
     trimmedProxy !== ''
-      ? trimmedProxy
+      ? trimmedProxy === savedProxy
+        ? undefined
+        : trimmedProxy
       : safe.has_saved_proxy_url
         ? undefined
         : ''

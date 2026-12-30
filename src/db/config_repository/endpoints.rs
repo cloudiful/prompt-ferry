@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use sea_orm::sea_query::{Expr, ExprTrait, Func, OnConflict};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::{ConfigRepository, endpoints_map};
@@ -84,6 +84,8 @@ pub struct UnifiedEndpointPage {
     pub endpoints: Vec<UnifiedProviderEndpoint>,
     pub first: i64,
     pub rows: i64,
+    #[serde(skip)]
+    pub admin_proxy_urls: HashMap<Uuid, String>,
 }
 
 impl From<UnifiedProviderEndpoint> for PgProviderEndpoint {
@@ -94,12 +96,18 @@ impl From<UnifiedProviderEndpoint> for PgProviderEndpoint {
 
 impl From<UnifiedEndpointPage> for crate::worker_admin_types::EndpointPageResponse {
     fn from(value: UnifiedEndpointPage) -> Self {
+        let proxy_urls = value.admin_proxy_urls;
         Self {
             total: value.total,
             endpoints: value
                 .endpoints
                 .into_iter()
-                .map(endpoints_map::unified_to_pg)
+                .map(|endpoint| {
+                    let proxy_url = proxy_urls.get(&endpoint.endpoint_id).cloned();
+                    crate::worker_admin_types::AdminProviderEndpoint::from_unified(
+                        endpoint, proxy_url,
+                    )
+                })
                 .collect(),
             first: value.first,
             rows: value.rows,
@@ -142,6 +150,22 @@ impl super::ConfigRepository {
         // Issue #589: same one-query presence stamp for the saved Admin API
         // key; the secret never leaves its column.
         let admin_key_ids = self.endpoint_admin_key_ids().await?;
+        let admin_proxy_urls = if viewer.is_none() {
+            page.endpoints
+                .iter()
+                .filter(|endpoint| endpoint.scope == "admin" && endpoint.owner_user_id.is_none())
+                .filter_map(|endpoint| {
+                    let proxy_url = endpoint
+                        .proxy_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())?;
+                    Some((endpoint.endpoint_id, proxy_url.to_string()))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         Ok(UnifiedEndpointPage {
             total: page.total,
             endpoints: page
@@ -156,6 +180,7 @@ impl super::ConfigRepository {
                 .collect(),
             first: page.first,
             rows: page.rows,
+            admin_proxy_urls,
         })
     }
 
