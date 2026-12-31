@@ -41,6 +41,7 @@ pub(super) struct RouteRedactionState {
 
 pub(super) struct PreparedRouteRequest {
     pub(super) prepared: PreparedUpstreamRequest,
+    pub(super) reasoning_replay: bool,
     pub(super) redaction: RouteRedactionState,
 }
 
@@ -230,6 +231,12 @@ pub(super) async fn prepare_upstream_request_for_route(
         prepared.upstream_redacted_request_json.clone(),
     );
     Ok(PreparedRouteRequest {
+        reasoning_replay: cross_model_replay
+            && route.provider == db::EndpointProvider::OpenAi
+            && route.native_api == crate::config::NativeApi::Responses
+            && request.path == "/v1/responses"
+            && prepared.path == "/v1/responses"
+            && prepared.response_adapter == crate::upstream_adapter::ResponseAdapter::Passthrough,
         prepared,
         redaction,
     })
@@ -392,6 +399,7 @@ async fn prepare_images_request(
         prepared.upstream_redacted_request_json.clone(),
     );
     Ok(PreparedRouteRequest {
+        reasoning_replay: false,
         prepared,
         redaction,
     })
@@ -465,6 +473,7 @@ async fn prepare_transcription_request(
         body[offset..offset + 4].copy_from_slice(b"json");
     }
     Ok(PreparedRouteRequest {
+        reasoning_replay: false,
         prepared,
         redaction: RouteRedactionState {
             enabled: false,
@@ -545,6 +554,7 @@ async fn prepare_embeddings_request(
         route.compact_mode,
     )?;
     Ok(PreparedRouteRequest {
+        reasoning_replay: false,
         prepared,
         // No session is minted or persisted for embeddings and nothing is
         // cleared, so a stored chat session is never touched by this path.
