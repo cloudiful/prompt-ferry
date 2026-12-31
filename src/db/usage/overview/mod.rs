@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 
 use crate::db::{
-    RequestRecordCategory, RequestRecordMcpScope, RequestRecordOverviewPerspective,
+    RequestCategoryFilter, RequestRecordMcpScope, RequestRecordOverviewPerspective,
     RequestRecordOverviewResponse,
 };
 
@@ -24,7 +24,7 @@ pub struct OverviewWindow {
 pub async fn request_records_overview(
     pool: &sqlx::PgPool,
     visible_user_id: Option<i64>,
-    request_category: RequestRecordCategory,
+    request_category: RequestCategoryFilter,
     window: OverviewWindow,
     user: Option<&str>,
     perspective: RequestRecordOverviewPerspective,

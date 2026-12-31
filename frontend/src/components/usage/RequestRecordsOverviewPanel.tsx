@@ -108,7 +108,7 @@ export function RequestRecordsOverviewPanel({
 
   const cards: MetricCard[] = !summary
     ? []
-    : category === 'mcp'
+    : category !== 'ai'
       ? [
           { label: t('requests'), value: summary.request_count, kind: 'count' },
           {
@@ -126,11 +126,15 @@ export function RequestRecordsOverviewPanel({
             value: summary.p95_total_ms,
             kind: 'ms',
           },
-          {
-            label: t('overviewMcpMethods'),
-            value: summary.method_count,
-            kind: 'count',
-          },
+          ...(category === 'mcp'
+            ? [
+                {
+                  label: t('overviewMcpMethods'),
+                  value: summary.method_count,
+                  kind: 'count' as const,
+                },
+              ]
+            : []),
         ]
       : [
           {
@@ -196,7 +200,7 @@ export function RequestRecordsOverviewPanel({
     )
 
   const trendOption = createUsageTrendOption({
-    category,
+    category: category === 'ai' ? 'ai' : 'mcp',
     labels: {
       cacheRead: t('overviewCacheRead'),
       cacheRate: t('overviewCacheRate'),
@@ -386,7 +390,13 @@ export function RequestRecordsOverviewPanel({
 
       {overview && hasTraffic ? (
         <div className="grid min-w-0 grid-cols-1 gap-3">
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+          <div
+            className={
+              category === 'all'
+                ? 'grid grid-cols-2 gap-2 lg:grid-cols-4'
+                : 'grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6'
+            }
+          >
             {cards.map((card) => (
               <article
                 className="grid gap-1 rounded-lg border bg-card px-3 py-2.5"
@@ -424,103 +434,108 @@ export function RequestRecordsOverviewPanel({
             </Suspense>
           </section>
 
-          <section className="overflow-hidden rounded-lg border bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-sm font-semibold">
-              <span>{distributionTitle}</span>
-              {category === 'ai' && (
-                <div className="flex items-center gap-2">
-                  <Select
-                    disabled={perspectivePending}
-                    onValueChange={(value) =>
-                      onChangePerspective(value as UsagePerspective)
-                    }
-                    value={perspective}
-                  >
-                    <SelectTrigger
-                      aria-busy={perspectivePending}
-                      aria-label={t('overviewPerspective')}
-                      className="w-32"
-                      size="sm"
+          {category !== 'all' && (
+            <section className="overflow-hidden rounded-lg border bg-card">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-sm font-semibold">
+                <span>{distributionTitle}</span>
+                {category === 'ai' && (
+                  <div className="flex items-center gap-2">
+                    <Select
+                      disabled={perspectivePending}
+                      onValueChange={(value) =>
+                        onChangePerspective(value as UsagePerspective)
+                      }
+                      value={perspective}
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="model">
-                        {t('overviewPerspectiveModel')}
-                      </SelectItem>
-                      <SelectItem value="upstream">
-                        {t('overviewPerspectiveUpstream')}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {perspectivePending && (
-                    <LoaderCircle
-                      aria-hidden="true"
-                      className="size-4 animate-spin text-muted-foreground"
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <DataTable
-                busy={loading}
-                cellAttributes={({ column }) => ({
-                  className:
-                    column.id === 'object'
-                      ? 'max-w-64 break-words'
-                      : 'whitespace-nowrap',
-                })}
-                columns={columns}
-                data={rows}
-                emptyLabel="-"
-                getRowId={(row) =>
-                  `${row.label}:${row.endpoint_id ?? ''}:${row.model ?? ''}`
-                }
-                getRowProps={(row) => {
-                  const drilldown = usageDrilldownForPerspective(
-                    perspective,
-                    category,
-                    row,
-                  )
-                  return {
-                    className: drilldown ? 'cursor-pointer' : undefined,
-                    onClick: drilldown
-                      ? () => onDrilldown(drilldown)
-                      : undefined,
-                    onKeyDown: drilldown
-                      ? (event) => {
-                          if (event.target !== event.currentTarget) return
-                          if (event.key !== 'Enter' && event.key !== ' ') return
-                          event.preventDefault()
-                          onDrilldown(drilldown)
-                        }
-                      : undefined,
-                    tabIndex: drilldown ? 0 : undefined,
+                      <SelectTrigger
+                        aria-busy={perspectivePending}
+                        aria-label={t('overviewPerspective')}
+                        className="w-32"
+                        size="sm"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="model">
+                          {t('overviewPerspectiveModel')}
+                        </SelectItem>
+                        <SelectItem value="upstream">
+                          {t('overviewPerspectiveUpstream')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {perspectivePending && (
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="size-4 animate-spin text-muted-foreground"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <DataTable
+                  busy={loading}
+                  cellAttributes={({ column }) => ({
+                    className:
+                      column.id === 'object'
+                        ? 'max-w-64 break-words'
+                        : 'whitespace-nowrap',
+                  })}
+                  columns={columns}
+                  data={rows}
+                  emptyLabel="-"
+                  getRowId={(row) =>
+                    `${row.label}:${row.endpoint_id ?? ''}:${row.model ?? ''}`
                   }
-                }}
-                label={distributionTitle}
-                rowAttributes={(row) => ({
-                  'data-drilldown': usageDrilldownForPerspective(
-                    perspective,
-                    category,
-                    row,
-                  )
-                    ? 'true'
-                    : 'false',
-                  'data-usage-breakdown-row': row.label,
-                })}
-              />
-            </div>
-          </section>
+                  getRowProps={(row) => {
+                    const drilldown = usageDrilldownForPerspective(
+                      perspective,
+                      category,
+                      row,
+                    )
+                    return {
+                      className: drilldown ? 'cursor-pointer' : undefined,
+                      onClick: drilldown
+                        ? () => onDrilldown(drilldown)
+                        : undefined,
+                      onKeyDown: drilldown
+                        ? (event) => {
+                            if (event.target !== event.currentTarget) return
+                            if (event.key !== 'Enter' && event.key !== ' ')
+                              return
+                            event.preventDefault()
+                            onDrilldown(drilldown)
+                          }
+                        : undefined,
+                      tabIndex: drilldown ? 0 : undefined,
+                    }
+                  }}
+                  label={distributionTitle}
+                  rowAttributes={(row) => ({
+                    'data-drilldown': usageDrilldownForPerspective(
+                      perspective,
+                      category,
+                      row,
+                    )
+                      ? 'true'
+                      : 'false',
+                    'data-usage-breakdown-row': row.label,
+                  })}
+                />
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <div className="rounded-lg border bg-card px-4 py-8 text-sm text-muted-foreground">
           {loading
             ? t('loading')
-            : category === 'ai'
-              ? t('noAiRequestRecords')
-              : t('noMcpCallRecords')}
+            : category === 'all'
+              ? t('noRequestRecords')
+              : category === 'ai'
+                ? t('noAiRequestRecords')
+                : t('noMcpCallRecords')}
         </div>
       )}
     </div>

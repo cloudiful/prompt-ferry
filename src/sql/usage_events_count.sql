@@ -4,7 +4,7 @@ LEFT JOIN users u ON u.user_id = rr.user_id
 LEFT JOIN provider_endpoints pe ON pe.endpoint_id = rr.endpoint_id
 LEFT JOIN mcp_servers ms ON ms.server_id = rr.mcp_server_id
 WHERE rr.event_kind = 'request'
-AND rr.request_category = $2
+AND ($2::TEXT = 'all' OR rr.request_category = $2)
 AND ($1::BIGINT IS NULL OR rr.user_id = $1)
 AND ($3::TEXT IS NULL OR (
     rr.request_id::TEXT ILIKE '%' || $3 || '%'
@@ -42,7 +42,7 @@ AND ($12::BOOLEAN IS NULL OR rr.redaction_applied = $12)
 AND ($13::BIGINT IS NULL OR rr.client_key_id = $13)
 AND (
     $14::TEXT = 'all'
-    OR $2 <> 'mcp'
+    OR rr.request_category <> 'mcp'
     OR (
         $14::TEXT = 'service'
         AND (rr.mcp_server_name IS NOT NULL OR rr.mcp_server_id IS NOT NULL)

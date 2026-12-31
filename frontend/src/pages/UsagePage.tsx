@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HeaderActions } from '@/components/layout/HeaderActions'
 import {
-  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { RefreshCw, Trash2 } from 'lucide-react'
-import { useLocation } from 'react-router'
+import { useSearchParams } from 'react-router'
 import type {
   RequestRecordFullResponse,
   RequestRecordListRow,
@@ -101,6 +100,8 @@ import {
   usageLastPageFirst,
   usageListQuery,
   usageOverviewQuery,
+  usageCategory,
+  USAGE_SORT_FIELDS,
   type UsageCategory,
   type UsageFilters,
   type UsageMode,
@@ -110,10 +111,6 @@ import {
   type UsageScope,
 } from '@/lib/usage-model'
 import { slidingUsageWindow, type LocalUsageRange } from '@/lib/usage-range'
-
-function categoryForPath(pathname: string): UsageCategory {
-  return pathname.endsWith('/mcp') ? 'mcp' : 'ai'
-}
 
 function modeStorage(): UsageModeStorage | null {
   if (typeof window === 'undefined') return null
@@ -153,15 +150,17 @@ function countActiveFilters(
  */
 export function UsagePage() {
   const { t } = useLocale()
-  const location = useLocation()
+  const [params, setParams] = useSearchParams()
   const queryClient = useQueryClient()
   const { notifyApiError, notifySuccess } = useNotifier()
   const asyncAction = useAsyncAction()
   const me = useSessionStore((state) => state.me)
   const isAdmin = me?.is_admin === true
-  const category = categoryForPath(location.pathname)
+  const category = usageCategory(params.get('type'))
+  const [detailCategory, setDetailCategory] =
+    useState<RequestRecordListRow['request_category']>('ai')
 
-  usePageTitle(category === 'ai' ? 'aiRequests' : 'mcpCalls')
+  usePageTitle('requestRecords')
 
   const [mode, setMode] = useState<UsageMode>(() =>
     loadUsageMode(modeStorage(), category),
@@ -244,18 +243,24 @@ export function UsagePage() {
 
   const recordsQuery = useQuery({
     ...listRequestRecordsOptions({ query: listQuery }),
-    enabled: me !== null,
-    placeholderData: keepPreviousData,
+    enabled:
+      me !== null &&
+      categoryRef.current === category &&
+      identityRef.current === identityKey,
   })
   const facetsQuery = useQuery({
     ...requestRecordFacetsOptions({ query: facetsQueryParams }),
-    enabled: me !== null,
-    placeholderData: keepPreviousData,
+    enabled:
+      me !== null &&
+      categoryRef.current === category &&
+      identityRef.current === identityKey,
   })
   const overviewQuery = useQuery({
     ...requestRecordOverviewOptions({ query: overviewQueryParams }),
-    enabled: me !== null,
-    placeholderData: keepPreviousData,
+    enabled:
+      me !== null &&
+      categoryRef.current === category &&
+      identityRef.current === identityKey,
   })
   const userOptionsQuery = useQuery({
     ...listUserOptionsOptions(),
@@ -361,9 +366,31 @@ export function UsagePage() {
     identityRef.current = identityKey
     categoryRef.current = category
     setScope(DEFAULT_USAGE_SCOPE)
-    setFilters(createDefaultUsageFilters())
+    setFilters((current) =>
+      identityChanged
+        ? createDefaultUsageFilters()
+        : {
+            ...createDefaultUsageFilters(),
+            search: current.search,
+            user: current.user,
+            request_state: current.request_state,
+            client_key_id: current.client_key_id,
+          },
+    )
     setFirst(0)
-    setMode(loadUsageMode(modeStorage(), category))
+    if (identityChanged) setMode(loadUsageMode(modeStorage(), category))
+    if (
+      ![
+        USAGE_SORT_FIELDS.created_at,
+        USAGE_SORT_FIELDS.duration_ms,
+        USAGE_SORT_FIELDS.client_key,
+        USAGE_SORT_FIELDS.request_state,
+        USAGE_SORT_FIELDS.user,
+      ].some((field) => field === sortField)
+    ) {
+      setSortField(DEFAULT_USAGE_SORT_FIELD)
+      setSortOrder(DEFAULT_USAGE_SORT_ORDER)
+    }
     setDetailOpen(false)
     setDetailRecordId(null)
     setTranscriptWanted(false)
@@ -383,7 +410,7 @@ export function UsagePage() {
       setEnd(window.end)
     }
     setWindowAnchor(new Date())
-  }, [me, identityKey, category, range])
+  }, [me, identityKey, category, range, sortField])
 
   useEffect(() => {
     const page = recordsQuery.data
@@ -607,6 +634,7 @@ export function UsagePage() {
 
   function openDetail(record: RequestRecordListRow): void {
     setTranscriptWanted(false)
+    setDetailCategory(record.request_category)
     setDetailRecordId(record.record_id)
     setDetailOpen(true)
   }
@@ -773,17 +801,44 @@ export function UsagePage() {
 
   return (
     <section
-      aria-label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+      aria-label={t('requestRecords')}
       className={
         mode === 'records'
-          ? 'h-full min-h-0 min-w-0'
+          ? 'grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3'
           : 'grid min-w-0 grid-cols-1 gap-3'
       }
-      data-foundation-route-id={
-        category === 'ai' ? 'R-USAGE-AI' : 'R-USAGE-MCP'
-      }
+      data-foundation-route-id="R-USAGE"
       data-usage-category={category}
     >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="group"
+          aria-label={t('historyType')}
+          className="inline-flex w-fit items-center rounded-md border border-input p-0.5"
+        >
+          {(['all', 'ai', 'mcp'] as const).map((type) => (
+            <Button
+              key={type}
+              aria-pressed={category === type}
+              variant={category === type ? 'secondary' : 'ghost'}
+              onClick={() => {
+                if (category === type) return
+                const next = new URLSearchParams(params)
+                if (type === 'all') next.delete('type')
+                else next.set('type', type)
+                setParams(next)
+              }}
+            >
+              {type === 'all' ? t('historyAll') : type.toUpperCase()}
+            </Button>
+          ))}
+        </div>
+        {mode === 'records' && total !== undefined && (
+          <span className="text-sm tabular-nums text-muted-foreground">
+            {t('requestRecords')} · {total.toLocaleString()}
+          </span>
+        )}
+      </div>
       <HeaderActions>
         <UsageRangePicker
           end={end}
@@ -816,17 +871,29 @@ export function UsagePage() {
       </HeaderActions>
 
       {mode === 'overview' ? (
-        <RequestRecordsOverviewPanel
-          category={category}
-          loading={overviewLoading}
-          onChangePerspective={changePerspective}
-          onChangeScope={changeScope}
-          onDrilldown={drilldown}
-          overview={overview}
-          perspective={perspective}
-          perspectivePending={asyncAction.isPending(USAGE_PERSPECTIVE_KEY)}
-          scope={scope}
-        />
+        overviewQuery.isError && !overview ? (
+          <div
+            role="alert"
+            className="flex items-center justify-center gap-2 p-4"
+          >
+            {t('error')}
+            <Button variant="outline" onClick={() => overviewQuery.refetch()}>
+              {t('retry')}
+            </Button>
+          </div>
+        ) : (
+          <RequestRecordsOverviewPanel
+            category={category}
+            loading={overviewLoading}
+            onChangePerspective={changePerspective}
+            onChangeScope={changeScope}
+            onDrilldown={drilldown}
+            overview={overview}
+            perspective={perspective}
+            perspectivePending={asyncAction.isPending(USAGE_PERSPECTIVE_KEY)}
+            scope={scope}
+          />
+        )
       ) : (
         <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3">
           <RequestRecordsToolbar
@@ -865,7 +932,7 @@ export function UsagePage() {
         </div>
       )}
 
-      {category === 'ai' ? (
+      {detailCategory === 'ai' ? (
         <UsageDetailDialog
           detail={detail}
           detailLoading={detailQuery.isFetching && !detail}

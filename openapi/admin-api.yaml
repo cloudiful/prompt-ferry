@@ -1662,7 +1662,11 @@ paths:
         in: query
         required: false
         schema:
-          $ref: '#/components/schemas/RequestRecordCategory'
+          type: string
+          enum:
+          - ai
+          - mcp
+          - all
       - name: mcp_scope
         in: query
         description: |-
@@ -1812,7 +1816,11 @@ paths:
         in: query
         required: false
         schema:
-          $ref: '#/components/schemas/RequestRecordCategory'
+          type: string
+          enum:
+          - ai
+          - mcp
+          - all
       - name: mcp_scope
         in: query
         description: |-
@@ -1867,7 +1875,11 @@ paths:
         in: query
         required: false
         schema:
-          $ref: '#/components/schemas/RequestRecordCategory'
+          type: string
+          enum:
+          - ai
+          - mcp
+          - all
       - name: perspective
         in: query
         description: |-
@@ -1954,7 +1966,11 @@ paths:
         in: query
         required: false
         schema:
-          $ref: '#/components/schemas/RequestRecordCategory'
+          type: string
+          enum:
+          - ai
+          - mcp
+          - all
       - name: bucket
         in: query
         required: false

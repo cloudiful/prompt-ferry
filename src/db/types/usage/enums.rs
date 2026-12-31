@@ -26,6 +26,25 @@ pub enum RequestRecordCategory {
     Mcp,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCategoryFilter {
+    #[default]
+    Ai,
+    Mcp,
+    All,
+}
+
+impl RequestCategoryFilter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ai => "ai",
+            Self::Mcp => "mcp",
+            Self::All => "all",
+        }
+    }
+}
+
 impl RequestRecordCategory {
     pub fn as_str(self) -> &'static str {
         match self {

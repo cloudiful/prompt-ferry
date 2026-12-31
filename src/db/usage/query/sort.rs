@@ -1,3 +1,13 @@
+pub(super) fn mixed_target_order_by_clause(sort_order: i64) -> String {
+    let direction = if sort_order == 1 { "ASC" } else { "DESC" };
+    format!(
+        "CASE WHEN rr.request_category = 'ai' \
+         THEN COALESCE(NULLIF(rr.requested_model, ''), NULLIF(rr.model, ''), rr.path) \
+         ELSE COALESCE(NULLIF(COALESCE(rr.mcp_server_name, ms.name), ''), rr.path) \
+         END {direction}, rr.created_at DESC, rr.event_id DESC"
+    )
+}
+
 pub(super) fn request_records_order_by_clause(sort_field: &str, sort_order: i64) -> &'static str {
     match (sort_field, sort_order == 1) {
         ("created_at", true) => "rr.created_at ASC, rr.event_id ASC",

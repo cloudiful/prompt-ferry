@@ -16,7 +16,11 @@ export const usageMessages = {
     clearHistoryHint:
       '勾选全部记录后忽略时间范围；未勾选时至少填写开始或结束时间。',
     clearHistorySubmit: '确认清除',
-    clearHistoryWarning: '会同步删除匹配请求及其失去引用的报文块。',
+    historyType: '请求类型',
+    historyAll: '全部',
+    historyTarget: '模型 / 服务与操作',
+    clearHistoryWarning:
+      '将同时删除范围内的 AI 请求和 MCP 调用，以及失去引用的报文块。',
     clearScope: '清除范围',
     clearSelectedUserHistory: '指定用户',
     recordRoute: '报文路由',
@@ -196,8 +200,11 @@ export const usageMessages = {
     clearHistoryHint:
       'When all records is enabled, the time range is ignored. Otherwise provide at least a start or end time.',
     clearHistorySubmit: 'Clear',
+    historyType: 'Request type',
+    historyAll: 'All',
+    historyTarget: 'Model / server and operation',
     clearHistoryWarning:
-      'This removes matching requests and any prompt blocks left orphaned by the deletion.',
+      'This removes both AI requests and MCP calls in the selected scope, including any prompt blocks left orphaned by the deletion.',
     clearScope: 'Clear scope',
     clearSelectedUserHistory: 'Selected user',
     recordRoute: 'Record route',

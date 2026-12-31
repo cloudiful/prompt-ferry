@@ -1,6 +1,5 @@
 import type {
   ListRequestRecordsData,
-  RequestRecordCategory,
   RequestRecordFacets,
   RequestRecordFacetsData,
   RequestRecordListRow,
@@ -16,14 +15,18 @@ import {
   normalizePageSize,
 } from '@/models/pagination'
 
-export type UsageCategory = RequestRecordCategory
+export type UsageCategory = NonNullable<UsageListQuery['request_category']>
 export type UsageScope = RequestRecordMcpScope
 export type UsageRange = RequestRecordOverviewRange
 export type UsagePerspective = 'model' | 'upstream'
 export type UsageMode = 'overview' | 'records'
 export type UsageSortOrder = -1 | 0 | 1
 
-export const DEFAULT_USAGE_CATEGORY: UsageCategory = 'ai'
+export const DEFAULT_USAGE_CATEGORY: UsageCategory = 'all'
+
+export function usageCategory(value: string | null): UsageCategory {
+  return value === 'ai' || value === 'mcp' ? value : DEFAULT_USAGE_CATEGORY
+}
 export const DEFAULT_USAGE_SCOPE: UsageScope = 'service'
 export const DEFAULT_USAGE_RANGE: UsageRange = '24h'
 export const DEFAULT_USAGE_PERSPECTIVE: UsagePerspective = 'model'
@@ -109,7 +112,7 @@ export function usageListQuery(state: UsageQueryState): UsageListQuery {
     first: state.first,
     rows: state.rows,
     request_category: state.category,
-    mcp_scope: state.scope,
+    mcp_scope: state.category === 'mcp' ? state.scope : 'all',
     sort_field: state.sortField,
     sort_order: state.sortOrder,
     range: state.range,
@@ -176,7 +179,7 @@ export function usageFacetsQuery(
   )
   return {
     request_category: state.category,
-    mcp_scope: state.scope,
+    mcp_scope: state.category === 'mcp' ? state.scope : 'all',
     start: window.start,
     end: window.end,
   }
@@ -204,7 +207,7 @@ export function usageOverviewQuery(
   return {
     request_category: state.category,
     perspective: state.category === 'mcp' ? 'model' : perspective,
-    mcp_scope: state.scope,
+    mcp_scope: state.category === 'mcp' ? state.scope : 'all',
     range: state.range,
     start: window.start,
     end: window.end,

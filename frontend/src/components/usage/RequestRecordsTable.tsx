@@ -1,9 +1,12 @@
 import { useMemo, type ReactNode } from 'react'
 import { formatRequestSpend } from './spend'
+import { ProviderIcon } from '@/components/providers/ProviderIcon'
 import {
   ArrowDown,
   ArrowUp,
   ChartNoAxesColumn,
+  Bot,
+  Plug,
   ChevronsUpDown,
 } from 'lucide-react'
 import { useTable } from '@tanstack/react-table'
@@ -60,6 +63,10 @@ type RequestRecordsTableProps = {
 }
 
 const COLUMN_WIDTHS: Record<string, string> = {
+  duration_ms: 'text-right tabular-nums whitespace-nowrap',
+  spend: 'text-right tabular-nums whitespace-nowrap',
+  total_tokens: 'text-right tabular-nums',
+  mcp_provider_usage: 'text-right tabular-nums',
   model: 'min-w-[14rem]',
   target: 'min-w-[12rem]',
 }
@@ -314,7 +321,9 @@ export function RequestRecordsTable({
           const record = row.original
           const parts: string[] = []
           if (record.mcp_provider_usage_count != null) {
-            parts.push(formatUsageCount(record.mcp_provider_usage_count, locale))
+            parts.push(
+              formatUsageCount(record.mcp_provider_usage_count, locale),
+            )
           }
           const cost = formatUsageUsd(record.mcp_provider_cost_usd)
           if (cost !== '-') parts.push(cost)
@@ -328,7 +337,76 @@ export function RequestRecordsTable({
       ...tailColumns,
     ]
 
-    return category === 'ai' ? aiColumns : mcpColumns
+    if (category !== 'all') return category === 'ai' ? aiColumns : mcpColumns
+
+    return [
+      identityColumns[0],
+      {
+        id: 'type',
+        header: t('historyType'),
+        cell: ({ row }) => (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium">
+            {row.original.request_category === 'ai' ? (
+              <Bot aria-hidden className="size-4" />
+            ) : (
+              <Plug aria-hidden className="size-4" />
+            )}
+            {row.original.request_category.toUpperCase()}
+          </span>
+        ),
+      },
+      {
+        id: 'target',
+        header: () => sortable('target', t('historyTarget')),
+        cell: ({ row }) => {
+          const record = row.original
+          const ai = record.request_category === 'ai'
+          return (
+            <div className="max-w-72 break-words">
+              <div className="flex items-center gap-1.5 font-medium">
+                {record.server_provider_kind && (
+                  <ProviderIcon provider={record.server_provider_kind} />
+                )}
+                <span className="min-w-0">
+                  {ai
+                    ? record.requested_model || record.model || record.path
+                    : record.mcp_server_name || record.path}
+                </span>
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {ai
+                  ? record.endpoint_name
+                  : record.mcp_operation_name || record.mcp_protocol_method}
+              </div>
+            </div>
+          )
+        },
+      },
+      tailColumns[0],
+      {
+        id: 'created_at',
+        header: () => sortable('created_at', t('time')),
+        cell: ({ row }) => (
+          <div className="tabular-nums">
+            {timeCell(row.original)}
+            <div className="text-xs text-muted-foreground">
+              {dateCell(row.original)}
+            </div>
+          </div>
+        ),
+      },
+      tailColumns[1],
+      {
+        id: 'spend',
+        header: t('spend'),
+        cell: ({ row }) =>
+          row.original.request_category === 'ai'
+            ? formatRequestSpend(row.original.spend_rmb)
+            : formatUsageUsd(row.original.mcp_provider_cost_usd),
+      },
+      ...identityColumns.slice(3),
+      tailColumns[2],
+    ]
   }, [
     category,
     isAdmin,
@@ -342,7 +420,7 @@ export function RequestRecordsTable({
   ])
 
   const emptyLabel =
-    category === 'ai' ? t('noRequestRecords') : t('noMcpCallRecords')
+    category === 'mcp' ? t('noMcpCallRecords') : t('noRequestRecords')
   const emptyMessage = onRetry ? (
     <ErrorState
       density="compact"
@@ -416,13 +494,18 @@ export function RequestRecordsTable({
             ...(field ? { 'aria-sort': usageAriaSort(state, field) } : {}),
           }
         }}
-        label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+        label={t('requestRecords')}
         rowProps={(row) => ({
           'data-usage-record-row': row.original.record_id,
         })}
         table={table}
         tableProps={{
-          className: category === 'ai' ? 'min-w-[76rem]' : 'min-w-[72rem]',
+          className:
+            category === 'all'
+              ? 'min-w-[60rem]'
+              : category === 'ai'
+                ? 'min-w-[76rem]'
+                : 'min-w-[72rem]',
         }}
       />
     </ListLayout>

@@ -156,15 +156,9 @@ export const navSections: NavSection[] = [
     icon: ChartColumn,
     routes: [
       {
-        id: 'R-USAGE-AI',
-        path: '/request-records/ai',
-        titleKey: 'aiRequests',
-        adminOnly: false,
-      },
-      {
-        id: 'R-USAGE-MCP',
-        path: '/request-records/mcp',
-        titleKey: 'mcpCalls',
+        id: 'R-USAGE',
+        path: '/request-records',
+        titleKey: 'requestRecords',
         adminOnly: false,
       },
     ],

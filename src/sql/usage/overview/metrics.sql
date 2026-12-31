@@ -1,6 +1,7 @@
 WITH rows AS (
     SELECT usage.*
-    FROM public.request_usage_window($1::BIGINT, $2::TEXT, $3::TIMESTAMPTZ, $4::TIMESTAMPTZ, $6::TEXT) usage
+    FROM unnest(CASE WHEN $2::TEXT = 'all' THEN ARRAY['ai','mcp'] ELSE ARRAY[$2] END) AS c(category)
+    CROSS JOIN LATERAL public.request_usage_window($1::BIGINT, c.category, $3::TIMESTAMPTZ, $4::TIMESTAMPTZ, $6::TEXT) usage
     WHERE ($5::TEXT IS NULL OR COALESCE(
         (SELECT u.login_name FROM users u WHERE u.user_id = usage.user_id),
         CASE WHEN usage.user_id IS NULL THEN '-' ELSE '#' || usage.user_id::TEXT END
@@ -13,14 +14,14 @@ WITH rows AS (
     FROM request_records rr
     LEFT JOIN users u ON u.user_id = rr.user_id
     WHERE rr.event_kind = 'request'
-      AND rr.request_category = $2
+      AND ($2 = 'all' OR rr.request_category = $2)
       AND ($1::BIGINT IS NULL OR rr.user_id = $1)
       AND ($3::TIMESTAMPTZ IS NULL OR rr.created_at >= $3)
       AND ($4::TIMESTAMPTZ IS NULL OR rr.created_at < $4)
       AND ($5::TEXT IS NULL OR COALESCE(u.login_name, '#' || rr.user_id::TEXT, '-') = $5)
       AND (
           $6::TEXT = 'all'
-          OR $2 <> 'mcp'
+          OR rr.request_category <> 'mcp'
           OR (
               $6::TEXT = 'service'
               AND (rr.mcp_server_name IS NOT NULL OR rr.mcp_server_id IS NOT NULL)

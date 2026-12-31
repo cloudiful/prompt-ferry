@@ -8,8 +8,10 @@ pub async fn usage_buckets(
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
     visible_user_id: Option<i64>,
-    request_category: Option<crate::db::RequestRecordCategory>,
+    request_category: Option<crate::db::RequestCategoryFilter>,
 ) -> Result<Vec<RequestRecordBucket>> {
+    let request_category =
+        request_category.filter(|value| *value != crate::db::RequestCategoryFilter::All);
     let limit = limit.saturating_sub(1);
     match bucket {
         "minute" => Ok(sqlx::query_file_as!(
@@ -19,7 +21,7 @@ pub async fn usage_buckets(
             start,
             end,
             visible_user_id,
-            request_category.map(crate::db::RequestRecordCategory::as_str),
+            request_category.map(crate::db::RequestCategoryFilter::as_str),
         )
         .fetch_all(pool)
         .await?),
@@ -30,7 +32,7 @@ pub async fn usage_buckets(
             start,
             end,
             visible_user_id,
-            request_category.map(crate::db::RequestRecordCategory::as_str),
+            request_category.map(crate::db::RequestCategoryFilter::as_str),
         )
         .fetch_all(pool)
         .await?),
@@ -41,7 +43,7 @@ pub async fn usage_buckets(
             start,
             end,
             visible_user_id,
-            request_category.map(crate::db::RequestRecordCategory::as_str),
+            request_category.map(crate::db::RequestCategoryFilter::as_str),
         )
         .fetch_all(pool)
         .await?),

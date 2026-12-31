@@ -186,17 +186,21 @@ export function RequestRecordsToolbar({
                 value={filters.user}
               />
             )}
-            <FilterSelect
-              ariaLabel={category === 'ai' ? t('allModels') : t('mcpServer')}
-              name="model"
-              onChange={(value) => onFilters({ model: value })}
-              options={facetOptions.request_model_options.map((option) => ({
-                label: option.label,
-                value: String(option.value),
-              }))}
-              placeholder={category === 'ai' ? t('allModels') : t('mcpServer')}
-              value={filters.model}
-            />
+            {category !== 'all' && (
+              <FilterSelect
+                ariaLabel={category === 'ai' ? t('allModels') : t('mcpServer')}
+                name="model"
+                onChange={(value) => onFilters({ model: value })}
+                options={facetOptions.request_model_options.map((option) => ({
+                  label: option.label,
+                  value: String(option.value),
+                }))}
+                placeholder={
+                  category === 'ai' ? t('allModels') : t('mcpServer')
+                }
+                value={filters.model}
+              />
+            )}
             {category === 'mcp' && (
               <Select
                 onValueChange={(value) => onScope(value as UsageScope)}
@@ -261,7 +265,7 @@ export function RequestRecordsToolbar({
         label: t('advancedFilters'),
         onExpandedChange,
       }}
-      label={t(category === 'ai' ? 'aiRequests' : 'mcpCalls')}
+      label={t('requestRecords')}
     >
       <div className="relative min-w-64 flex-1">
         <Search

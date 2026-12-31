@@ -160,7 +160,13 @@ pub async fn list_request_records(
     pool: &PgPool,
     query: RequestRecordQuery,
 ) -> Result<RequestRecordPage> {
-    let order_by = request_records_order_by_clause(&query.sort_field, query.sort_order);
+    let order_by = if query.request_category == crate::db::RequestCategoryFilter::All
+        && query.sort_field == "target"
+    {
+        &sort::mixed_target_order_by_clause(query.sort_order)
+    } else {
+        request_records_order_by_clause(&query.sort_field, query.sort_order)
+    };
     let rows = query.rows.clamp(1, 100);
     let first = query.first.max(0);
     let search = query.search.as_deref().filter(|value| !value.is_empty());
@@ -223,7 +229,7 @@ pub async fn list_request_records(
 pub async fn list_request_record_facets(
     pool: &PgPool,
     visible_user_id: Option<i64>,
-    request_category: RequestRecordCategory,
+    request_category: crate::db::RequestCategoryFilter,
     is_admin: bool,
     start: Option<chrono::DateTime<chrono::Utc>>,
     end: Option<chrono::DateTime<chrono::Utc>>,

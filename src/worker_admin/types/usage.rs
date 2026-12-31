@@ -27,7 +27,8 @@ pub enum RequestRecordOverviewRange {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RequestRecordOverviewQuery {
-    pub request_category: Option<db::RequestRecordCategory>,
+    #[param(inline)]
+    pub request_category: Option<db::RequestCategoryFilter>,
     /// AI distribution grouping: `model` (default) or `upstream`. Ignored for
     /// the MCP category, whose distribution is always by MCP server.
     #[param(inline)]
@@ -45,7 +46,8 @@ pub struct RequestRecordOverviewQuery {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RequestRecordsQuery {
-    pub request_category: Option<db::RequestRecordCategory>,
+    #[param(inline)]
+    pub request_category: Option<db::RequestCategoryFilter>,
     /// Which MCP records the page covers: `service`, `gateway`, or `all`.
     /// Omitted means `all`, which keeps the historical behaviour.
     #[param(inline)]
@@ -72,7 +74,8 @@ pub struct RequestRecordsQuery {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RequestRecordFacetsQuery {
-    pub request_category: Option<db::RequestRecordCategory>,
+    #[param(inline)]
+    pub request_category: Option<db::RequestCategoryFilter>,
     /// Which MCP records the facets cover: `service`, `gateway`, or `all`.
     /// Omitted means `all`, which keeps the historical behaviour.
     #[param(inline)]
@@ -102,7 +105,8 @@ pub struct RequestRecordsClearRequest {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RequestRecordSeriesQuery {
-    pub request_category: Option<db::RequestRecordCategory>,
+    #[param(inline)]
+    pub request_category: Option<db::RequestCategoryFilter>,
     pub bucket: Option<String>,
     pub limit: Option<i64>,
     pub start: Option<chrono::DateTime<chrono::Utc>>,

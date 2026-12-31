@@ -4435,7 +4435,7 @@ export type ListRequestRecordsData = {
     body?: never;
     path?: never;
     query?: {
-        request_category?: RequestRecordCategory;
+        request_category?: 'ai' | 'mcp' | 'all';
         /**
          * Which MCP records a query covers.
          *
@@ -4496,7 +4496,7 @@ export type RequestRecordFacetsData = {
     body?: never;
     path?: never;
     query?: {
-        request_category?: RequestRecordCategory;
+        request_category?: 'ai' | 'mcp' | 'all';
         /**
          * Which MCP records a query covers.
          *
@@ -4527,7 +4527,7 @@ export type RequestRecordOverviewData = {
     body?: never;
     path?: never;
     query?: {
-        request_category?: RequestRecordCategory;
+        request_category?: 'ai' | 'mcp' | 'all';
         /**
          * Top-level grouping for the AI distribution table. `Model` keeps the
          * historical model-first rows with an upstream hover; `Upstream` groups the
@@ -4581,7 +4581,7 @@ export type RequestRecordSeriesData = {
     body?: never;
     path?: never;
     query?: {
-        request_category?: RequestRecordCategory;
+        request_category?: 'ai' | 'mcp' | 'all';
         bucket?: string;
         limit?: number;
         start?: string;

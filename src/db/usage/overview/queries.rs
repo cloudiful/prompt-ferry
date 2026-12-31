@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use sqlx::FromRow;
 
 use crate::db::{
-    RequestRecordCategory, RequestRecordMcpScope, RequestRecordOverviewBreakdownRow,
+    RequestCategoryFilter, RequestRecordMcpScope, RequestRecordOverviewBreakdownRow,
     RequestRecordOverviewPerspective, RequestRecordOverviewSummary,
     RequestRecordOverviewTrendBucket, RequestRecordOverviewUpstreamBreakdown,
 };
@@ -172,7 +172,7 @@ fn mcp_provider_dimension(raw: Option<&str>) -> (Option<String>, Option<String>)
 pub async fn query_summary(
     pool: &sqlx::PgPool,
     visible_user_id: Option<i64>,
-    request_category: RequestRecordCategory,
+    request_category: RequestCategoryFilter,
     window: OverviewWindow,
     user: Option<&str>,
     mcp_scope: RequestRecordMcpScope,
@@ -196,7 +196,7 @@ pub async fn query_summary(
 pub async fn query_trend(
     pool: &sqlx::PgPool,
     visible_user_id: Option<i64>,
-    request_category: RequestRecordCategory,
+    request_category: RequestCategoryFilter,
     window: OverviewWindow,
     user: Option<&str>,
     mcp_scope: RequestRecordMcpScope,
@@ -323,14 +323,15 @@ fn ai_upstream_totals(row: AiUpstreamBreakdownRow) -> RequestRecordOverviewBreak
 pub async fn query_breakdown(
     pool: &sqlx::PgPool,
     visible_user_id: Option<i64>,
-    request_category: RequestRecordCategory,
+    request_category: RequestCategoryFilter,
     window: OverviewWindow,
     user: Option<&str>,
     perspective: RequestRecordOverviewPerspective,
     mcp_scope: RequestRecordMcpScope,
 ) -> Result<Vec<RequestRecordOverviewBreakdownRow>> {
     match request_category {
-        RequestRecordCategory::Ai => match perspective {
+        RequestCategoryFilter::All => Ok(Vec::new()),
+        RequestCategoryFilter::Ai => match perspective {
             RequestRecordOverviewPerspective::Upstream => {
                 let rows = sqlx::query_file_as!(
                     AiUpstreamBreakdownRow,
@@ -398,7 +399,7 @@ pub async fn query_breakdown(
                     .collect())
             }
         },
-        RequestRecordCategory::Mcp => {
+        RequestCategoryFilter::Mcp => {
             let rows = sqlx::query_file_as!(
                 BreakdownRow,
                 "src/sql/usage/overview/breakdown_mcp_server.sql",

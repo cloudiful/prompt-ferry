@@ -270,7 +270,7 @@ pub(in crate::worker_admin::handlers) fn build_request_record_query(
         visible_user_id: (!user.is_admin).then_some(user.user_id),
         request_category: query
             .request_category
-            .unwrap_or(db::RequestRecordCategory::Ai),
+            .unwrap_or(db::RequestCategoryFilter::Ai),
         mcp_scope: query.mcp_scope.unwrap_or_default(),
         first: query.first.unwrap_or(0),
         rows: query.rows.unwrap_or(10),
@@ -612,7 +612,7 @@ mod tests {
             is_admin: false,
         };
         let query = UsageEventsQuery {
-            request_category: Some(crate::db::RequestRecordCategory::Mcp),
+            request_category: Some(crate::db::RequestCategoryFilter::Mcp),
             mcp_scope: None,
             range: None,
             first: None,
@@ -656,7 +656,7 @@ mod tests {
             is_admin: false,
         };
         let query = UsageEventsQuery {
-            request_category: Some(crate::db::RequestRecordCategory::Mcp),
+            request_category: Some(crate::db::RequestCategoryFilter::Mcp),
             mcp_scope: Some(RequestRecordMcpScope::Service),
             range: None,
             first: None,

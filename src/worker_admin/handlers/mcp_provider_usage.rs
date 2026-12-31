@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 
-use crate::db::{McpBearerToken, RequestRecordCategory, RequestRecordMcpScope, RequestRecordQuery};
+use crate::db::{McpBearerToken, RequestCategoryFilter, RequestRecordMcpScope, RequestRecordQuery};
 use crate::mcp::{Context7UsageClient, FirecrawlBalanceClient, ProviderBalanceError};
 
 const FIRECRAWL_DASHBOARD_URL: &str = "https://www.firecrawl.dev/app";
@@ -191,7 +191,7 @@ async fn local_oauth_request_count(
         &state.pool,
         RequestRecordQuery {
             visible_user_id: (!user.is_admin).then_some(user.user_id),
-            request_category: RequestRecordCategory::Mcp,
+            request_category: RequestCategoryFilter::Mcp,
             mcp_scope: RequestRecordMcpScope::Service,
             first: 0,
             rows: 1,

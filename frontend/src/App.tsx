@@ -53,6 +53,18 @@ function Models() {
   )
 }
 
+function LegacyHistory({ type }: { type: 'ai' | 'mcp' }) {
+  const { search, hash } = useLocation()
+  const params = new URLSearchParams(search)
+  params.set('type', type)
+  return (
+    <Navigate
+      replace
+      to={{ pathname: '/request-records', search: params.toString(), hash }}
+    />
+  )
+}
+
 function LegacyPools() {
   const { search, hash } = useLocation()
   return (
@@ -89,8 +101,7 @@ function AppRouteElement({ route }: { route: AppRoute }) {
     case 'R-REDACTION-RULES':
     case 'R-REDACTION-PREVIEW':
       return <RedactionPage />
-    case 'R-USAGE-AI':
-    case 'R-USAGE-MCP':
+    case 'R-USAGE':
       return <UsagePage />
     case 'R-SETTINGS-GENERAL':
       return <SettingsPage />
@@ -146,8 +157,12 @@ export default function App() {
                     path="/redaction"
                   />
                   <Route
-                    element={<Navigate replace to="/request-records/ai" />}
-                    path="/request-records"
+                    element={<LegacyHistory type="ai" />}
+                    path="/request-records/ai"
+                  />
+                  <Route
+                    element={<LegacyHistory type="mcp" />}
+                    path="/request-records/mcp"
                   />
                   <Route
                     element={<Navigate replace to="/settings/general" />}

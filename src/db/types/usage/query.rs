@@ -1,4 +1,4 @@
-use super::{RequestRecordCategory, RequestRecordState};
+use super::{RequestCategoryFilter, RequestRecordState};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -37,7 +37,7 @@ impl RequestRecordMcpScope {
 #[derive(Debug, Clone, Default)]
 pub struct RequestRecordQuery {
     pub visible_user_id: Option<i64>,
-    pub request_category: RequestRecordCategory,
+    pub request_category: RequestCategoryFilter,
     pub mcp_scope: RequestRecordMcpScope,
     pub first: i64,
     pub rows: i64,

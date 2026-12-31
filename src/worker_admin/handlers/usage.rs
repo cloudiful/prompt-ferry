@@ -88,7 +88,7 @@ pub(super) async fn usage_overview(
         (!user.is_admin).then_some(user.user_id),
         query
             .request_category
-            .unwrap_or(db::RequestRecordCategory::Ai),
+            .unwrap_or(db::RequestCategoryFilter::Ai),
         window,
         if user.is_admin {
             query
@@ -187,7 +187,7 @@ pub(super) async fn usage_facets(
         (!user.is_admin).then_some(user.user_id),
         query
             .request_category
-            .unwrap_or(db::RequestRecordCategory::Ai),
+            .unwrap_or(db::RequestCategoryFilter::Ai),
         user.is_admin,
         start,
         end,
