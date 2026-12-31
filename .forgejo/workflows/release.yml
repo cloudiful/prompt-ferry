@@ -22,7 +22,6 @@ jobs:
     secrets:
       GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
       GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
-      APT_AT_HOME_TOKEN: ${{ secrets.APT_AT_HOME_TOKEN }}
 
   homebrew:
     needs: release
