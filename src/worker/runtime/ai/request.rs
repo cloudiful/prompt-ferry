@@ -202,6 +202,7 @@ pub(in crate::worker::runtime) async fn process_request(
 
     let mut quota_failovers = 0;
     let mut attempt_offset = 0;
+    let mut reasoning_retried = false;
     let err = loop {
         let contributor = route.contributor();
         if let Err(PaymentRejection(rejection)) =
@@ -245,6 +246,7 @@ pub(in crate::worker::runtime) async fn process_request(
                 request_ctx: &mut request_ctx,
                 route: &route,
                 method: &method,
+                reasoning_retried: &mut reasoning_retried,
                 redact_content,
                 content_logging_enabled,
                 raw_content_logging_enabled,

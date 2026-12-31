@@ -2,6 +2,7 @@ mod contributed;
 mod images;
 mod invalid_continuation;
 mod non_stream;
+mod replay;
 mod response_kind;
 mod responses_to_chat;
 
@@ -40,6 +41,7 @@ use responses_to_chat::forward_non_stream_responses_to_chat_response;
 use tracing::warn;
 
 pub(super) use non_stream::forwarded_response_headers;
+pub(super) use replay::ReasoningRetry;
 
 #[derive(Clone, Copy)]
 pub(super) struct ResponseLoggingContext {
@@ -136,6 +138,7 @@ pub(super) fn is_thinking_echo_rejection(status: u16, body: &str) -> bool {
 pub(super) async fn forward_upstream_response(
     response: reqwest::Response,
     context: ResponseForwardContext<'_>,
+    replay_body: Option<&[u8]>,
 ) -> anyhow::Result<()> {
     let mut response = response;
     let route_ctx = context.route_ctx;
@@ -216,6 +219,21 @@ pub(super) async fn forward_upstream_response(
         } else {
             status
         };
+        if !quota_exhausted
+            && let Some(error) = replay::recovery(status, &body, contributed, replay_body)?
+        {
+            if !contributed {
+                services.observe_payment_body(&body);
+            }
+            return Box::pin(respond_with_client_error(
+                services,
+                request,
+                request_ctx,
+                route_ctx,
+                error,
+            ))
+            .await;
+        }
         let body = if contributed { Vec::new() } else { body };
         if quota_exhausted && context.quota_failover_enabled {
             return Err(anyhow::Error::new(QuotaFailoverSignal {

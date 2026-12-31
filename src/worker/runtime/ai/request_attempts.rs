@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::{
     forward::{
-        QuotaFailoverSignal, ResponseForwardContext, ResponseLoggingContext,
+        QuotaFailoverSignal, ReasoningRetry, ResponseForwardContext, ResponseLoggingContext,
         ThinkingEchoRetrySignal, forward_upstream_response, respond_upstream_error,
     },
     images, proxy,
@@ -131,6 +131,7 @@ pub(super) struct RouteForwardRequest<'a> {
     pub(super) request_ctx: &'a mut RequestExecutionContext,
     pub(super) route: &'a db::RouteConfig,
     pub(super) method: &'a Method,
+    pub(super) reasoning_retried: &'a mut bool,
     pub(super) redact_content: bool,
     pub(super) content_logging_enabled: bool,
     pub(super) raw_content_logging_enabled: bool,
@@ -148,6 +149,7 @@ pub(super) async fn forward_route_request_with_probe(
         request_ctx,
         route,
         method,
+        reasoning_retried,
         redact_content,
         content_logging_enabled,
         raw_content_logging_enabled,
@@ -180,7 +182,8 @@ pub(super) async fn forward_route_request_with_probe(
     // it on the request context before any record is written so the failure and
     // terminal paths reuse the same session instead of reporting `None`.
     let PreparedRouteRequest {
-        prepared,
+        mut prepared,
+        reasoning_replay,
         redaction,
     } = prepared;
     request_ctx.request_prompt_log.apply_upstream_redaction(
@@ -504,8 +507,12 @@ pub(super) async fn forward_route_request_with_probe(
                         && attempt_number < MAX_UPSTREAM_ATTEMPTS
                         && !route.api_keys.is_empty(),
                 };
-                let outcome =
-                    Box::pin(handle_attempt_response(response, response_ctx.cloned())).await?;
+                let outcome = Box::pin(handle_attempt_response(
+                    response,
+                    response_ctx.cloned(),
+                    replay_body(body, reasoning_replay, *reasoning_retried, attempt_number),
+                ))
+                .await?;
                 match outcome {
                     AttemptOutcome::Handled => {
                         if retried {
@@ -529,6 +536,24 @@ pub(super) async fn forward_route_request_with_probe(
                             );
                         }
                         return Ok(ForwardOutcome::Handled);
+                    }
+                    AttemptOutcome::ReasoningRetry(bytes) => {
+                        let rewritten = match body {
+                            PreparedRequestBody::BufferedBytes(_) => {
+                                PreparedRequestBody::BufferedBytes(bytes)
+                            }
+                            PreparedRequestBody::PassthroughStream(_) => {
+                                PreparedRequestBody::PassthroughStream(bytes)
+                            }
+                        };
+                        if thinking_off {
+                            downgraded_body = Some(rewritten);
+                        } else {
+                            prepared.body = rewritten;
+                        }
+                        *reasoning_retried = true;
+                        attempt += 1;
+                        continue;
                     }
                     AttemptOutcome::ThinkingEchoRetry(signal) => {
                         if attempt_number < MAX_UPSTREAM_ATTEMPTS
@@ -653,6 +678,7 @@ enum AttemptOutcome {
     Failure(UpstreamAttemptFailure),
     QuotaFailover(QuotaFailoverSignal),
     ThinkingEchoRetry(ThinkingEchoRetrySignal),
+    ReasoningRetry(Vec<u8>),
 }
 
 /// Issue #502 Task 4: ferry-side self-summarize compact for non-Responses
@@ -854,12 +880,25 @@ async fn send_compact_json(
     Ok(())
 }
 
+fn replay_body(
+    body: &PreparedRequestBody,
+    enabled: bool,
+    retried: bool,
+    attempt: usize,
+) -> Option<&[u8]> {
+    (enabled && !retried && attempt < MAX_UPSTREAM_ATTEMPTS).then(|| prepared_body_bytes(body))
+}
+
 async fn handle_attempt_response(
     response: reqwest::Response,
     context: ResponseForwardContext<'_>,
+    replay_body: Option<&[u8]>,
 ) -> anyhow::Result<AttemptOutcome> {
-    match Box::pin(forward_upstream_response(response, context)).await {
+    match Box::pin(forward_upstream_response(response, context, replay_body)).await {
         Ok(()) => Ok(AttemptOutcome::Handled),
+        Err(err) if err.is::<ReasoningRetry>() => Ok(AttemptOutcome::ReasoningRetry(
+            err.downcast::<ReasoningRetry>()?.0,
+        )),
         Err(err) => match err.downcast::<UpstreamAttemptFailure>() {
             Ok(failure) => Ok(AttemptOutcome::Failure(failure)),
             Err(err) => match err.downcast::<QuotaFailoverSignal>() {
