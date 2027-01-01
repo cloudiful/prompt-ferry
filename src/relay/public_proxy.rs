@@ -91,6 +91,11 @@ pub(super) fn public_api_routes() -> Router<AppState> {
         .route("/healthz", get(public_healthz))
         .route("/ready", get(public_ready))
         .route("/v1/models", get(proxy_models))
+        .route("/v1/files", post(ai::proxy_files))
+        .route(
+            "/v1/files/{file_id}",
+            get(ai::proxy_files).delete(ai::proxy_files),
+        )
         .route(
             "/v1/messages",
             post(proxy_anthropic_messages).layer(DefaultBodyLimit::max(

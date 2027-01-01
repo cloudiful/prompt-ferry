@@ -1,6 +1,7 @@
 pub(super) mod artifact;
 pub(super) mod embeddings;
 pub(super) mod errors;
+pub(super) mod files;
 pub(super) mod forward;
 pub(super) mod glm_envelope;
 #[cfg(test)]

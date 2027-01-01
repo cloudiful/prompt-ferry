@@ -128,7 +128,8 @@ mod unified_pool_fixtures;
 pub(in crate::worker::runtime) use selection::materialize_route_api_key_selection;
 pub(in crate::worker::runtime) use selection::{
     clear_invalid_conversation_endpoint_key_override, discover_dynamic_model_route,
-    materialize_route_api_key_selection_with_quota, reserve_route, select_route_for_candidate,
+    materialize_route_api_key_selection_with_quota, reserve_route, select_candidate_with_affinity,
+    select_route_for_candidate,
 };
 pub(in crate::worker::runtime) use session_affinity::RouteAffinityError;
 

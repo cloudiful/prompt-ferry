@@ -14,6 +14,20 @@ use crate::protocol::BridgeMessage;
 /// and cannot default a missing trailing field, so a payload schema change is
 /// never mixed-version compatible and requires this bump.
 pub const BRIDGE_WIRE_VERSION: u8 = 8;
+pub const FILE_LIMIT: usize = 512 * 1024 * 1024;
+pub const FILE_BODY_LIMIT: usize = FILE_LIMIT + 64 * 1024;
+pub const FILE_CHUNK: usize = 64 * 1024;
+pub const FILE_CREDIT_BATCH: usize = 4;
+pub const FILE_WINDOW: usize = 3 * FILE_CREDIT_BATCH;
+pub const FILE_PROGRESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub(crate) fn file_upload_credit(request_id: &str) -> BridgeMessage {
+    BridgeMessage::ResponseChunk(crate::protocol::ResponseChunk {
+        request_id: request_id.to_owned(),
+        data: Vec::new(),
+    })
+}
+
 pub const PUBLIC_API_BODY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 pub const BRIDGE_WS_MAX_MESSAGE_BYTES: usize = PUBLIC_API_BODY_LIMIT_BYTES + 1024 * 1024;
 pub const BRIDGE_WS_MAX_FRAME_BYTES: usize = BRIDGE_WS_MAX_MESSAGE_BYTES;

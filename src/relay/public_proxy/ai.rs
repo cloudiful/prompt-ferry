@@ -425,13 +425,37 @@ pub(super) async fn proxy_realtime(
     })
 }
 
-struct ProxyRequestOptions {
+pub(super) async fn proxy_files(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<RemoteAddr>,
+    Extension(compression): Extension<HttpRequestCompressionContext>,
+    method: Method,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if method == Method::HEAD {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    proxy_request(
+        state,
+        peer.0.ip(),
+        headers,
+        compression,
+        method,
+        uri.path(),
+        body,
+    )
+    .await
+}
+
+struct ProxyRequestOptions<'a> {
     state: AppState,
     peer_ip: IpAddr,
     headers: HeaderMap,
     compression: HttpRequestCompressionContext,
     method: Method,
-    path: &'static str,
+    path: &'a str,
     body: Body,
     anthropic_format: bool,
 }
@@ -442,7 +466,7 @@ async fn proxy_request(
     headers: HeaderMap,
     compression: HttpRequestCompressionContext,
     method: Method,
-    path: &'static str,
+    path: &str,
     body: Body,
 ) -> Response {
     proxy_request_with_options(ProxyRequestOptions {
@@ -458,7 +482,7 @@ async fn proxy_request(
     .await
 }
 
-async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
+async fn proxy_request_with_options(options: ProxyRequestOptions<'_>) -> Response {
     let ProxyRequestOptions {
         state,
         peer_ip,
@@ -482,6 +506,14 @@ async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
         Ok(route) => route,
         Err(err) => return err.into_response(),
     };
+    if route.is_none() && (path == "/v1/files" || path.starts_with("/v1/files/")) {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Files requires a managed client key",
+        )
+        .into_response();
+    }
 
     let request_id = Uuid::new_v4().to_string();
     let selection = match choose_worker(&state).await {
@@ -489,8 +521,14 @@ async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
         None => return drain_body_then(body, no_worker_response(anthropic_format)).await,
     };
 
-    let (start_tx, start_rx) = oneshot::channel();
-    let (chunk_tx, chunk_rx) = mpsc::channel(state.config.response_stream_buffer);
+    let upload = path == "/v1/files" && method == Method::POST;
+    let (start_tx, mut start_rx) = oneshot::channel();
+    let mut capacity = state.config.response_stream_buffer;
+    if upload {
+        capacity = capacity
+            .max(crate::bridge_wire::FILE_WINDOW / crate::bridge_wire::FILE_CREDIT_BATCH + 1);
+    }
+    let (chunk_tx, mut chunk_rx) = mpsc::channel(capacity);
     let (forward_tx, forward_rx) = mpsc::unbounded_channel();
     let chunk_tx_for_pump = chunk_tx.clone();
 
@@ -546,14 +584,25 @@ async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
         http_request_compressed_bytes: compression.compressed_bytes,
     };
 
-    if let Err(err) = stream_request_body(&worker, bridge_request, compression, body).await {
-        remove_pending(&state, &request_id).await;
-        return err.into_response();
-    }
-
-    let timeout = Duration::from_secs(state.config.request_timeout_seconds);
     let mut cleanup = PendingCleanup::ai(state.clone(), request_id.clone());
-    let start = match tokio::time::timeout(timeout, start_rx).await {
+    let early = tokio::select! {
+        biased;
+        response = &mut start_rx, if upload => Some(response),
+        result = stream_request_body(&worker, bridge_request, compression, body, upload.then_some(&mut chunk_rx)) => {
+            if let Err(err) = result {
+                remove_pending(&state, &request_id).await;
+                cleanup.disarm();
+                return err.into_response();
+            }
+            None
+        }
+    };
+    let timeout = Duration::from_secs(state.config.request_timeout_seconds);
+    let response = match early {
+        Some(response) => Ok(response),
+        None => tokio::time::timeout(timeout, start_rx).await,
+    };
+    let start = match response {
         Ok(Ok(Ok(start))) => start,
         Ok(Ok(Err(err))) => {
             remove_pending(&state, &request_id).await;
@@ -637,6 +686,9 @@ async fn proxy_request_with_options(options: ProxyRequestOptions) -> Response {
             match item {
                 Ok(chunk) => {
                     let data = chunk.data;
+                    if upload && data.is_empty() {
+                        continue;
+                    }
                     release_response_bytes(&stream_state, &stream_request_id, data.len()).await;
                     diag.record_chunk(data.len());
                     yield Ok::<Bytes, std::io::Error>(Bytes::from(data));
@@ -753,14 +805,29 @@ fn anthropic_outward_code(status: u16, code: &str) -> &str {
     }
 }
 
+type UploadCredits = mpsc::Receiver<
+    Result<super::super::state::QueuedResponseChunk, crate::protocol::ResponseError>,
+>;
+
 pub(crate) async fn stream_request_body(
     worker: &WorkerSender,
     start: BridgeRequestStart,
     compression: HttpRequestCompressionContext,
     body: Body,
+    mut credits: Option<&mut UploadCredits>,
 ) -> Result<(), ApiError> {
-    let body_limit = crate::audio_transcriptions::is_path(&start.path)
-        .then_some(crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES);
+    let mut window = crate::bridge_wire::FILE_WINDOW;
+    let files = start.path == "/v1/files" || start.path.starts_with("/v1/files/");
+    let body_limit = if files {
+        Some(if start.method == "POST" {
+            crate::bridge_wire::FILE_BODY_LIMIT
+        } else {
+            0
+        })
+    } else {
+        crate::audio_transcriptions::is_path(&start.path)
+            .then_some(crate::bridge_wire::PUBLIC_API_BODY_LIMIT_BYTES)
+    };
     let mut stream = body.into_data_stream();
     let request_id = start.request_id.clone();
     let mut started = false;
@@ -769,7 +836,7 @@ pub(crate) async fn stream_request_body(
         let chunk = match next {
             Ok(chunk) => chunk,
             Err(err) => {
-                if started {
+                if started && !files {
                     let _ = send_request_end(
                         worker,
                         &request_id,
@@ -803,8 +870,64 @@ pub(crate) async fn stream_request_body(
             return Err(ApiError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "request_too_large",
-                "request body exceeds the transcription limit",
+                if files {
+                    "request body exceeds the Files limit"
+                } else {
+                    "request body exceeds the transcription limit"
+                },
             ));
+        }
+        if files {
+            for data in chunk.chunks(crate::bridge_wire::FILE_CHUNK) {
+                if window == 0 {
+                    let receiver = credits.as_deref_mut().ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::BAD_GATEWAY,
+                            "upload_failed",
+                            "missing upload credit channel",
+                        )
+                    })?;
+                    match tokio::time::timeout(
+                        crate::bridge_wire::FILE_PROGRESS_TIMEOUT,
+                        receiver.recv(),
+                    )
+                    .await
+                    {
+                        Ok(Some(Ok(credit))) if credit.data.is_empty() => {
+                            window = crate::bridge_wire::FILE_CREDIT_BATCH
+                        }
+                        Err(_) => {
+                            return Err(ApiError::new(
+                                StatusCode::GATEWAY_TIMEOUT,
+                                "upload_timeout",
+                                "worker stopped consuming upload",
+                            ));
+                        }
+                        _ => {
+                            return Err(ApiError::new(
+                                StatusCode::BAD_GATEWAY,
+                                "upload_failed",
+                                "upload credit channel closed",
+                            ));
+                        }
+                    }
+                }
+                window -= 1;
+                worker
+                    .send(BridgeMessage::RequestChunk(BridgeRequestChunk {
+                        request_id: request_id.clone(),
+                        data: data.to_vec(),
+                    }))
+                    .await
+                    .map_err(|_| {
+                        ApiError::new(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "worker_disconnected",
+                            "worker disconnected during upload",
+                        )
+                    })?;
+            }
+            continue;
         }
         if worker
             .send(BridgeMessage::RequestChunk(BridgeRequestChunk {

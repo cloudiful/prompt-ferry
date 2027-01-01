@@ -102,8 +102,14 @@ pub(crate) async fn forward_to_worker(
         http_request_compressed_bytes: request.compression.compressed_bytes,
     };
 
-    if let Err(err) =
-        stream_request_body(&worker, bridge_request, request.compression, request.body).await
+    if let Err(err) = stream_request_body(
+        &worker,
+        bridge_request,
+        request.compression,
+        request.body,
+        None,
+    )
+    .await
     {
         remove_pending(state, &request_id).await;
         return err.into_response();

@@ -30,7 +30,7 @@ fn content_type(headers: &[(String, String)]) -> Option<&str> {
         .map(|(_, value)| value.as_str())
 }
 
-fn boundary_from_headers<'a>(
+pub(crate) fn boundary_from_headers<'a>(
     headers: &'a [(String, String)],
 ) -> Result<std::borrow::Cow<'a, str>, CompatError> {
     let content_type = content_type(headers)
@@ -104,7 +104,7 @@ fn valid_boundary(boundary: &str) -> bool {
     is_bcharsnospace(bytes[last])
 }
 
-fn split_parameters(input: &str) -> Result<Vec<&str>, CompatError> {
+pub(crate) fn split_parameters(input: &str) -> Result<Vec<&str>, CompatError> {
     let mut parameters = Vec::new();
     let bytes = input.as_bytes();
     let mut start = 0usize;
@@ -137,7 +137,7 @@ fn split_parameters(input: &str) -> Result<Vec<&str>, CompatError> {
     Ok(parameters)
 }
 
-fn unquote(value: &str) -> Option<String> {
+pub(crate) fn unquote(value: &str) -> Option<String> {
     unquote_cow(value).map(std::borrow::Cow::into_owned)
 }
 

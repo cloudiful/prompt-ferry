@@ -16,9 +16,17 @@ use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 pub(super) struct RequestCancellation {
     cancelled: Arc<AtomicBool>,
     notify: Arc<Notify>,
+    upload_stall: Option<Arc<Notify>>,
 }
 
 impl RequestCancellation {
+    pub(super) fn for_upload(stall: Arc<Notify>) -> Self {
+        Self {
+            upload_stall: Some(stall),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn cancel(&self) {
         if !self.cancelled.swap(true, Ordering::Release) {
             self.notify.notify_waiters();
@@ -179,13 +187,31 @@ pub(super) async fn forward_request_chunk(
     request_id: String,
     data: Vec<u8>,
 ) {
-    let sender = pending
-        .lock()
-        .await
-        .get(&request_id)
-        .map(|pending| pending.chunk_tx.clone());
-    if let Some(sender) = sender {
+    let sender = pending.lock().await.get(&request_id).map(|pending| {
+        (
+            pending.chunk_tx.clone(),
+            pending.cancellation.upload_stall.clone(),
+        )
+    });
+    let Some((sender, stall)) = sender else {
+        return;
+    };
+    let Some(stall) = stall else {
         let _ = sender.send(data).await;
+        return;
+    };
+    if let Err(mpsc::error::SendTimeoutError::Timeout(_)) = sender
+        .send_timeout(data, std::time::Duration::from_millis(500))
+        .await
+    {
+        let mut requests = pending.lock().await;
+        if requests
+            .get(&request_id)
+            .is_some_and(|entry| entry.chunk_tx.same_channel(&sender))
+        {
+            stall.notify_one();
+            requests.remove(&request_id);
+        }
     }
 }
 

@@ -27,6 +27,7 @@ pub(in crate::worker::runtime) async fn process_request(
     mut request: BufferedBridgeRequest,
     config: &WorkerConfig,
     services: &RuntimeServices,
+    caller_route: Option<&str>,
 ) -> anyhow::Result<()> {
     match images::admit_bridge_request(&request) {
         Ok(Some((path, body))) => {
@@ -150,55 +151,68 @@ pub(in crate::worker::runtime) async fn process_request(
     }
     use super::super::billing::PaymentRejection;
 
-    let (mut route, mut quota_probe, invalid_override) =
-        match Box::pin(resolve_route(&request, config, services, &request_ctx)).await {
-            Ok(RouteResolution::Ready {
-                route,
-                quota_probe,
-                invalid_override,
-            }) => (*route, quota_probe, invalid_override),
-            Err(err) => {
-                if let Some(PaymentRejection(rejection)) = err.downcast_ref::<PaymentRejection>() {
-                    return Box::pin(respond_with_local_error(
-                        services,
-                        &request,
-                        &request_ctx,
-                        rejection.clone(),
-                    ))
-                    .await;
-                }
-                if err
-                    .downcast_ref::<super::super::routing::QuotaUnavailableError>()
-                    .is_some()
-                {
-                    return Box::pin(respond_with_local_error(
-                        services,
-                        &request,
-                        &request_ctx,
-                        FailurePayload {
-                            status: StatusCode::TOO_MANY_REQUESTS,
-                            error_code: super::super::routing::QuotaUnavailableError::CODE
-                                .to_string(),
-                            error_message: super::super::routing::QuotaUnavailableError::MESSAGE
-                                .to_string(),
-                            upstream_error_body: None,
-                            response_body: None,
-                        },
-                    ))
-                    .await;
-                }
-                if let Some(affinity_error) = err.downcast_ref::<RouteAffinityError>() {
-                    return Box::pin(respond_with_affinity_error(
-                        services,
-                        &request,
-                        &request_ctx,
-                        affinity_error.clone(),
-                    ))
-                    .await;
-                }
-                return Err(err);
+    let files = Box::pin(super::files::Policy::inspect(
+        &request,
+        &request_ctx,
+        caller_route,
+        services,
+    ))
+    .await;
+    let (mut route, mut quota_probe, invalid_override) = match Box::pin(resolve_route(
+        &request,
+        config,
+        services,
+        &request_ctx,
+        &files,
+    ))
+    .await
+    {
+        Ok(RouteResolution::Ready {
+            route,
+            quota_probe,
+            invalid_override,
+        }) => (*route, quota_probe, invalid_override),
+        Err(err) => {
+            if let Some(PaymentRejection(rejection)) = err.downcast_ref::<PaymentRejection>() {
+                return Box::pin(respond_with_local_error(
+                    services,
+                    &request,
+                    &request_ctx,
+                    rejection.clone(),
+                ))
+                .await;
             }
-        };
+            if err
+                .downcast_ref::<super::super::routing::QuotaUnavailableError>()
+                .is_some()
+            {
+                return Box::pin(respond_with_local_error(
+                    services,
+                    &request,
+                    &request_ctx,
+                    FailurePayload {
+                        status: StatusCode::TOO_MANY_REQUESTS,
+                        error_code: super::super::routing::QuotaUnavailableError::CODE.to_string(),
+                        error_message: super::super::routing::QuotaUnavailableError::MESSAGE
+                            .to_string(),
+                        upstream_error_body: None,
+                        response_body: None,
+                    },
+                ))
+                .await;
+            }
+            if let Some(affinity_error) = err.downcast_ref::<RouteAffinityError>() {
+                return Box::pin(respond_with_affinity_error(
+                    services,
+                    &request,
+                    &request_ctx,
+                    affinity_error.clone(),
+                ))
+                .await;
+            }
+            return Err(err);
+        }
+    };
 
     let mut quota_failovers = 0;
     let mut attempt_offset = 0;
@@ -229,6 +243,16 @@ pub(in crate::worker::runtime) async fn process_request(
             .await;
         }
 
+        if !files.allows(&route) {
+            return Box::pin(respond_with_client_error(
+                services,
+                &request,
+                &request_ctx,
+                &RouteExecutionContext::new(&route),
+                super::files::denied(),
+            ))
+            .await;
+        }
         if invalid_override && quota_failovers == 0 {
             super::super::routing::clear_invalid_conversation_endpoint_key_override(
                 services,
@@ -241,6 +265,7 @@ pub(in crate::worker::runtime) async fn process_request(
         super::super::routing::reserve_route(services, &request, &route);
         let outcome = Box::pin(forward_route_request_with_probe(
             RouteForwardRequest {
+                files: &files,
                 services,
                 request: &request,
                 request_ctx: &mut request_ctx,

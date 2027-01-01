@@ -80,7 +80,13 @@ pub(crate) async fn handle_relay_bridge_message(
             };
             let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>(REQUEST_STREAM_BUFFER);
             let (end_tx, end_rx) = oneshot::channel::<RequestTransferStats>();
-            let cancellation = RequestCancellation::default();
+            let upload_stall = (request.path == "/v1/files"
+                || request.path.starts_with("/v1/files/"))
+            .then(|| std::sync::Arc::new(tokio::sync::Notify::new()));
+            let cancellation = upload_stall
+                .clone()
+                .map(RequestCancellation::for_upload)
+                .unwrap_or_default();
             services.runtime_state.pending_requests.lock().await.insert(
                 request.request_id.clone(),
                 PendingIncomingRequest {
@@ -101,6 +107,18 @@ pub(crate) async fn handle_relay_bridge_message(
             runtime_state
                 .spawn_accepted(async move {
                     let _active_guard = active_guard;
+                    let route_id = request.route_id.clone();
+                    if let Some(stall) = upload_stall {
+                        let id = request.request_id.clone();
+                        tokio::select! {
+                            biased;
+                            _ = cancellation.cancelled() => {},
+                            _ = Box::pin(super::ai::files::handle(request, chunk_rx, end_rx, &config, &services, &stall)) => {},
+                        }
+                        services.runtime_state.pending_requests.lock().await.remove(&id);
+                        services.runtime_state.request_cancellations.lock().await.remove(&id);
+                        return;
+                    }
                     let (body, stats) = collect_request_chunks(
                         &services.runtime_state.pending_requests,
                         &request.request_id,
@@ -147,7 +165,7 @@ pub(crate) async fn handle_relay_bridge_message(
                     services.billing = Default::default();
                     tokio::select! {
                         _ = cancellation.cancelled() => {}
-                        result = process_request(request.clone(), &config, &services) => {
+                        result = process_request(request.clone(), &config, &services, route_id.as_deref()) => {
                             if let Err(err) = result {
                                 Box::pin(services.finish_payment()).await;
                                 let redact_enabled = services.admin_state().is_some_and(|state| {

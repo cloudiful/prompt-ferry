@@ -44,7 +44,7 @@ pub(crate) fn forwarded_response_headers(
         .collect()
 }
 
-pub(super) async fn send_json_response(
+pub(in crate::worker::runtime::ai) async fn send_json_response(
     services: &RuntimeServices,
     request_id: &str,
     status: u16,
@@ -579,7 +579,7 @@ pub(super) async fn forward_non_stream_anthropic_response(
     Ok(())
 }
 
-pub(super) enum UpstreamBodyReadError {
+pub(in crate::worker::runtime::ai) enum UpstreamBodyReadError {
     Transport(reqwest::Error),
     TooLarge,
 }
@@ -599,7 +599,7 @@ pub(super) fn map_body_read_error(err: UpstreamBodyReadError) -> anyhow::Error {
     }
 }
 
-pub(super) async fn read_response_limited(
+pub(in crate::worker::runtime::ai) async fn read_response_limited(
     response: reqwest::Response,
     max_bytes: usize,
 ) -> Result<Vec<u8>, UpstreamBodyReadError> {

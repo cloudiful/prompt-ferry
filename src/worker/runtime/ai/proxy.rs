@@ -129,7 +129,15 @@ fn requires_restricted_client(route: &db::RouteConfig) -> bool {
 /// proxy routes use the pooled client. Invalid proxy is an error
 /// (never silent direct fallback) with userinfo already scrubbed.
 pub(super) fn client_for_route(direct: &Client, route: &db::RouteConfig) -> Result<Client, String> {
-    if requires_restricted_client(route) {
+    client_for_route_with_restrictions(direct, route, false)
+}
+
+pub(super) fn client_for_route_with_restrictions(
+    direct: &Client,
+    route: &db::RouteConfig,
+    restricted: bool,
+) -> Result<Client, String> {
+    if restricted || requires_restricted_client(route) {
         if !route.has_oauth_token
             && crate::upstream_presets::derive_route_base(
                 route.provider.into(),

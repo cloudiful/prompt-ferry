@@ -126,6 +126,7 @@ pub(super) enum ForwardOutcome {
 }
 
 pub(super) struct RouteForwardRequest<'a> {
+    pub(super) files: &'a super::files::Policy,
     pub(super) services: &'a RuntimeServices,
     pub(super) request: &'a BufferedBridgeRequest,
     pub(super) request_ctx: &'a mut RequestExecutionContext,
@@ -144,6 +145,7 @@ pub(super) async fn forward_route_request_with_probe(
     attempt_offset: usize,
 ) -> anyhow::Result<ForwardOutcome> {
     let RouteForwardRequest {
+        files,
         services,
         request,
         request_ctx,
@@ -328,7 +330,9 @@ pub(super) async fn forward_route_request_with_probe(
         // Issue #368 Phase D: per-route proxy client. Direct routes clone
         // the shared client unchanged; proxy routes use the pooled client.
         // Invalid proxy fails closed without echoing userinfo.
-        let proxy_client = match proxy::client_for_route(&services.client, route) {
+        let client =
+            proxy::client_for_route_with_restrictions(&services.client, route, files.pinned());
+        let proxy_client = match client {
             Ok(client) => client,
             Err(message) => {
                 tracing::warn!(
@@ -355,6 +359,9 @@ pub(super) async fn forward_route_request_with_probe(
             );
         }
         let body = attempt_body(&prepared, downgraded_body.as_ref(), thinking_off);
+        if !files.check_body(route, &prepared.path, body, chatgpt_auth.is_some()) {
+            return Ok(ForwardOutcome::CompatError(super::files::denied()));
+        }
         let upstream_request = match (chatgpt_auth.as_ref(), chatgpt_url.as_deref()) {
             (Some(auth), Some(url)) => build_codex_upstream_request(
                 UpstreamRequestTarget {
@@ -607,15 +614,17 @@ pub(super) async fn forward_route_request_with_probe(
                         return Ok(ForwardOutcome::Handled);
                     }
                     AttemptOutcome::QuotaFailover(signal) => {
-                        if let Some((failover_route, failover_probe)) = next_quota_failover_route(
-                            route,
-                            request,
-                            request_ctx,
-                            services,
-                            quota_failovers,
-                        )
-                        .await
-                        .transpose()?
+                        if !files.pinned()
+                            && let Some((failover_route, failover_probe)) =
+                                next_quota_failover_route(
+                                    route,
+                                    request,
+                                    request_ctx,
+                                    services,
+                                    quota_failovers,
+                                )
+                                .await
+                                .transpose()?
                         {
                             log_quota_failover_retry(request_ctx, route, &failover_route);
                             return Ok(ForwardOutcome::Retry(

@@ -149,6 +149,7 @@ async fn edge_recovery(
                 | "/v1/responses/compact"
                 | "/v1/embeddings"
                 | "/v1/audio/transcriptions"
+                | "/v1/files"
                 | "/v1/conversations"
         )
     {

@@ -1,7 +1,7 @@
 mod contributed;
 mod images;
 mod invalid_continuation;
-mod non_stream;
+pub(super) mod non_stream;
 mod replay;
 mod response_kind;
 mod responses_to_chat;

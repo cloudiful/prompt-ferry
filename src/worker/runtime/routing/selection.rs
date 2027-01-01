@@ -30,9 +30,10 @@ pub(in crate::worker::runtime) async fn discover_dynamic_model_route(
     user_id: i64,
     request_model: Option<&str>,
     fallback_route: Option<&db::RouteConfig>,
+    eligible: impl Fn(&db::RouteConfig) -> bool,
 ) -> Option<db::RouteConfig> {
     let model = request_model?;
-    let visible_routes = match db::list_visible_endpoints(&state.pool, user_id).await {
+    let mut visible_routes = match db::list_visible_endpoints(&state.pool, user_id).await {
         Ok(routes) => routes,
         Err(err) => {
             warn!(
@@ -44,6 +45,7 @@ pub(in crate::worker::runtime) async fn discover_dynamic_model_route(
             return None;
         }
     };
+    visible_routes.retain(eligible);
     if visible_routes.is_empty() {
         return None;
     }
@@ -93,6 +95,27 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
     user_id: i64,
     routing_key: Option<&str>,
 ) -> anyhow::Result<Option<SelectedRoute>> {
+    select_candidate_with_affinity(
+        services,
+        request_ctx,
+        candidate,
+        request,
+        user_id,
+        routing_key,
+        true,
+    )
+    .await
+}
+
+pub(in crate::worker::runtime) async fn select_candidate_with_affinity(
+    services: &RuntimeServices,
+    request_ctx: &RequestExecutionContext,
+    candidate: &db::ModelRouteCandidate,
+    request: &BufferedBridgeRequest,
+    user_id: i64,
+    routing_key: Option<&str>,
+    use_affinity: bool,
+) -> anyhow::Result<Option<SelectedRoute>> {
     // Issue #378 Phase I: schedule fail-closed. Worker-local time; disabled
     // targets are always out. Empty after filtering carries route, time,
     // and per-target windows summaries (no silent fallback).
@@ -106,7 +129,8 @@ pub(in crate::worker::runtime) async fn select_route_for_candidate(
             candidate, now_min
         )));
     }
-    if candidate.routing_strategy == db::ModelRouteRoutingStrategy::ResponsesSessionAffinity
+    if use_affinity
+        && candidate.routing_strategy == db::ModelRouteRoutingStrategy::ResponsesSessionAffinity
         && (request.path == "/v1/responses" || request.path == "/v1/chat/completions")
     {
         let selected =

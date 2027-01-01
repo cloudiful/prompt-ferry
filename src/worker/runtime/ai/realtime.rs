@@ -146,6 +146,7 @@ async fn run_realtime_session(
                 match inbound {
                     Some(RealtimeInboundMessage::Event(event_json_text)) => {
                         reject_unsupported_client_event(&event_json_text,&request.model)?;
+                        if super::files::platform(&route) && !super::files::Policy::realtime_allowed(&event_json_text){return Err(anyhow!("unsupported realtime file reference"));}
                         let parsed = parse_client_event(&event_json_text)?;
                         let serialized = event_json(&parsed)?;
                         upstream_tx.send(Message::Text(serialized.into())).await.context("failed to send client Realtime event upstream")?;
@@ -278,7 +279,14 @@ async fn resolve_realtime_route(
     fake_request.user_id = request_ctx.user_id;
     let super::request_routes::RouteResolution::Ready {
         route, quota_probe, ..
-    } = resolve_route(&fake_request, config, services, &request_ctx).await?;
+    } = resolve_route(
+        &fake_request,
+        config,
+        services,
+        &request_ctx,
+        &Default::default(),
+    )
+    .await?;
     let (mut route, quota_probe) = (*route, quota_probe);
     super::request::resolve_auto_protocol(&mut route, &request.path)
         .map_err(|err| anyhow!("{}: {}", err.code, err.message))?;

@@ -5,7 +5,6 @@ use crate::{config::WorkerConfig, db};
 use super::super::{
     RequestExecutionContext, context::RuntimeServices, discover_dynamic_model_route,
     materialize_route_api_key_selection_with_quota, request_assembly::BufferedBridgeRequest,
-    select_route_for_candidate,
 };
 
 pub(super) enum RouteResolution {
@@ -21,6 +20,7 @@ pub(super) async fn resolve_route(
     config: &WorkerConfig,
     services: &RuntimeServices,
     request_ctx: &RequestExecutionContext,
+    policy: &super::files::Policy,
 ) -> anyhow::Result<RouteResolution> {
     let Some(state) = services.admin_state() else {
         return Box::pin(resolve_no_state_route(config, request)).await;
@@ -31,6 +31,7 @@ pub(super) async fn resolve_route(
         services,
         request_ctx,
         state,
+        policy,
     ))
     .await
 }
@@ -52,6 +53,7 @@ async fn resolve_admin_route(
     services: &RuntimeServices,
     request_ctx: &RequestExecutionContext,
     state: &crate::worker_admin::AdminState,
+    policy: &super::files::Policy,
 ) -> anyhow::Result<RouteResolution> {
     let user_id = request_ctx.user_id.unwrap_or_default();
     let whitelist_enabled = state
@@ -71,13 +73,15 @@ async fn resolve_admin_route(
             .config_repository
             .attach_public_accounts(&mut candidate, request_ctx.user_id)
             .await?;
-        let selected = select_route_for_candidate(
+        policy.filter_targets(&mut candidate);
+        let selected = super::super::routing::select_candidate_with_affinity(
             services,
             request_ctx,
             &candidate,
             request,
             user_id,
             request.client_key_hash.as_deref(),
+            !policy.pinned(),
         )
         .await?
         .ok_or_else(|| anyhow!("route not found"))?;
@@ -95,6 +99,7 @@ async fn resolve_admin_route(
             user_id,
             request_ctx.request_model.as_deref(),
             fallback_route.as_ref(),
+            |route| policy.eligible_route(route),
         )
         .await
     } else {
@@ -108,6 +113,7 @@ async fn resolve_admin_route(
         .config_repository
         .attach_public_route_accounts(&mut route, request_ctx.user_id)
         .await?;
+    policy.filter_route(&mut route)?;
     state.token_plan_quota.refresh_contributions(
         state,
         route.route_id,

@@ -70,7 +70,10 @@ struct RedisBackend {
     session_ttl_seconds: u64,
 }
 
+pub(crate) mod files;
+
 struct LocalBackend {
+    files: Mutex<HashMap<String, files::Binding>>,
     attempts: Mutex<HashMap<String, (Instant, u64)>>,
     sessions: Mutex<HashMap<String, LocalSessionEntry>>,
     session_ttl: Duration,
@@ -94,6 +97,7 @@ struct LocalReplaySnapshotEntry {
 impl LocalBackend {
     fn new(session_ttl_seconds: u64, replay_ttl_seconds: u64, max_session_entries: usize) -> Self {
         Self {
+            files: Mutex::new(HashMap::new()),
             attempts: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             session_ttl: Duration::from_secs(session_ttl_seconds.max(1)),
